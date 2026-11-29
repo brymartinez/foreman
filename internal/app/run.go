@@ -781,7 +781,7 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 		}
 		resume = fullSuiteResume(rec, req, resume)
 	}
-	if resume != "" && !planning && d.Implementer.ID != "" {
+	if resume != "" && !planning && d.Implementer.ID != "" && (!action.IsCorrection() || sameAction(d.Action, action)) {
 		if d.PlanImplementationPending {
 			_, plan, err := a.reviewRequirements(ctx, rec)
 			if err != nil {
@@ -796,15 +796,24 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 	if err != nil {
 		return agent.Turn{}, err
 	}
+	review := findings
+	if review == nil {
+		// Legacy tasks can have findings but no saved correction action.
+		if latest := rec.LatestReview(); latest != nil && !latest.Accepted() && (!d.LocalDocuments || rec.ScopeCovered(latest)) {
+			review = latest
+		}
+	}
 	// The turn that pushed before a merge already fixed the latest findings.
-	if latest := rec.LatestReview(); merge == nil && latest != nil && !latest.Accepted() && (!d.LocalDocuments || rec.ScopeCovered(latest)) {
-		brief.OpenFindings = latest.Findings
+	if review != nil && merge == nil {
+		brief.OpenFindings = review.Findings
 	}
 	brief.Correction = !planning && merge == nil && !d.ConflictPending && len(feedback) == 0 && req.finalCheck == nil && len(brief.OpenFindings) > 0
 	if brief.Correction {
 		brief.CorrectionAnswers = rec.Decisions
-		brief.FindingsReview = rec.LatestReview()
-		brief.ReviewLimitReached = brief.FindingsReview != nil && brief.FindingsReview.Kind == task.SelfReview && rec.ChangeRequestsSinceDecision() > a.fixRounds()
+		brief.FindingsReview = review
+		brief.ProposedPRTitle, brief.ProposedPRBody = d.ProposedTitle, d.ProposedBody
+		brief.ScreenshotsRequested = d.ScreenshotsRequested
+		brief.ReviewLimitReached = review.Kind == task.SelfReview && rec.ChangeRequestsSinceDecision() > a.fixRounds()
 	}
 	brief.Merge = merge
 	brief.LocalReview = d.BeforePR()

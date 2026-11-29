@@ -18,6 +18,17 @@ func (e missingRoleSession) Error() string {
 	return fmt.Sprintf("the %s session is missing or its launch could not be confirmed", e.role)
 }
 
+func sameAction(pending *task.Action, next task.Action) bool {
+	if pending == nil || pending.ID == "" || pending.Kind != next.Kind {
+		return false
+	}
+	switch next.Role() {
+	case task.SelfReviewRole, task.AdversarialRole:
+		return pending.BaseHead == next.BaseHead && pending.Head == next.Head && pending.FromHead == next.FromHead
+	}
+	return !next.IsCorrection() || pending.ReviewRound == next.ReviewRound
+}
+
 func (a App) beginAction(ctx context.Context, rec *task.Record, action task.Action) (*task.Record, error) {
 	id, err := newToken()
 	if err != nil {
@@ -28,9 +39,12 @@ func (a App) beginAction(ctx context.Context, rec *task.Record, action task.Acti
 			return cur, errors.New("the runner no longer owns this task")
 		}
 		d := cur.Delegation
-		if d.Action == nil || d.Action.ID == "" || d.Action.Kind != action.Kind ||
-			(action.Role() == task.SelfReviewRole || action.Role() == task.AdversarialRole) &&
-				(d.Action.BaseHead != action.BaseHead || d.Action.Head != action.Head || d.Action.FromHead != action.FromHead) {
+		if !sameAction(d.Action, action) {
+			if action.IsCorrection() {
+				// Bind a fresh session to this review round. A retry or an answer
+				// for the same action keeps the session it started.
+				d.Implementer.ID = ""
+			}
 			action.ID = id
 			d.Action = &action
 		}

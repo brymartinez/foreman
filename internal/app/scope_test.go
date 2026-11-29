@@ -72,7 +72,7 @@ func TestDiffFindingGoesToTheImplementerWithoutGivingTriageToTheReviewer(t *test
 	f := newFixture()
 	key := started(t, f, startReq(t))
 	f.gh.issueComments = []IssueComment{{ID: 7, URL: "https://example.test/triage", Body: "## Triage decisions\nUse the campaign Recent Activity table."}}
-	f.claude.turns = []agent.Turn{plannedTurn("sid-1"), prTurn("sid-2"), {Session: task.Session{Agent: task.Claude, ID: "sid-2"}, Outcome: agent.Outcome{
+	f.claude.turns = []agent.Turn{plannedTurn("sid-1"), prTurn("sid-2"), {Session: task.Session{Agent: task.Claude, ID: "repair"}, Outcome: agent.Outcome{
 		Status: agent.Blocked, Summary: "Need scope decision", Questions: []task.Question{{Issue: "How should the table be changed?", Options: []task.Option{{Label: "A", Description: "Use activity."}, {Label: "B", Description: "Correct triage."}}, Recommendation: "A"}},
 	}}}
 	f.codex.reviews = []agent.ReviewOutcome{{Clean: false, Summary: "wrong table", Findings: []task.Finding{{Severity: "blocking", Summary: "Implementation uses recipients", Detail: "The query drops events that have no matching recipient."}}}}
@@ -80,7 +80,19 @@ func TestDiffFindingGoesToTheImplementerWithoutGivingTriageToTheReviewer(t *test
 		t.Fatal(err)
 	}
 	rec := f.store.recs[key]
-	if rec.State != task.NeedsDecision || len(f.codex.reviewed) != 1 || strings.Contains(f.codex.reviewed[0], "Recent Activity") || len(f.claude.resumed) != 1 || !strings.Contains(f.claude.resumed[0], "Implementation uses recipients") {
+	if rec.State != task.NeedsDecision || len(f.codex.reviewed) != 1 || strings.Contains(f.codex.reviewed[0], "Recent Activity") || len(f.claude.prompts) != 3 || !strings.Contains(f.claude.prompts[2], "Implementation uses recipients") {
 		t.Fatalf("state %s review %d prompts %+v", rec.State, len(f.codex.reviewed), f.claude.prompts)
+	}
+	if _, err := f.app.Respond(context.Background(), key, "A"); err != nil {
+		t.Fatal(err)
+	}
+	f.claude.turn = prTurn("repair")
+	if err := f.run(context.Background(), key, 4243, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.store.recs[key]; got.State != task.WaitingForCI || len(f.claude.prompts) != 3 ||
+		len(f.claude.resumed) != 1 || !strings.HasPrefix(f.claude.resumed[0], "repair: ") ||
+		!strings.Contains(f.claude.resumed[0], "Decision: A. Use activity.") {
+		t.Fatalf("state %s, fresh turns %d, resumes %q", got.State, len(f.claude.prompts), f.claude.resumed)
 	}
 }

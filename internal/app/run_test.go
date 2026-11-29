@@ -95,7 +95,7 @@ func TestReviewLoopFixesFindingsThenReReviews(t *testing.T) {
 	if got.State != task.WaitingForCI || len(cr) != 2 || cr[0].Clean || !cr[1].Clean || cr[1].Round != 3 {
 		t.Fatalf("state %s reviews %+v", got.State, got.Reviews)
 	}
-	if len(f.claude.resumed) != 1 || !strings.Contains(f.claude.resumed[0], "requested changes") || !strings.Contains(f.claude.resumed[0], "retry.go:40") {
+	if len(f.claude.prompts) != 2 || len(f.claude.resumed) != 0 || !strings.Contains(f.claude.prompts[1], "retry.go:40") {
 		t.Errorf("correction did not start fresh with findings: %q", f.claude.prompts)
 	}
 	if strings.Contains(f.codex.reviewed[1], "Round 2 (one problem)") {
@@ -122,7 +122,7 @@ func TestReviewLoopEscalatesAfterRoundCapAndResumesOnAnswer(t *testing.T) {
 	if got.State != task.NeedsDecision || len(got.CompetingReviews()) != 4 || q == nil || !strings.Contains(q.Question.Issue, "after 3 rounds of fixes") {
 		t.Fatalf("state %s reviews %d pending %+v", got.State, len(got.Reviews), q)
 	}
-	if f.claude.starts != 1 || len(f.claude.resumed) != 3 {
+	if f.claude.starts != 4 || len(f.claude.resumed) != 0 {
 		t.Errorf("fresh implementer and correction turns = %d, want 4", f.claude.starts)
 	}
 	if q.Question.Recommendation != "B" || !strings.Contains(q.Question.Context, "[should_fix] 4xx retried") {
@@ -135,7 +135,7 @@ func TestReviewLoopEscalatesAfterRoundCapAndResumesOnAnswer(t *testing.T) {
 	if _, err := f.app.Respond(context.Background(), key, "A"); err != nil {
 		t.Fatal(err)
 	}
-	resumesBefore := len(f.claude.resumed)
+	startsBefore := f.claude.starts
 	if err := f.run(context.Background(), key, 4243, io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -143,8 +143,8 @@ func TestReviewLoopEscalatesAfterRoundCapAndResumesOnAnswer(t *testing.T) {
 	if got.State != task.WaitingForCI || !got.LatestReview().Clean || len(got.CompetingReviews()) != 5 {
 		t.Fatalf("after answer: state %s reviews %d", got.State, len(got.Reviews))
 	}
-	if len(f.claude.resumed) <= resumesBefore || !strings.Contains(f.claude.resumed[len(f.claude.resumed)-1], "Decision: A. Address the remaining findings in another round") {
-		t.Errorf("answer not delivered to retained implementation session: %q", f.claude.prompts)
+	if f.claude.starts != startsBefore+1 || !strings.Contains(f.claude.prompts[startsBefore], "Answer: A. Address the remaining findings in another round") {
+		t.Errorf("answer not delivered to the fresh correction session: %q", f.claude.prompts)
 	}
 	if strings.Contains(f.codex.reviewed[len(f.codex.reviewed)-1], "Address the remaining findings in another round") {
 		t.Error("code reviewer was shown the developer's decision")
@@ -161,7 +161,7 @@ func TestFixRoundsCapsTheLoopApartFromReviewRounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := f.store.recs[key]
-	if got.State != task.NeedsDecision || len(got.CompetingReviews()) != 2 || f.claude.starts != 1 || len(f.claude.resumed) != 1 || !strings.Contains(got.Pending().Question.Issue, "after 1 round of fixes") {
+	if got.State != task.NeedsDecision || len(got.CompetingReviews()) != 2 || f.claude.starts != 2 || len(f.claude.resumed) != 0 || !strings.Contains(got.Pending().Question.Issue, "after 1 round of fixes") {
 		t.Fatalf("state %s reviews %d", got.State, len(got.Reviews))
 	}
 	if !strings.Contains(f.codex.reviewed[0], "Review passes: 5") {
@@ -532,7 +532,7 @@ func TestPlanIsPostedThenAFreshSessionImplementsIt(t *testing.T) {
 	}
 }
 
-func TestReviewFindingsResumeImplementationSessionAfterPlan(t *testing.T) {
+func TestReviewFindingsStartAFreshCorrectionSessionAfterPlan(t *testing.T) {
 	f := newFixture()
 	key := started(t, f, startReq(t))
 	f.claude.turns = []agent.Turn{plannedTurn("sid-1"), prTurn("sid-2"), prTurn("sid-2")}
@@ -540,7 +540,7 @@ func TestReviewFindingsResumeImplementationSessionAfterPlan(t *testing.T) {
 	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if f.claude.starts != 2 || len(f.claude.resumed) != 1 || !strings.Contains(f.claude.resumed[0], "requested changes") {
+	if f.claude.starts != 3 || len(f.claude.resumed) != 0 || !strings.Contains(f.claude.prompts[2], "## Findings to correct") {
 		t.Errorf("review findings must start a correction session: starts %d resumed %q", f.claude.starts, f.claude.resumed)
 	}
 	if !slices.Equal(f.claude.stages, []task.Stage{task.StagePlan, task.StageImplement, task.StageImplement}) {

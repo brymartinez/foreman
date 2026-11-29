@@ -76,7 +76,11 @@ func TestSelfReviewFindingsGoToTheImplementerAndAFreshSelfReviewFollows(t *testi
 	f := newFixture()
 	key := started(t, f, startReq(t))
 	f.claude.turns = []agent.Turn{prTurn("sid-1"), selfFix(prTurn("sid-1"), 1)}
-	f.claude.onResume = func() { setHead(f, "c0ffee2") }
+	f.claude.during = func() {
+		if f.claude.starts == 2 {
+			setHead(f, "c0ffee2")
+		}
+	}
 	f.claude.reviews = []agent.ReviewOutcome{selfFindings()}
 	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
 		t.Fatal(err)
@@ -85,7 +89,7 @@ func TestSelfReviewFindingsGoToTheImplementerAndAFreshSelfReviewFollows(t *testi
 	if kinds(got) != "self! self competing" || got.State != task.WaitingForCI {
 		t.Fatalf("state %s reviews %s", got.State, kinds(got))
 	}
-	if f.claude.starts != 1 || len(f.claude.resumed) != 1 || !strings.Contains(f.claude.resumed[0], "no test covers the 4xx path") {
+	if f.claude.starts != 2 || len(f.claude.resumed) != 0 || !strings.Contains(f.claude.prompts[1], "no test covers the 4xx path") {
 		t.Errorf("correction not started fresh with self-review findings: %q", f.claude.prompts)
 	}
 	if len(f.claude.reviewed) != 2 || strings.Contains(f.claude.reviewed[1], "no test covers the 4xx path") {
@@ -147,14 +151,18 @@ func TestFixesFromBothReviewersShareTheFixLimit(t *testing.T) {
 	f.app.FixRounds = 1
 	key := started(t, f, startReq(t))
 	f.claude.turns = []agent.Turn{prTurn("sid-1"), selfFix(prTurn("sid-1"), 1)}
-	f.claude.onResume = func() { setHead(f, "c0ffee2") }
+	f.claude.during = func() {
+		if f.claude.starts == 2 {
+			setHead(f, "c0ffee2")
+		}
+	}
 	f.claude.reviews = []agent.ReviewOutcome{selfFindings()}
 	f.codex.reviews = []agent.ReviewOutcome{findings("blocking")}
 	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	got := f.store.recs[key]
-	if got.State != task.NeedsDecision || kinds(got) != "self! self competing!" || f.claude.starts != 1 || len(f.claude.resumed) != 1 {
+	if got.State != task.NeedsDecision || kinds(got) != "self! self competing!" || f.claude.starts != 2 || len(f.claude.resumed) != 0 {
 		t.Fatalf("state %s reviews %s fresh turns %d", got.State, kinds(got), f.claude.starts)
 	}
 }
@@ -252,8 +260,8 @@ func TestLocalChangeIsSelfReviewedBeforeTheCompetingReviewAndThePR(t *testing.T)
 			t.Errorf("local self-review prompt carries %q:\n%s", leak, p)
 		}
 	}
-	if !strings.Contains(f.claude.resumed[0], "no test covers the 4xx path") {
-		t.Errorf("local correction turn lacks the self-review findings: %q", f.claude.resumed[0])
+	if !strings.Contains(f.claude.prompts[1], "no test covers the 4xx path") {
+		t.Errorf("local correction turn lacks the self-review findings: %q", f.claude.prompts[1])
 	}
 }
 

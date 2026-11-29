@@ -54,8 +54,8 @@ func TestSelfReviewLimitIsAssessedByTheImplementer(t *testing.T) {
 		}
 		f.claude.turns = []agent.Turn{prTurn("sid"), selfFix(prTurn("sid"), 1), last}
 		f.claude.reviews = []agent.ReviewOutcome{selfFindings(), selfFindings()}
-		f.claude.onResume = func() {
-			if len(f.claude.resumed) == 1 {
+		f.claude.during = func() {
+			if f.claude.starts == 2 {
 				setHead(f, "c0ffee2")
 			}
 		}
@@ -63,8 +63,8 @@ func TestSelfReviewLimitIsAssessedByTheImplementer(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := f.store.recs[key]
-		if len(diag.inputs) != 0 || len(f.claude.resumed) != 2 || !strings.Contains(f.claude.resumed[1], "self-review fix limit is reached") {
-			t.Fatalf("limit did not return to retained implementer: diagnosis %d resumes %v", len(diag.inputs), f.claude.resumed)
+		if len(diag.inputs) != 0 || f.claude.starts != 3 || !strings.Contains(f.claude.prompts[2], "self-review fix limit is reached") {
+			t.Fatalf("limit did not reach the fresh correction: diagnosis %d starts %d", len(diag.inputs), f.claude.starts)
 		}
 		if reject {
 			if got.State != task.WaitingForCI || kinds(got) != "self! self! competing" {
@@ -85,8 +85,8 @@ func TestSelfReviewLimitRejectsAnotherCorrectionWithoutDecision(t *testing.T) {
 	postedPlan(f, f.store.recs[key])
 	f.claude.turns = []agent.Turn{prTurn("sid"), selfFix(prTurn("sid"), 1), selfFix(prTurn("sid"), 2)}
 	f.claude.reviews = []agent.ReviewOutcome{selfFindings(), selfFindings()}
-	f.claude.onResume = func() {
-		if len(f.claude.resumed) == 1 {
+	f.claude.during = func() {
+		if f.claude.starts == 2 {
 			pushHead(f, "c0ffee2")
 		} else {
 			pushHead(f, "c0ffee3")

@@ -33,8 +33,12 @@ func TestAPRRunEntersEachStageBeforeItsTurn(t *testing.T) {
 	f.claude.reviews = []agent.ReviewOutcome{selfFindings(), {Clean: true}}
 	// Each turn sees the stage it runs in already saved.
 	var during []task.State
-	f.claude.during = func() { during = append(during, f.store.recs[key].State) }
-	f.claude.onResume = func() { f.claude.during(); setHead(f, "c0ffee2") }
+	f.claude.during = func() {
+		during = append(during, f.store.recs[key].State)
+		if f.claude.starts == 3 {
+			setHead(f, "c0ffee2")
+		}
+	}
 	seen := recordStages(f)
 	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
 		t.Fatal(err)

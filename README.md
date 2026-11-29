@@ -438,17 +438,18 @@ turn: the issue, context, options, recommendation, and impact if wrong. You can 
 an option label, write your own answer, or press Enter to take the recommendation. Esc
 leaves the remaining questions waiting. Foreman saves each answer in the task record
 and, once all are answered, resumes the current stage's session when one exists.
-After review findings it resumes the implementation session with the findings and
-your answer. If the session is unavailable, the replacement gets the checked plan,
-answered decisions, and outstanding findings. The answer also appears in the PR description.
+If the session is unavailable, the replacement gets the checked plan, answered
+decisions, and outstanding findings. The answer also appears in the PR description.
 
 Foreman checks provider quota before each role call. Exhaustion pauses the role and
 preserves its session and work. Quota never skips a review. Set `skip_self_review: true`
 in `config.yaml` to send new tasks directly to adversarial review for their first
 review. Adversarial review remains required. A task keeps the setting it started
 with, including on restart. Both reviewers inspect the verified fix range
-on follow-ups. Findings go back to the
-implementer, then directly to the reviewer that raised them. The task pauses at its
+on follow-ups. Each new set of findings starts a fresh correction session with the
+checked plan and the findings for that round. If the correction is interrupted or
+asks a question, Foreman resumes that session. The change then goes back to the
+reviewer that raised the findings. The task pauses at its
 fix limit until you choose another round; unresolved adversarial findings cannot be
 accepted.
 

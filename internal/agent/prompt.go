@@ -34,8 +34,7 @@ type TaskBrief struct {
 	Worktree       string
 	// Decisions the developer already answered; a fresh turn must honor them.
 	Decisions []task.Decision
-	// OpenFindings are the latest review's findings when a fresh turn replaces a
-	// session that could not be resumed.
+	// OpenFindings are the findings a fresh implementation turn must address.
 	OpenFindings []task.Finding
 	// Planning makes the turn write the planning documents instead of code.
 	// PlanInstructions is the developer's plan stage for it.
@@ -47,10 +46,13 @@ type TaskBrief struct {
 	// implementation and self-review.
 	PlanText string
 	// Correction starts a fresh turn whose only task is the latest review findings.
-	Correction         bool
-	FindingsReview     *task.Review
-	ReviewLimitReached bool
-	CorrectionAnswers  []task.Decision
+	Correction           bool
+	FindingsReview       *task.Review
+	ReviewLimitReached   bool
+	CorrectionAnswers    []task.Decision
+	ProposedPRTitle      string
+	ProposedPRBody       string
+	ScreenshotsRequested *bool
 	// PriorPR is the pull request of a run the developer reset, or nil.
 	PriorPR *PriorPR
 	// A checkpoint resumes implementation from committed work.
@@ -229,13 +231,16 @@ Set reviewAssessment to null except when assessing the current self-review; reje
 	return s.String()
 }
 
-// correctionPrompt rebuilds a lost implementer session with the checked task,
+// correctionPrompt starts a review repair session with the checked task,
 // answered decisions, and findings to assess.
 func correctionPrompt(b TaskBrief) string {
 	var s strings.Builder
 	fmt.Fprintf(&s, "You are correcting the latest review of %s in a fresh session. Assess the findings using the checked task and developer decisions below. Fix valid defects and reject invalid findings with concrete evidence. If a finding is ambiguous or requires another product decision, return blocked. Do not recover earlier agent transcripts, issue discussion, or planning documents.\n\n", b.Key.Repo)
-	s.WriteString("## Checked work\n\n" + RequirementsValidationInstruction + "\n" + b.PlanText + "\n\n")
+	s.WriteString("## Checked work\n\nPreserve the checked requirements and verify the behavior affected by the findings.\n\n" + b.PlanText + "\n\n")
 	s.WriteString("## Findings to correct\n\n")
+	if b.FindingsReview != nil && b.FindingsReview.Head != "" {
+		fmt.Fprintf(&s, "Reviewed commit: `%s`.\n\n", b.FindingsReview.Head)
+	}
 	writeFindings(&s, b.OpenFindings)
 	if b.FindingsReview != nil {
 		assessmentInstructions(&s, *b.FindingsReview)
@@ -254,10 +259,19 @@ func correctionPrompt(b TaskBrief) string {
 		fullSuiteSection(&s, true)
 	}
 	fmt.Fprintf(&s, "## Workspace\n\nYou are in %s on branch %s, based on origin/%s. Change only what the findings require, run focused validation, commit, and update the same change.\n\n", b.Worktree, b.Branch, b.BaseBranch)
+	if b.LocalReview && b.ProposedPRTitle != "" && b.ProposedPRBody != "" {
+		fmt.Fprintf(&s, "## Existing PR proposal\n\nKeep the title and body unless the fix changes what they describe.\n\nTitle: %s\n\n%s\n\n", b.ProposedPRTitle, b.ProposedPRBody)
+	}
+	if b.LocalReview && b.ScreenshotsRequested != nil {
+		fmt.Fprintf(&s, "The saved PR proposal has screenshotsRequested set to %t. Keep that value unless the checked task or a developer decision requires a change.\n\n", *b.ScreenshotsRequested)
+	}
 	s.WriteString(openingSection(b))
 	s.WriteString(prSection(b.PRInstructions))
 	s.WriteString("\n## When you need a decision\n\nReturn blocked with questions when a finding is ambiguous or needs a product decision. Do not push or open a pull request while blocked.\n\n")
-	fmt.Fprintf(&s, "## Final response\n\nReply with JSON matching the provided schema. Set documents and nextObjective to null. Report validation. %s%s\n", finishedStatus(b), "Return blocked or failed when applicable.")
+	if b.LocalDocuments {
+		s.WriteString("If the checked plan must change, return plan_revision with the affected step and reason.\n\n")
+	}
+	fmt.Fprintf(&s, "## Final response\n\nReply with JSON matching the provided schema. Set documents and nextObjective to null. Report the validation you ran. %s%s\n", finishedStatus(b), "Return blocked or failed when applicable.")
 	return s.String()
 }
 

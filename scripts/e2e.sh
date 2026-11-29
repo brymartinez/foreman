@@ -308,7 +308,11 @@ elif [[ " $* " == *" --resume "* || "$2" == *"You are correcting the latest revi
 		echo "claude implement" >>"$E2E_STATE/agents.log"
 		printf '%s' "$2" >"$E2E_STATE/plan-posted-prompt.txt"
 	else
-		echo "claude resume" >>"$E2E_STATE/agents.log"
+		if [[ " $* " == *" --resume "* ]]; then
+			echo "claude resume" >>"$E2E_STATE/agents.log"
+		elif [[ "$2" == *"You are correcting the latest review"* ]]; then
+			echo "claude correction start" >>"$E2E_STATE/agents.log"
+		fi
 		printf '%s' "$2" >"$E2E_STATE/resume-prompt.txt"
 		[[ "$2" == *"You are the planner"* || "$2" == *"planned, blocked, or failed"* ]] && planning=1
 		# The final check before handoff: run the full suite on the reviewed commit.
@@ -339,7 +343,10 @@ elif [[ " $* " == *" --resume "* || "$2" == *"You are correcting the latest revi
 			echo "claude local-fix" >>"$E2E_STATE/agents.log"
 			echo "// retry 429" >>widgets.go
 			assessment='"reviewAssessment":null'
-			[[ "$2" == *"self-review"* || "$2" == *"self review"* ]] && assessment='"reviewAssessment":{"round":1,"rejected":[]}'
+			if [[ "$2" == *"For rejected self-review findings"* ]]; then
+				round=$(printf '%s\n' "$2" | sed -n 's/.*For rejected self-review findings, set reviewAssessment to {"round": \([0-9][0-9]*\),.*/\1/p')
+				assessment=$(printf '"reviewAssessment":{"round":%s,"rejected":[]}' "$round")
+			fi
 			git commit -qam "fix: retry 429"
 			if [ -f "$E2E_STATE/fail-correction-output-once" ]; then
 				rm "$E2E_STATE/fail-correction-output-once"
@@ -741,14 +748,15 @@ scenario_quota_pause() {
 }
 
 scenario_self_assessment() {
-	echo "self_assessment: the retained implementer rejects a contextless finding before adversarial review"
+	echo "self_assessment: a fresh correction rejects a finding before adversarial review"
 	setup self_assessment
 	echo "review_before_pr: true" >>"$sandbox/config.yaml"
 	touch "$state/self-findings-once" "$state/reject-self"
 	check "the dashboard delegates #42" start 42
 	check "the runner reaches a clean adversarial review" wait_status "review ✓"
 	local task_file="$sandbox/tasks/acme-widgets-42.md"
-	check "the implementer assesses the findings in its resumed session" contains "$state/agents.log" "claude assess-self"
+	check "the implementer starts a fresh correction" contains "$state/agents.log" "claude correction start"
+	check "the implementer assesses the findings" contains "$state/agents.log" "claude assess-self"
 	check "one independent self-review ran" test "$(grep -c '^claude self-review$' "$state/agents.log")" = 1
 	check "one adversarial review ran" test "$(grep -c '^codex review$' "$state/agents.log")" = 1
 	check "self-review omits task context" no_review_context "$state/self-review-prompt.txt"

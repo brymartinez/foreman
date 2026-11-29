@@ -22,7 +22,7 @@ func TestImplementerCanRejectSelfReviewWithoutAnotherReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := f.store.recs[key]
-	if got.State != task.WaitingForCI || kinds(got) != "self! competing" || f.claude.starts != 1 || len(f.claude.resumed) != 1 {
+	if got.State != task.WaitingForCI || kinds(got) != "self! competing" || f.claude.starts != 2 || len(f.claude.resumed) != 0 {
 		t.Fatalf("state %s reviews %s starts %d resumes %d", got.State, kinds(got), f.claude.starts, len(f.claude.resumed))
 	}
 	if got.Reviews[0].Clean || !got.Reviews[0].AllFindingsRejected() {

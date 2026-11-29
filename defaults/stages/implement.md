@@ -12,7 +12,7 @@
 
 ## Correction turns
 
-- Assess every finding in your retained implementation session using the checked task and developer decisions.
+- Assess the findings for this review round using the checked task and developer decisions.
 - Fix valid findings and rerun their focused checks. Explain any rejected finding with concrete evidence. Report which findings you fixed and which you rejected using the response format provided in the prompt.
 - Report `blocked` when a finding needs a product decision or conflicts with requirements you cannot reconcile. At the self-review fix limit, reject the remaining invalid findings or ask the developer before another correction. Adversarial findings require a clean re-review; the implementer cannot waive its verdict.
 

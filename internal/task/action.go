@@ -37,6 +37,10 @@ type Action struct {
 	Started     bool       `yaml:"started,omitempty"`
 }
 
+func (a Action) IsCorrection() bool {
+	return a.Kind == FixSelfAction || a.Kind == FixAdverseAction
+}
+
 func (a Action) Role() Role {
 	switch a.Kind {
 	case PlanAction:

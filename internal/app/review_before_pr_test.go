@@ -279,14 +279,19 @@ func TestReviewBeforePRFixesFindingsLocallyAndOpensWithTheUpdatedDescription(t *
 	updated := "Retry 5xx only, never 4xx.\n\nCloses #825"
 	f.wt.checkpointHeads = []string{"commit1", "commit2"}
 	f.codex.reviews = []agent.ReviewOutcome{findings("blocking")}
-	f.claude.turns = []agent.Turn{reviewReadyTurn("sid-1", proposedBody), reviewReadyTurn("sid-1", updated), prTurn("sid-1")}
+	initial, corrected := reviewReadyTurn("sid-1", proposedBody), reviewReadyTurn("repair", updated)
+	screenshots := true
+	initial.Outcome.ScreenshotsRequested = &screenshots
+	corrected.Outcome.ScreenshotsRequested = &screenshots
+	f.claude.turns = []agent.Turn{initial, corrected, prTurn("repair")}
 	opensPR(t, f, "commit2", proposedTitle, updated, 2)
 	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	got := f.store.recs[key]
-	fix := f.claude.resumed[0]
-	if !strings.Contains(fix, "4xx retried") || !strings.Contains(fix, "review_ready") || strings.Contains(fix, "pr_opened") {
+	fix := f.claude.prompts[1]
+	if !strings.Contains(fix, "4xx retried") || !strings.Contains(fix, "review_ready") || strings.Contains(fix, "pr_opened") ||
+		!strings.Contains(fix, proposedBody) || !strings.Contains(fix, "screenshotsRequested set to true") {
 		t.Fatalf("fix turn = %q", fix)
 	}
 	if len(f.codex.reviewed) != 2 || strings.Contains(f.codex.reviewed[1], "never 4xx") {
@@ -349,7 +354,7 @@ func TestReviewBeforePRAnotherRoundResetsTheLimitAndContinues(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := f.store.recs[key]
-	if len(f.claude.resumed) < 2 || !strings.Contains(f.claude.resumed[1], "Decision: A.") || !strings.Contains(f.claude.resumed[1], "review_ready") {
+	if len(f.claude.prompts) != 3 || !strings.Contains(f.claude.prompts[2], "Answer: A.") || !strings.Contains(f.claude.prompts[2], "review_ready") {
 		t.Fatalf("answer turns = %q", f.claude.prompts)
 	}
 	if got.State != task.WaitingForCI || got.Delegation.PR != 912 || got.Delegation.PRHead != "commit3" || openTurns(f) != 1 {
@@ -382,7 +387,7 @@ func TestReviewBeforePRFreeTextAnswerReachesTheImplementer(t *testing.T) {
 	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.claude.resumed) < 2 || !strings.Contains(f.claude.resumed[1], "Keep 4xx retries; fix only the logging") {
+	if len(f.claude.prompts) != 3 || !strings.Contains(f.claude.prompts[2], "Keep 4xx retries; fix only the logging") {
 		t.Fatalf("answer turns = %q", f.claude.prompts)
 	}
 	if got := f.store.recs[key]; got.Delegation.PR != 912 {

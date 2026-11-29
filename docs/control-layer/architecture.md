@@ -84,10 +84,10 @@ runs in: PLANNING, IMPLEMENTING, SELF_REVIEW, ADVERSARIAL_REVIEW, or OPENING_PR)
   for each reviewed revision:
     self-reviewer = fresh read-only session, when enabled
       first pass: pinned base...head; follow-up: verified reviewedHead..fixedHead
-      findings -> implementer.Resume, then self-reviewer reviews the fix range
+      findings -> fresh implementer correction, then self-reviewer reviews the fix range
     adversarial reviewer = fresh read-only session
       first pass: pinned base...head; follow-up: verified reviewedHead..fixedHead
-      findings -> implementer.Resume, then return directly to adversarial reviewer
+      findings -> fresh implementer correction, then return directly to adversarial reviewer
       clean -> record verdict and covered head; run final-check and CI handoff gates
   missing or uncertain session / unavailable provider -> preserve progress and pause;
     resume when available or wait for explicit role replacement
@@ -743,9 +743,12 @@ the same commit. The commit message records why it changed.
   it has an unread answer. When review starts after opening the PR, the implementer
   also publishes. Foreman verifies the repo, branch, base, state, and head of the PR.
   A PR the developer retargets keeps its new base.
-- **Resume retained implementation context.** Answers, PR comments, and review
-  findings resume the implementation session when present. A missing or uncertain session pauses the role with progress preserved. Resume it
-  when available or wait for explicit role replacement; other provider errors stop the turn.
+- **Retain the active implementation session.** Each new review correction starts
+  a fresh session with the checked plan, reviewed commit, findings, and developer
+  decisions. An interrupted correction or a developer answer to that correction
+  resumes the same session. Other implementation follow-ups resume the active
+  session when present. A missing or uncertain session pauses the role with
+  progress preserved. Other provider errors stop the turn.
 - **Planning is its own retained role.** The planner receives the issue description and
   confirmed triage decisions, writes Requirements and Implementation plan, and checks both against
   that scope before returning `planned`. The plan specifies the starting conditions,
@@ -898,9 +901,9 @@ the same commit. The commit message records why it changed.
 
 - **Each task uses four roles.** The planner has one retained session. It receives
   confirmed triage and returns Requirements and Implementation plan after checking both against
-  that scope. The implementer has one retained session across fixes, questions,
-  checkpoints, merge repairs, final checks, and agent-assisted publishing. Both reviewers use
-  a fresh read-only session for each pass. Foreman records the planner and
+  that scope. The implementer replaces its active session when it starts a new
+  review correction. Both reviewers use a fresh read-only session for each pass.
+  Foreman records the planner and
   implementer sessions and each pending action. Retried reviews use the saved
   diff range when it still matches the current revisions.
 - **Session uncertainty pauses safely.** If a session is missing, its launch is
@@ -918,7 +921,7 @@ the same commit. The commit message records why it changed.
   count, and review facts; the role's stage file supplies review guidance.
   Reviewers can read relevant code. The plan, implementation transcript, and earlier
   reviews stay outside their context.
-- **Findings return to their reviewer.** The retained implementer accounts for every
+- **Findings return to their reviewer.** The correction session accounts for every
   self-review finding as fixed or rejected with evidence tied to its round. The
   self-reviewer checks the fix range. After an adversarial finding, the implementer
   verifies that every finding is resolved before Foreman sends the fix diff directly
