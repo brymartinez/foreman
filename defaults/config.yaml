@@ -38,10 +38,12 @@ cleanup:
   delete_merged_branch: true
 exclude_repositories: []
 include_repositories: []
-# Where the workspace's shared records live: notion, obsidian, or sqlite. The
-# Notion token is read from FOREMAN_NOTION_TOKEN on the execution host.
+# Where the workspace's shared records live: notion, obsidian, or sqlite. Unset
+# means the store given a target below, else sqlite where a workspace already exists
+# and notion otherwise. The Notion token is read from FOREMAN_NOTION_TOKEN on the
+# execution host.
 storage:
-  backend: notion
+  # backend: notion
   notion:
     parent_page_id: ""
   # obsidian:

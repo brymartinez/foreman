@@ -958,3 +958,28 @@ func TestAnAmbiguousNoteStillShowsTheQuestionAndGetsTheScopeOnceFixed(t *testing
 		t.Fatalf("entry = %+v", e)
 	}
 }
+
+func TestOnlyRealCodeBlocksAndCommentsHideTheTriageHeading(t *testing.T) {
+	const section = "\n## Confirmed triage\n\nthe scope\n"
+	for name, tc := range map[string]struct {
+		text      string
+		triage    string
+		ambiguous bool
+	}{
+		"fence indented as code":      {text: "intro\n\n    ```\n" + section, triage: "the scope"},
+		"fence indented with a tab":   {text: "intro\n\n\t```\n" + section, triage: "the scope"},
+		"fence indented three spaces": {text: "   ```\n" + section, ambiguous: true},
+		"indented closing fence":      {text: "```\n    ```\n" + section, ambiguous: true},
+		"fence inside a comment":      {text: "<!--\n```\n-->\n" + section, triage: "the scope"},
+		"heading inside a comment":    {text: "<!--\n## Confirmed triage\n-->\n" + section, triage: "the scope"},
+		"unclosed comment":            {text: "<!-- note\n" + section, ambiguous: true},
+		"one line comment":            {text: "<!-- ``` -->\n" + section, triage: "the scope"},
+		"comment inside a code block": {text: "```\n<!--\n```\n" + section, triage: "the scope"},
+		"windows line endings":        {text: "```\r\ncode\r\n```\r\n\n## Confirmed triage\n\nthe scope\n", triage: "the scope"},
+	} {
+		_, triage, err := userText(tc.text, "")
+		if (err != nil) != tc.ambiguous || triage != tc.triage {
+			t.Errorf("%s: triage = %q, err = %v", name, triage, err)
+		}
+	}
+}

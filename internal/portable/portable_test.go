@@ -432,3 +432,17 @@ func TestReplaceWithoutWorkDropsTheOldBranchPRAndCheckpoints(t *testing.T) {
 		t.Fatalf("skip restored work: %d rows", n)
 	}
 }
+
+func TestExportCarriesTheRecordThatStandsForTheIssue(t *testing.T) {
+	s := newService(t)
+	_, worked := seed(t, s)
+	// An idle import in a repository that sorts before the one with the real run.
+	idle := RecordFor(Issue{ID: worked.ID, Title: "Fix cache", Work: &Work{Repo: "aaa/early", State: "open"}}, t0)
+	if err := (store.SQLite{DB: s.DB}).Save(ctx, idle); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := exportYAML(t, s, ExportOptions{IssueID: worked.ID})
+	if len(f.Issues) != 1 || f.Issues[0].Work == nil || f.Issues[0].Work.Repo != "acme/web" {
+		t.Fatalf("exported work = %+v", f.Issues)
+	}
+}

@@ -205,6 +205,8 @@ func Run(ctx context.Context, o Options) (err error) {
 			src, _ := m.logSource()
 			switch a := m.Key(k); a.Kind {
 			case ActionQuit:
+				// A command still launching a runner must not hold the exit for long.
+				o.Source.HurryLaunches()
 				return finish(ctx, o.Out, &m, results, pending)
 			case ActionRefresh:
 				refresh()

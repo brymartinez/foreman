@@ -449,24 +449,23 @@ func (a App) sourceRepo(ctx context.Context, req *StartRequest) (RepoInfo, error
 	return info, nil
 }
 
-// launchTimeout bounds the work between a saved claim and its runner, which no
-// longer ends with the caller's context.
-var launchTimeout = 5 * time.Minute
-
 // launch spawns the runner for the launch claim token, taken with the update that
 // moved the task into a runnable stage, and records its log. If it can't, it marks
-// the task FAILED and releases the claim. The claim is already saved, so a caller
-// cancelled by a signal does not stop it: that would leave an active task with no
-// runner.
+// the task FAILED and releases the claim. A caller cancelled by a signal still gets
+// that outcome recorded: the claim is saved, and abandoning it would leave an active
+// task with no runner.
 func (a App) launch(ctx context.Context, key task.Key, token string) (*task.Record, error) {
+	prepare, done := a.preparation(ctx)
+	defer done()
 	ctx = context.WithoutCancel(ctx)
-	prepare, cancel := context.WithTimeout(ctx, launchTimeout)
-	defer cancel()
 	var pid int
 	var logPath string
 	spawnErr := a.restoreWorktree(prepare, key)
 	if spawnErr == nil {
 		spawnErr = a.launchAccount(prepare, key)
+	}
+	if spawnErr != nil && prepare.Err() != nil && !errors.Is(spawnErr, errTaskRemoved) {
+		spawnErr = fmt.Errorf("%w: %w", context.Cause(prepare), spawnErr)
 	}
 	if errors.Is(spawnErr, errTaskRemoved) {
 		return nil, spawnErr

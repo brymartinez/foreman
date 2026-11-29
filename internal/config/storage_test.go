@@ -225,3 +225,27 @@ func TestBackendDefaultsToSQLiteForAMarkdownWorkspaceNotYetMigrated(t *testing.T
 		})
 	}
 }
+
+// make setup copies the shipped config, which must not pin a store over a workspace
+// the host already has.
+func TestTheShippedConfigLeavesTheStoreToBeResolved(t *testing.T) {
+	shipped, err := os.ReadFile("../../defaults/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		existing bool
+		want     Backend
+	}{{true, BackendSQLite}, {false, BackendNotion}} {
+		home := storageHome(t, string(shipped))
+		if tc.existing {
+			db := filepath.Join(home, ".local/share/foreman/foreman.db")
+			os.MkdirAll(filepath.Dir(db), 0o755)
+			os.WriteFile(db, nil, 0o600)
+		}
+		cfg, err := Load()
+		if err != nil || cfg.Storage.Backend != tc.want {
+			t.Errorf("existing workspace %v: backend = %q, want %q (%v)", tc.existing, cfg.Storage.Backend, tc.want, err)
+		}
+	}
+}

@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -45,29 +47,31 @@ func TestQueueingAnIdleImportedTaskDoesNotKeepItsOldRepository(t *testing.T) {
 	if len(queued) != 1 || queued[0].BlockedReason != "" {
 		t.Fatalf("queued = %+v", queued)
 	}
-	if queued[0].Key.Repo != "" {
-		t.Fatalf("the start is bound to %s; the issue now names o/new", queued[0].Key.Repo)
+	if queued[0].Key.Repo != "o/new" {
+		t.Fatalf("the start is bound to %q; the issue now names o/new", queued[0].Key.Repo)
 	}
 	if li, err := h.s.issueFor(queued[0].Key); err != nil || li.Repo != "o/new" {
 		t.Fatalf("issue = %+v, %v", li, err)
 	}
 }
 
-func TestQueueingAResetTaskUnderAnotherRepositoryIsHeld(t *testing.T) {
+func TestQueueingAResetTaskIsHeldForTheDashboard(t *testing.T) {
 	h := newHarness(t)
 	h.issue("L-0A1B2C3D")
 	rec := h.importedTask("L-0A1B2C3D", "o/old", 7, t0)
 	if err := h.s.Publish(h.ctx, rec.Key); err != nil {
 		t.Fatal(err)
 	}
-	h.queueWithRepository("o/new")
-	queued := h.pull().Queued
-	if len(queued) != 1 || !strings.Contains(queued[0].BlockedReason, "o/old") || !strings.Contains(queued[0].BlockedReason, "o/new") {
-		t.Fatalf("queued = %+v", queued)
-	}
-	h.queueWithRepository("o/old")
-	if queued = h.pull().Queued; len(queued) != 1 || queued[0].BlockedReason != "" || queued[0].Key != rec.Key {
-		t.Fatalf("queued = %+v", queued)
+	// No Repository value can make a queued start continue a reset task.
+	for _, repo := range []string{"o/new", "o/old"} {
+		h.queueWithRepository(repo)
+		queued := h.pull().Queued
+		if len(queued) != 1 || queued[0].Key != rec.Key {
+			t.Fatalf("queued = %+v", queued)
+		}
+		if reason := queued[0].BlockedReason; !strings.Contains(reason, "o/old") || !strings.Contains(reason, "dashboard") || strings.Contains(reason, "set Repository") {
+			t.Fatalf("reason = %q", reason)
+		}
 	}
 }
 
@@ -204,5 +208,197 @@ func TestMoveCopiesAnIssueThatHasRecordsInTwoRepositories(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(said, "\n"), "stays in the local database") {
 		t.Fatalf("the move did not name the record it left: %v", said)
+	}
+}
+
+func TestAQueuedIssueStartsInTheRepositoryItNames(t *testing.T) {
+	h := newHarness(t)
+	h.mem.UserCreate(TaskEntry{Name: "New work", Description: "See https://github.com/o/other.", Repository: "o/named", Queue: true})
+	queued := h.pull().Queued
+	if len(queued) != 1 || queued[0].Key.Repo != "o/named" || queued[0].BlockedReason != "" {
+		t.Fatalf("queued = %+v", queued)
+	}
+}
+
+// halfWritten publishes an issue whose entry is created without the end of its
+// description, and returns the issue and the entry's reference.
+func (h *harness) halfWritten() (localissues.Issue, string) {
+	h.t.Helper()
+	li := localissues.Issue{ID: "L-0A1B2C3D", Title: "Add storage", Description: "first half and second half of a long description", Status: localissues.Open, CreatedAt: t0, UpdatedAt: t0}
+	if err := localissues.PutIn(h.s.DB, li); err != nil {
+		h.t.Fatal(err)
+	}
+	h.mem.PartialOnWrite = h.mem.Writes + 1
+	if err := h.s.Publish(h.ctx, localissues.Key(li.ID, "")); err == nil {
+		h.t.Fatal("the dropped write must be reported")
+	}
+	h.mem.PartialOnWrite = 0
+	return li, h.entries()[0].Ref
+}
+
+func (h *harness) hostTriage(text string) {
+	h.t.Helper()
+	if err := h.s.saveTriage(localissues.Key("L-0A1B2C3D", ""), text); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func TestCompletingAHalfWrittenEntryKeepsWhatTheHostChangedMeanwhile(t *testing.T) {
+	h := newHarness(t)
+	h.hostTriage("the first scope")
+	li, _ := h.halfWritten()
+	li.Title, li.SourceURL, li.Description = "Renamed on the host", "https://example.com/1", "rewritten on the host"
+	if err := localissues.PutIn(h.s.DB, li); err != nil {
+		t.Fatal(err)
+	}
+	h.hostTriage("the second scope")
+	// Completes the entry, then copies the scope it still holds the old text of.
+	for range 2 {
+		h.pull()
+		if err := h.s.Publish(h.ctx, localissues.Key(li.ID, "")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.pull()
+	got, err := localissues.GetIn(h.s.DB, li.ID)
+	if err != nil || got.Title != li.Title || got.SourceURL != li.SourceURL || got.Description != li.Description {
+		t.Fatalf("the host's issue became %+v, %v", got, err)
+	}
+	if scope, _ := h.s.triage(localissues.Key(li.ID, "")); scope != "the second scope" {
+		t.Fatalf("the host's scope became %q", scope)
+	}
+	if e := h.entries()[0]; e.ConfirmedTriage != "the second scope" {
+		t.Fatalf("the entry's scope is %q", e.ConfirmedTriage)
+	}
+}
+
+func TestEditsTypedIntoAHalfWrittenEntryStillApply(t *testing.T) {
+	for _, hostMoved := range []bool{false, true} {
+		h := newHarness(t)
+		li, ref := h.halfWritten()
+		h.mem.UserEdit(ref, func(e *TaskEntry) {
+			e.Name, e.ConfirmedTriage, e.ScopeConfirmed = "Renamed in the store", "typed in the store", true
+		})
+		if hostMoved {
+			// A change to another field must not discard the store's edit.
+			li.SourceURL = "https://example.com/1"
+			if err := localissues.PutIn(h.s.DB, li); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := h.s.Publish(h.ctx, localissues.Key(li.ID, "")); err != nil {
+			t.Fatal(err)
+		}
+		h.pull()
+		got, err := localissues.GetIn(h.s.DB, li.ID)
+		if err != nil || got.Title != "Renamed in the store" || got.SourceURL != li.SourceURL {
+			t.Fatalf("host moved %v: issue = %+v, %v", hostMoved, got, err)
+		}
+		if scope, _ := h.s.triage(localissues.Key(li.ID, "")); scope != "typed in the store" {
+			t.Fatalf("host moved %v: scope = %q", hostMoved, scope)
+		}
+		if e := h.entries()[0]; e.ConfirmedTriage != "typed in the store" {
+			t.Fatalf("host moved %v: the typed scope was overwritten with %q", hostMoved, e.ConfirmedTriage)
+		}
+	}
+}
+
+// unlisted fails every listing while set.
+type unlisted struct {
+	*Memory
+	err error
+}
+
+func (u *unlisted) ListTasks(ctx context.Context) ([]TaskEntry, error) {
+	if u.err != nil {
+		return nil, u.err
+	}
+	return u.Memory.ListTasks(ctx)
+}
+
+func TestAnEntryThatCannotBeReadBackStaysUnfinished(t *testing.T) {
+	h := newHarness(t)
+	li, _ := h.halfWritten()
+	li.Title = "Renamed on the host"
+	if err := localissues.PutIn(h.s.DB, li); err != nil {
+		t.Fatal(err)
+	}
+	backend := &unlisted{Memory: h.mem, err: errors.New("store is down")}
+	h.s.Backend = backend
+	key := localissues.Key(li.ID, "")
+	if err := h.s.Publish(h.ctx, key); err == nil {
+		t.Fatal("the failed read back was not reported")
+	}
+	if row, err := h.s.row("task", li.ID); err != nil || row.Digest != "" {
+		t.Fatalf("row = %+v, %v", row, err)
+	}
+	backend.err = nil
+	if err := h.s.Publish(h.ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	h.pull()
+	if got, _ := localissues.GetIn(h.s.DB, li.ID); got.Title != li.Title {
+		t.Fatalf("title = %q", got.Title)
+	}
+}
+
+// shortScope is a store whose scope field holds at most ten characters.
+type shortScope struct{ *Memory }
+
+func (s shortScope) UpsertTask(ctx context.Context, p TaskPublish) (string, error) {
+	existing, err := s.TaskFields(ctx, p.Record.ID)
+	if err != nil {
+		return "", err
+	}
+	if (existing == nil || p.Reseed) && len(p.Create.ConfirmedTriage) > 10 {
+		return "", fmt.Errorf("%w: shorten it", ErrScopeTooLong)
+	}
+	return s.Memory.UpsertTask(ctx, p)
+}
+
+func (s shortScope) ConfirmScope(ctx context.Context, id, triage string, unchanged func(string) bool) (bool, error) {
+	if len(triage) > 10 {
+		return false, fmt.Errorf("%w: shorten it", ErrScopeTooLong)
+	}
+	return s.Memory.ConfirmScope(ctx, id, triage, unchanged)
+}
+
+func TestScopeTooLongForTheStoreStillPublishesTheTask(t *testing.T) {
+	h := newHarness(t)
+	h.s.Backend = shortScope{h.mem}
+	h.issue("L-0A1B2C3D")
+	key := localissues.Key("L-0A1B2C3D", "")
+	const long = "a scope much longer than the field"
+	h.hostTriage(long)
+	for _, title := range []string{"first", "second"} {
+		rec := &task.Record{Key: localissues.Key("L-0A1B2C3D", "o/r"), Identifier: "L-0A1B2C3D", Kind: task.Issue, Title: title, State: task.Planning, Delegation: &task.Delegation{}}
+		h.saveTask(rec)
+		if err := h.s.Publish(h.ctx, key); err != nil {
+			t.Fatalf("publish %s: %v", title, err)
+		}
+		if es := h.entries(); len(es) != 1 || es[0].Record == nil || es[0].Record.Title != title || es[0].ConfirmedTriage != "" || es[0].ScopeConfirmed {
+			t.Fatalf("entries = %+v", es)
+		}
+		h.pull()
+		if scope, _ := h.s.triage(key); scope != long {
+			t.Fatalf("the host's scope became %q", scope)
+		}
+	}
+	h.hostTriage("short")
+	if err := h.s.Publish(h.ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if e := h.entries()[0]; e.ConfirmedTriage != "short" || !e.ScopeConfirmed {
+		t.Fatalf("entry = %+v", e)
+	}
+}
+
+func TestAMoveKeepsRefusingScopeTooLongForTheStore(t *testing.T) {
+	h := newHarness(t)
+	h.s.Backend, h.s.Reseed = shortScope{h.mem}, true
+	h.issue("L-0A1B2C3D")
+	h.hostTriage("a scope much longer than the field")
+	if err := h.s.Publish(h.ctx, localissues.Key("L-0A1B2C3D", "")); !errors.Is(err, ErrScopeTooLong) {
+		t.Fatalf("publish = %v", err)
 	}
 }

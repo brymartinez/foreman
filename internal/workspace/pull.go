@@ -287,18 +287,33 @@ func (s *Sync) syncIssue(ctx context.Context, e TaskEntry, key task.Key, seen st
 }
 
 // queueTarget is the key a queued start asks for, and why it cannot start. A local
-// task that never started binds no repository, so the start chooses one from the
-// issue's current fields. A reset task keeps its repository, so a Repository field
-// that names another one holds the request.
-func queueTarget(e TaskEntry, key task.Key, rec *task.Record) (task.Key, string) {
-	if rec == nil || key.Source == task.Local && rec.Binding() == 0 {
+// issue that never started binds no repository: the start takes the one the issue
+// names, and chooses one from its text only when it names none. A reset task waits
+// for a manual start, which queueing cannot stand in for.
+func queueTarget(key task.Key, rec *task.Record, li *localissues.Issue) (task.Key, string) {
+	if key.Source != task.Local {
+		if rec != nil {
+			key = rec.Key
+		}
 		return key, ""
 	}
-	want := strings.TrimSpace(e.Repository)
-	if key.Source == task.Local && rec.Delegation == nil && want != "" && !strings.EqualFold(want, string(rec.Repo)) {
-		return rec.Key, fmt.Sprintf("the Repository field names %s, but this task already belongs to %s; set Repository to %s to continue it", want, rec.Repo, rec.Repo)
+	switch {
+	case rec != nil && rec.Delegation != nil:
+		return rec.Key, ""
+	case rec != nil && rec.Reset != nil:
+		return rec.Key, fmt.Sprintf("this task was reset in %s and waits for a start from the dashboard; queueing cannot restart it", rec.Repo)
 	}
-	return rec.Key, ""
+	if li == nil {
+		return key, ""
+	}
+	if repo, err := task.ParseRepo(strings.TrimSpace(li.Repo)); err == nil {
+		key.Repo = repo
+		// An imported record of the same repository is the one the start continues.
+		if rec != nil && strings.EqualFold(string(rec.Repo), string(repo)) {
+			key = rec.Key
+		}
+	}
+	return key, ""
 }
 
 // collect adds the entry's pending answer and queue request to out.
@@ -323,7 +338,12 @@ func (s *Sync) collect(ctx context.Context, e TaskEntry, id string, key task.Key
 				s.logf("%v", err)
 			}
 		}
-		target, held := queueTarget(e, key, rec)
+		li, err := s.issueFor(key)
+		target, held := queueTarget(key, rec, li)
+		if err != nil {
+			s.logf("read issue %s: %v", id, err)
+			held = "wait for the issue to finish syncing before queueing"
+		}
 		if queueBlock == "" {
 			queueBlock = held
 		}

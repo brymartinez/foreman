@@ -22,6 +22,10 @@ var ErrNoPayload = errors.New("the entry has no knowledge payload")
 // publishes.
 var ErrScopeUnreadable = errors.New("the entry's confirmed scope cannot be read")
 
+// ErrScopeTooLong is a store's refusal of confirmed scope longer than its field
+// holds. Cut short, the prefix would read back as an edit.
+var ErrScopeTooLong = errors.New("the confirmed triage is too long for the store")
+
 // TaskEntry is one task as the store holds it: the user's fields, the
 // Foreman-owned fields it last published, and the parsed payload.
 type TaskEntry struct {

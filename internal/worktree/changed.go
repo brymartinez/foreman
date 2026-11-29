@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+
+	"github.com/brymartinez/foreman/internal/subprocess"
 )
 
 // ChangedPaths lists every path that differs between from and to, sorted. A rename
@@ -22,8 +24,8 @@ func (Git) ChangedPaths(ctx context.Context, dir, from, to string) ([]string, er
 	if !strings.HasPrefix(strings.TrimSpace(string(sha)), strings.ToLower(from)) {
 		return nil, fmt.Errorf("%s names a ref, not a commit SHA", from)
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "merge-base", "--is-ancestor", from, to)
-	if err := cmd.Run(); err != nil {
+	cmd := subprocess.Command(ctx, "git", "-C", dir, "merge-base", "--is-ancestor", from, to)
+	if err := subprocess.Run(cmd); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 {
 			return nil, fmt.Errorf("%s is not an ancestor of %s", from, to)

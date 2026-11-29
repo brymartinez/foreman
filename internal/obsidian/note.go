@@ -332,25 +332,34 @@ func userText(s, id string) (desc, triage string, err error) {
 	}
 	var headings []int
 	var fence string // the opening run of the code block the line is in
-	hidden := false  // the open code block holds the heading
+	comment := false // the line is inside an HTML comment that spans lines
+	hidden := ""     // what the open block that holds the heading is
 	for i, l := range lines {
-		t := strings.TrimSpace(l)
+		t := blockText(l)
 		switch {
-		case fence != "":
-			if strings.HasPrefix(t, fence) && strings.Trim(t, fence[:1]) == "" {
-				fence, hidden = "", false
+		case comment:
+			if strings.Contains(l, "-->") {
+				comment, hidden = false, ""
 			} else if isTriageHeading(l) {
-				hidden = true
+				hidden = "comment"
+			}
+		case fence != "":
+			if strings.HasPrefix(t, fence) && strings.TrimRight(strings.TrimLeft(t, fence[:1]), " \t\r") == "" {
+				fence, hidden = "", ""
+			} else if isTriageHeading(l) {
+				hidden = "code block"
 			}
 		case openingFence(t) != "":
 			fence = openingFence(t)
+		case strings.HasPrefix(t, "<!--") && !strings.Contains(t, "-->"):
+			comment = true
 		case isTriageHeading(l):
 			headings = append(headings, i)
 		}
 	}
 	switch {
-	case hidden:
-		return "", "", fmt.Errorf("an unclosed code block holds the %q heading", triageHeading)
+	case hidden != "":
+		return "", "", fmt.Errorf("an unclosed %s holds the %q heading", hidden, triageHeading)
 	case len(headings) > 1:
 		return "", "", fmt.Errorf("more than one %q heading; keep one, or put the others in a code block", triageHeading)
 	case len(headings) == 1:
@@ -359,10 +368,19 @@ func userText(s, id string) (desc, triage string, err error) {
 	return strings.TrimSpace(s), "", nil
 }
 
-// isTriageHeading reports the heading line. Four spaces would make it code.
-func isTriageHeading(l string) bool {
+// blockText is a line without the indentation a Markdown block may have. A line
+// indented four spaces or more is code, which starts no block, and yields "".
+func blockText(l string) string {
 	t := strings.TrimLeft(l, " ")
-	return len(l)-len(t) <= 3 && strings.TrimRight(t, " \t") == triageHeading
+	if len(l)-len(t) > 3 || strings.HasPrefix(t, "\t") {
+		return ""
+	}
+	return t
+}
+
+// isTriageHeading reports the heading line.
+func isTriageHeading(l string) bool {
+	return strings.TrimRight(blockText(l), " \t") == triageHeading
 }
 
 // openingFence returns the run of backticks or tildes that opens a code block.

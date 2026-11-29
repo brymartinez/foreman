@@ -131,11 +131,8 @@ func exportIssue(q reader, recs []*task.Record, id string) (Issue, error) {
 	default:
 		out.Triage = strings.TrimSpace(triage)
 	}
-	for _, rec := range recs {
-		if rec.Source == task.Local && rec.ExternalID == id {
-			out.Work = WorkOf(rec)
-			break
-		}
+	if rec := task.LocalPrimary(recs, id); rec != nil {
+		out.Work = WorkOf(rec)
 	}
 	return out, nil
 }

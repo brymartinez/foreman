@@ -1040,7 +1040,7 @@ func TestOversizedConfirmedTriageIsRefusedNotCutShort(t *testing.T) {
 	}
 	long := strings.Repeat("a", maxRichText*maxCodeItems+1)
 	publish := workspace.TaskPublish{Record: rec("L-0A1B2C3D", "INBOX", ""), Create: workspace.TaskSeed{Name: "N", ConfirmedTriage: long, ScopeConfirmed: true}}
-	if _, err := b.UpsertTask(ctx, publish); err == nil || !strings.Contains(err.Error(), "confirmed triage") {
+	if _, err := b.UpsertTask(ctx, publish); !errors.Is(err, workspace.ErrScopeTooLong) || !strings.Contains(err.Error(), "confirmed triage") {
 		t.Fatalf("create = %v", err)
 	}
 	if entries, err := b.ListTasks(ctx); err != nil || len(entries) != 0 {
@@ -1054,7 +1054,7 @@ func TestOversizedConfirmedTriageIsRefusedNotCutShort(t *testing.T) {
 	if _, err := b.UpsertTask(ctx, publish); err == nil {
 		t.Fatal("a reseed cut the scope short")
 	}
-	if wrote, err := b.ConfirmScope(ctx, "L-0A1B2C3D", long, func(string) bool { return true }); err == nil || wrote {
+	if wrote, err := b.ConfirmScope(ctx, "L-0A1B2C3D", long, func(string) bool { return true }); !errors.Is(err, workspace.ErrScopeTooLong) || wrote {
 		t.Fatalf("confirm = %v, %v", wrote, err)
 	}
 	if got, err := b.TaskFields(ctx, "L-0A1B2C3D"); err != nil || got.ConfirmedTriage != "short" {

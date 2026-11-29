@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -402,7 +403,7 @@ func (s *Sync) publish(ctx context.Context, key task.Key, reason string) error {
 	if seen := seenOrEmpty(prev.TriageSeen); prev.Ref != "" && !unfinished && !s.Reseed && triageHash(triage) != seen {
 		wrote, err := s.Backend.ConfirmScope(ctx, id, triage, func(current string) bool { return triageHash(current) == seen })
 		switch {
-		case errors.Is(err, ErrScopeUnreadable):
+		case errors.Is(err, ErrScopeUnreadable), errors.Is(err, ErrScopeTooLong):
 			s.logf("copy the confirmed scope of %s: %v", id, err)
 		case err != nil:
 			return fmt.Errorf("copy the confirmed scope of %s: %w", id, err)
@@ -428,7 +429,16 @@ func (s *Sync) publish(ctx context.Context, key task.Key, reason string) error {
 	// A reply already in the store answers the question it shows, so it goes in the
 	// write that replaces that question.
 	clearAnswer := !coded && stored != prev.Question && !adopt
-	ref, err := s.Backend.UpsertTask(ctx, TaskPublish{Record: r, ReplyCode: code, Reason: scrubHost(reason, b.rec), Create: seed, Resume: unfinished, Reseed: s.Reseed, Move: s.Reseed, ClearAnswer: clearAnswer})
+	pub := TaskPublish{Record: r, ReplyCode: code, Reason: scrubHost(reason, b.rec), Create: seed, Resume: unfinished, Reseed: s.Reseed, Move: s.Reseed, ClearAnswer: clearAnswer}
+	ref, err := s.Backend.UpsertTask(ctx, pub)
+	if errors.Is(err, ErrScopeTooLong) && !s.Reseed {
+		// The entry is made without the scope, so its status and questions still
+		// show. A move must copy everything, so it keeps the refusal.
+		s.logf("publish %s without its confirmed scope: %v", id, err)
+		seed.ConfirmedTriage, seed.ScopeConfirmed = "", false
+		pub.Create = seed
+		ref, err = s.Backend.UpsertTask(ctx, pub)
+	}
 	if err != nil {
 		if prev.Ref == "" {
 			// The entry may exist half written, and a create whose response was lost
@@ -440,20 +450,95 @@ func (s *Sync) publish(ctx context.Context, key task.Key, reason string) error {
 			if serr := s.saveRow("task", id, row{Ref: ref, AnswerDigest: prev.AnswerDigest, Stage: prev.Stage, StageAt: prev.StageAt, Question: prev.Question}); serr != nil {
 				s.logf("%v", serr)
 			}
+			if prev.FieldsSeen == "" {
+				// What this attempt wrote, for the publish that completes the entry.
+				if serr := s.recordSeeded(id, seed); serr != nil {
+					s.logf("%v", serr)
+				}
+			}
 		}
 		return fmt.Errorf("publish %s: %w", id, err)
+	}
+	if unfinished {
+		// Before the digest is saved, so a failure here leaves the entry unfinished.
+		if err := s.recordCompleted(ctx, id, ref, prev, seed); err != nil {
+			return fmt.Errorf("publish %s: %w", id, err)
+		}
 	}
 	if err := s.saveRow("task", id, row{Ref: ref, Digest: digest, AnswerDigest: prev.AnswerDigest, Stage: status, StageAt: stageAt.Format(time.RFC3339), Question: stored}); err != nil {
 		return err
 	}
-	if prev.Ref == "" || unfinished {
+	if prev.Ref == "" {
 		// A new entry was seeded from the host, so the store's copy is what the host has.
-		if err := s.setSeen(id, "fields_seen", fieldsHash(TaskEntry{Name: seed.Name, Description: seed.Description, SourceURL: seed.SourceURL, Repository: seed.Repository, Tags: seed.Tags})); err != nil {
-			return err
-		}
-		return s.setSeen(id, "triage_seen", triageHash(seed.ConfirmedTriage))
+		return s.recordSeeded(id, seed)
 	}
 	return nil
+}
+
+// entry is the seed as the entry it creates holds it.
+func (t TaskSeed) entry() TaskEntry {
+	return TaskEntry{Name: t.Name, Description: t.Description, SourceURL: t.SourceURL, Repository: t.Repository, Tags: t.Tags}
+}
+
+// recordSeeded records a seed's fields and scope as what the store holds.
+func (s *Sync) recordSeeded(id string, seed TaskSeed) error {
+	if err := s.setSeen(id, "fields_seen", fieldsHash(seed.entry())); err != nil {
+		return err
+	}
+	return s.setSeen(id, "triage_seen", triageHash(seed.ConfirmedTriage))
+}
+
+// recordCompleted records what the host has reconciled once a half-written entry is
+// complete. A field the host has left alone since the first attempt stays recorded
+// as that attempt wrote it, so an edit typed in the store still applies. A field the
+// host has changed since is recorded as the entry holds it now, because the entry
+// may still show the older text, which must not replace the host's.
+func (s *Sync) recordCompleted(ctx context.Context, id, ref string, prev row, seed TaskSeed) error {
+	attempted := strings.Split(prev.FieldsSeen, ",")
+	now := fieldParts(seed.entry())
+	recorded := len(attempted) == len(now)
+	fieldsMoved := !recorded || !slices.Equal(attempted, now[:])
+	triageMoved := seenOrEmpty(prev.TriageSeen) != triageHash(seed.ConfirmedTriage)
+	if !fieldsMoved && !triageMoved {
+		return nil
+	}
+	held, err := s.entryAt(ctx, ref)
+	if err != nil {
+		return fmt.Errorf("read back the completed entry: %w", err)
+	}
+	if fieldsMoved {
+		parts := fieldParts(held)
+		for i := range parts {
+			if recorded && attempted[i] == now[i] {
+				parts[i] = attempted[i]
+			}
+		}
+		if err := s.setSeen(id, "fields_seen", strings.Join(parts[:], ",")); err != nil {
+			return err
+		}
+	}
+	if triageMoved {
+		return s.setSeen(id, "triage_seen", triageHash(held.ConfirmedTriage))
+	}
+	return nil
+}
+
+// entryAt reads the user fields of the entry at ref, its description included.
+func (s *Sync) entryAt(ctx context.Context, ref string) (TaskEntry, error) {
+	entries, err := s.Backend.ListTasks(ctx)
+	if err != nil {
+		return TaskEntry{}, err
+	}
+	for _, e := range entries {
+		if e.Ref != ref {
+			continue
+		}
+		if e.ID == "" {
+			return TaskEntry{}, fmt.Errorf("the entry cannot be read: %v", e.ParseErr)
+		}
+		return e, nil
+	}
+	return TaskEntry{}, errors.New("the store does not list it yet")
 }
 
 // unknownRef marks an entry a create may have made without telling the host where.

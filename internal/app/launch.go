@@ -1,11 +1,13 @@
 package app
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/brymartinez/foreman/internal/task"
 )
@@ -17,6 +19,8 @@ import (
 type Launches struct {
 	mu   sync.Mutex
 	held int
+	// leaving closes once the process wants to exit.
+	leaving chan struct{}
 	// idle is set once the process stops launching, and closes when nothing is held.
 	idle chan struct{}
 }
@@ -54,8 +58,43 @@ func (l *Launches) stopping() bool {
 	return l.idle != nil
 }
 
-// StopLaunches refuses further launches. The channel it returns closes once those
-// under way have their runners.
+// quitting closes once the process wants to exit. A nil Launches never does.
+func (l *Launches) quitting() <-chan struct{} {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.leavingLocked()
+}
+
+func (l *Launches) leavingLocked() chan struct{} {
+	if l.leaving == nil {
+		l.leaving = make(chan struct{})
+	}
+	return l.leaving
+}
+
+func (l *Launches) leaveLocked() {
+	select {
+	case <-l.leavingLocked():
+	default:
+		close(l.leaving)
+	}
+}
+
+// HurryLaunches says the process wants to exit, so a launch has only launchGrace
+// left to prepare. It refuses nothing: a command already under way still finishes.
+func (a App) HurryLaunches() {
+	if l := a.Launches; l != nil {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.leaveLocked()
+	}
+}
+
+// StopLaunches hurries those under way and refuses further launches. The channel it
+// returns closes once those under way have recorded how they ended.
 func (a App) StopLaunches() <-chan struct{} {
 	l := a.Launches
 	if l == nil {
@@ -67,11 +106,51 @@ func (a App) StopLaunches() <-chan struct{} {
 	defer l.mu.Unlock()
 	if l.idle == nil {
 		l.idle = make(chan struct{})
+		l.leaveLocked()
 		if l.held == 0 {
 			close(l.idle)
 		}
 	}
 	return l.idle
+}
+
+// launchTimeout bounds a launch's preparation, and launchGrace what is left of it
+// once the caller is cancelled or the process wants to exit.
+var (
+	launchTimeout = 5 * time.Minute
+	launchGrace   = 30 * time.Second
+)
+
+var (
+	errLaunchSlow    = errors.New("preparing the launch took too long")
+	errLaunchAtLeave = errors.New("foreman was exiting and the launch was not ready")
+)
+
+// preparation is the context a launch prepares under. The claim is already saved, so
+// the caller's cancellation does not end it at once: that would fail a launch that
+// was about to finish. It ends after launchTimeout, or launchGrace after the caller
+// is cancelled or the process stops launching, and its cause says which.
+func (a App) preparation(ctx context.Context) (context.Context, func()) {
+	limited, stopTimer := context.WithTimeoutCause(context.WithoutCancel(ctx), launchTimeout, errLaunchSlow)
+	prepare, abandon := context.WithCancelCause(limited)
+	quitting, grace := a.Launches.quitting(), launchGrace
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-quitting:
+		case <-prepare.Done():
+			return
+		}
+		select {
+		case <-time.After(grace):
+			abandon(errLaunchAtLeave)
+		case <-prepare.Done():
+		}
+	}()
+	return prepare, func() {
+		abandon(nil)
+		stopTimer()
+	}
 }
 
 // launching reports a launch in progress: its launcher still runs and has not

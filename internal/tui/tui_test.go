@@ -34,6 +34,7 @@ func (s stubSource) Start(context.Context, app.StartRequest) (*task.Record, erro
 func (s stubSource) ReserveSlot(context.Context, task.Key) (func(), error) {
 	return func() {}, nil
 }
+func (s stubSource) HurryLaunches() {}
 func (s stubSource) StopLaunches() <-chan struct{} {
 	done := make(chan struct{})
 	close(done)

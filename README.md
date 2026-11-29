@@ -771,14 +771,16 @@ from SQLite and leaves the queue alone. Moving back to `sqlite` is not supported
   `L-` ID.
 - **Confirm scope** by filling `Confirmed triage` (Obsidian: a `## Confirmed triage`
   section) and ticking `Scope confirmed`. In Obsidian, keep the hidden
-  `foreman:triage` line under the heading Foreman wrote. A note without it needs exactly
-  one such heading outside code blocks. Foreman leaves an ambiguous note unread and
-  says why in `workspace.log`. A Notion property holds at most 200,000 characters, and
-  Foreman refuses longer triage.
+  `foreman:triage` line under the heading Foreman wrote. A note without it needs
+  exactly one such heading outside code blocks and HTML comments. Foreman leaves an
+  ambiguous note unread and says why in `workspace.log`. A Notion property holds at
+  most 200,000 characters; Foreman never cuts longer triage. It publishes the task
+  without it and says so in `workspace.log`.
 - **Queue** ticks start the task on the host at the next refresh, even with auto mode off.
   The box clears when it starts. If it cannot start, it stays ticked and the Foreman
-  section says why. A task that has not started uses the current `Repository` field
-  and triage links; a reset task stays in its repository.
+  section says why. A task that has not started uses the `Repository` field, or the
+  links in its description and triage when the field is empty. A reset task has to be
+  started from the dashboard.
 - **Answer in Notion** by copying the code in brackets shown with the current
   question into `Answer`, followed by a space and your reply. For example, if
   `Question` reads `[0123456789ab] Which approach?`, enter `0123456789ab A`.

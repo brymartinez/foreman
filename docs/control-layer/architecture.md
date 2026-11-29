@@ -26,6 +26,7 @@ internal/app          orchestration + ports.go (the interfaces below)
   ├── runner          spawns and checks the detached `foreman __run` process, and
   │                   spawns the detached `foreman __learn` process
   └── stages          resolves ~/.config/foreman/stages/<stage>.md + <repo>/.foreman/<stage>.md
+internal/subprocess   runs the captured git, ssh, and gh commands so each one returns
 internal/task         the durable model: Record, State, Delegation, Decision, Attempt
 ```
 
@@ -302,6 +303,11 @@ the same commit. The commit message records why it changed.
   cancel with a 5-second `WaitDelay`. `App.Cancel` waits up to 30 seconds and never
   SIGKILLs the runner, because that would leave the agent running. Any SIGTERM, SIGINT,
   or SIGHUP counts as a cancel and records FAILED with outcome `cancelled`.
+- **A captured command always returns.** `internal/subprocess` runs `git`, `ssh`, and
+  `gh`. Cancelling sends SIGTERM, so git can remove what it half made, and a
+  5-second `WaitDelay` then kills the command and closes output a leftover child still
+  holds. A command that succeeded and left such a child counts as successful. These
+  commands stay in Foreman's process group, so ssh can still prompt on the terminal.
 - **A removed task file cancels launch and stops its runner.** Launch stops before
   spawning if a preflight read finds no record. If it disappears after spawning,
   launch waits for the new runner to stop and reports a failed stop. Runner writes go
@@ -398,7 +404,7 @@ the same commit. The commit message records why it changed.
   Markdown tasks, triage, or learnings an earlier version kept) and `notion` otherwise, so an
   existing workspace stays put until the developer switches, and a first run that
   creates the database file does not flip a configured target to sqlite. `defaults/config.yaml`
-  sets `notion`. `sqlite` means everything below is off and nothing touches Notion or a
+  leaves it unset, so `make setup` never moves an existing workspace. `sqlite` means everything below is off and nothing touches Notion or a
   vault. `internal/config/storage.go` validates the target: a Notion page ID is
   normalized to 32 hex, and a missing or bad value stops Foreman with a message that
   names the key, `foreman storage check`, and `sqlite`.
@@ -414,8 +420,8 @@ the same commit. The commit message records why it changed.
   leak host state and make two writers fight over it.
 - **One entry per issue.** A local issue can hold a task record in each repository it had
   work in. `task.LocalPrimary` picks the one every publish, pull, queued start, and move
-  uses: the delegation, else the reset mark, else the newest import. The others stay in
-  the host database.
+  uses: the delegation, else the reset mark, else the newest import. `issue export`
+  carries the same one. The others stay in the host database.
 - **Backends are interchangeable behind `workspace.Backend`.** `internal/notion` (standard
   library `net/http` only, `Notion-Version: 2025-09-03`) and `internal/obsidian`
   implement it, and `internal/workspace/backendtest` is the contract both pass.
@@ -448,9 +454,10 @@ the same commit. The commit message records why it changed.
 - **A description cannot become confirmed scope.** Where Foreman writes the
   `## Confirmed triage` heading, it adds a `<!-- foreman:triage ID -->` line under it,
   keyed by the note's `foreman_region`. The heading nearest above that line starts the
-  scope. A note without the line needs exactly one such heading outside code blocks.
+  scope. A note without the line needs exactly one such heading outside code blocks and
+  HTML comments (a fence indented four spaces or more opens no block).
   A repeated line or heading, a line with no heading above, or an unclosed code block
-  around the heading makes the note ambiguous: no field is read from it, and it is
+  or comment around the heading makes the note ambiguous: no field is read from it, and it is
   logged until someone fixes it. Rejected: taking the first or last matching heading,
   since both a description and a triage text can quote it.
 - **Notion limits are the client's job** (`internal/notion/client.go`). 30-second request
@@ -478,7 +485,11 @@ the same commit. The commit message records why it changed.
   `workspace_entries.published_digest`. `App.update` publishes after a committed update;
   a failure is logged to `<log_dir>/workspace.log` and the next refresh retries.
   Issue commands and dashboard intake publish before they return (`state.publishIssue`).
-  Confirming scope on the host after an entry exists copies it to the visible fields unless the store's copy changed since the host last reconciled it. The backend makes that comparison as it writes: Obsidian inside the note edit, Notion on a page read immediately before the update. Notion has no conditional update, so an edit made between those two requests is lost. Each publish tries again while the host and the store differ. A note whose scope cannot be read keeps its text and still takes the status and question. Stage start time is kept per entry so the digest is stable between refreshes.
+  Confirming scope on the host after an entry exists copies it to the visible fields unless the store's copy changed since the host last reconciled it. The backend makes that comparison as it writes: Obsidian inside the note edit, Notion on a page read immediately before the update. Notion has no conditional update, so an edit made between those two requests is lost. Each publish tries again while the host and the store differ. A note whose scope cannot be read, or a store that cannot hold it, keeps its scope and still takes the status and question. A new entry whose scope is too long is made without it; a move fails instead, because it must copy everything.
+  A pull reads no edit from an entry a publish has not finished writing. When a later
+  publish completes it, a field or scope the host left alone since the first attempt
+  still takes an edit typed in the store; one the host changed is recorded as the entry
+  now holds it, so older text there never replaces the host's. Stage start time is kept per entry so the digest is stable between refreshes.
 - **The refresh pulls first.** `App.refreshWorkspace` runs at the start of the inbox
   refresh. `Sync.Pull` gives a user-made entry a new `L-` ID (an entry whose payload names another task, such as a copied note, is never restored from it), saves `Confirmed triage`
   as triage while `Scope confirmed` is ticked (unticking removes nothing), rebuilds a
@@ -501,9 +512,10 @@ the same commit. The commit message records why it changed.
   `App.startQueued`. A request's age is when a pull first saw `Queue` ticked
   (`workspace_entries.queued_at`). Foreman waits for the latest shared issue fields
   and any new confirmed triage to validate and sync before starting the request.
-  A local task that never started binds no repository: its queued start chooses one
-  from the issue's current fields and triage links. A reset task keeps its repository,
-  and a `Repository` field naming another one holds the request.
+  A local task that never started binds no repository: its queued start takes the
+  issue's repository (the `Repository` field), and without one chooses from the
+  description and triage links. A reset task waits for a start from the dashboard, so
+  queueing it holds the request and says so.
   Auto mode's rules apply (confirmed triage, one allowed repository, filters,
   quota, `auto.max_concurrent`, branch proposal) whether or
   not auto mode is on. A start that cannot happen leaves `Queue` ticked and publishes the
@@ -822,7 +834,9 @@ the same commit. The commit message records why it changed.
   to READY_FOR_HUMAN (the gate's, a reopened PR's, a REVIEWED task's whose comments are
   cleared or answered, and an answer turn's that pushed nothing) each require a stored result that covers the head. Without
   one, the task goes to IMPLEMENTING for a final-check implementer turn. The gate
-  launches the runner. A clean adversarial review can reuse an earlier passing
+  launches the runner, claiming the launch in the write that changes the state. The
+  gate also restarts, once, a task asking for this check that has no runner and no
+  live launch. A clean adversarial review can reuse an earlier passing
   result before this turn when Git confirms that its documentation-only evidence
   covers every changed path. The prompt names the head, why the result does not cover it,
   and the paths changed since the last full run. The agent reports the earlier run
@@ -1038,9 +1052,11 @@ the same commit. The commit message records why it changed.
   goroutine; quitting waits for a `Start`, `Cancel`, `Reset`, or `Respond` in flight.
   A refresh also launches runners, so every exit calls `App.StopLaunches`, which refuses
   new launches and waits for each one between its saved claim and its spawned runner.
-  A saved claim ignores the caller's cancellation, so a signal does not abandon it.
-  Preparing the worktree and checking the account have five minutes; the outcome is
-  recorded even when that runs out.
+  A quit calls `App.HurryLaunches` before it waits for those commands.
+  A saved claim outlives the caller's cancellation, so a signal does not abandon it.
+  Preparing the worktree and checking the account have five minutes, cut to 30 seconds
+  once the caller is cancelled or the process is quitting. A launch that runs out of
+  time fails the task with the reason, which leaves it to be restarted.
 - **Reset is offered only where it can act.** `x` and its footer hint appear for a
   FAILED selection; on a narrow footer the hint stays and later hints drop. The
   confirmation replaces the panes with the task file's path, the runner log's path,

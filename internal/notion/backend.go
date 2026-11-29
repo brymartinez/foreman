@@ -583,7 +583,7 @@ func (b *Backend) patch(ctx context.Context, ref string, props map[string]any) e
 // prefix would read back as an edit and replace the host's full copy.
 func checkScopeLength(id, scope string) error {
 	if n, limit := len([]rune(scope)), maxRichText*maxCodeItems; n > limit {
-		return fmt.Errorf("the confirmed triage of %s has %d characters and a Notion property holds %d; shorten it", id, n, limit)
+		return fmt.Errorf("%w: %s has %d characters and a Notion property holds %d; shorten it", workspace.ErrScopeTooLong, id, n, limit)
 	}
 	return nil
 }
