@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/brymartinez/foreman/internal/app"
+	"github.com/brymartinez/foreman/internal/subprocess"
 )
 
 // ConfigureIdentity sets the commit author and committer in the worktree's own config.
@@ -70,9 +71,9 @@ func sshCommand(ctx context.Context, dir string) ([]string, error) {
 		return shell(c), nil
 	}
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "config", "--get", "core.sshCommand")
+	cmd := subprocess.Command(ctx, "git", "-C", dir, "config", "--get", "core.sshCommand")
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
+	err := subprocess.Run(cmd)
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
@@ -96,11 +97,11 @@ func probe(ctx context.Context, sshCmd []string, target, port string) (app.SSHAc
 	}
 	args = append(args, target)
 	var combined bytes.Buffer
-	cmd := exec.CommandContext(ctx, sshCmd[0], args...)
+	cmd := subprocess.Command(ctx, sshCmd[0], args...)
 	cmd.Stdout, cmd.Stderr = &combined, &combined
 	// GitHub exits 1 after a successful greeting because it offers no shell, so the
 	// greeting, not the exit status, decides.
-	runErr := cmd.Run()
+	runErr := subprocess.Run(cmd)
 	if m := greeting.FindStringSubmatch(combined.String()); m != nil {
 		return app.SSHAccount{Host: target, Login: m[1]}, nil
 	}

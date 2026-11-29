@@ -50,7 +50,7 @@ func (a App) gate(ctx context.Context, recs []*task.Record) (map[task.Key][]stri
 			recs[i] = updated
 			continue
 		}
-		if r.State != task.PRClosed && !(pr.State == "merged" && r.Delegation.RunnerPID == 0) && !gated(r) && !rereview(r) {
+		if r.State != task.PRClosed && !(pr.State == "merged" && r.Delegation.RunnerPID == 0) && !gated(r) && !rereview(r) && !unclaimed(r) {
 			// A running task keeps its state until the runner stops.
 			continue
 		}
@@ -98,6 +98,10 @@ func (a App) gate(ctx context.Context, recs []*task.Record) (map[task.Key][]stri
 			}
 			ci.CheckedAt = a.Now()
 		}
+		release, err := a.Launches.hold()
+		if err != nil {
+			continue // quitting: the next refresh advances the task
+		}
 		var note, token string
 		updated, err := a.update(ctx, r.Key, func(cur *task.Record) (*task.Record, error) {
 			if cur.Delegation == nil || cur.Delegation.PR != r.Delegation.PR {
@@ -105,6 +109,10 @@ func (a App) gate(ctx context.Context, recs []*task.Record) (map[task.Key][]stri
 			}
 			// The state is read again under the lock, so a runner that saved since the
 			// list is not overwritten by what this refresh expected to find.
+			if pr.State == "open" && unclaimed(cur) {
+				// Restarted once: a run that stops here again is not started again.
+				cur.LastOutcome = &task.Outcome{Status: "final_check_restarted", Summary: cur.LastOutcome.Summary, At: a.Now()}
+			}
 			switch {
 			case pr.State == "merged" && cur.Delegation.RunnerPID == 0:
 				note = advance(cur, pr, ci, a.Now())
@@ -125,13 +133,12 @@ func (a App) gate(ctx context.Context, recs []*task.Record) (map[task.Key][]stri
 			}
 			return cur, nil
 		})
+		if err == nil && token != "" {
+			updated, err = a.launch(ctx, r.Key, token)
+		}
+		release()
 		if err != nil {
 			return nil, nil, nil, err
-		}
-		if token != "" {
-			if updated, err = a.launch(ctx, r.Key, token); err != nil {
-				return nil, nil, nil, err
-			}
 		}
 		if note != "" {
 			notes[r.Key] = append(notes[r.Key], note)
@@ -140,19 +147,23 @@ func (a App) gate(ctx context.Context, recs []*task.Record) (map[task.Key][]stri
 		// this is where feedback arrives. It runs after advance, so a task
 		// handed over by this same refresh is checked in the same pass.
 		if pr.State == "open" && !a.ReplyToPRFeedback && updated.State == task.Reviewed {
-			var held bool
-			updated, err = a.update(ctx, r.Key, existing(func(cur *task.Record) {
+			var note string
+			handed, err := a.updateHandingBack(ctx, r.Key, existing(func(cur *task.Record) {
 				if cur.State == task.Reviewed {
 					cur.Feedback = nil
-					held = handBackOrHold(cur, a.Now())
+					if handBackOrHold(cur, a.Now()) {
+						note = cur.LastOutcome.Summary
+					}
 				}
 			}))
-			if err == nil && held {
-				notes[r.Key] = append(notes[r.Key], updated.LastOutcome.Summary)
-				updated, err = a.launchFinalCheck(ctx, r.Key)
-			}
 			if err != nil {
 				return nil, nil, nil, err
+			}
+			if handed != nil {
+				updated = handed
+			}
+			if note != "" {
+				notes[r.Key] = append(notes[r.Key], note)
 			}
 		}
 		if pr.State == "open" && a.ReplyToPRFeedback && a.handsOver(updated) {
@@ -280,6 +291,11 @@ func (a App) recheckHandoffPlan(ctx context.Context, rec *task.Record, pr PullRe
 	if readErr == nil && !changed {
 		return nil, "", nil
 	}
+	release, err := a.Launches.hold()
+	if err != nil {
+		return nil, "", err
+	}
+	defer release()
 	var note, token string
 	updated, err := a.update(ctx, rec.Key, func(cur *task.Record) (*task.Record, error) {
 		if cur == nil || cur.Delegation == nil || cur.Delegation.PR != pr.Key.Number || cur.State != rec.State || cur.Delegation.RunnerPID != 0 || launching(cur) {
@@ -378,6 +394,15 @@ func gated(r *task.Record) bool {
 		return latest != nil && latest.Accepted() && latest.PR == d.PR
 	}
 	return false
+}
+
+// unclaimed tasks were sent to their final check and have no runner or live launch.
+// An earlier version saved the state and the launch claim separately, so a quit
+// between them left a task like this, which no dashboard action can start.
+func unclaimed(r *task.Record) bool {
+	d := r.Delegation
+	return d != nil && d.PR != 0 && d.RunnerPID == 0 && !launching(r) && r.State == task.Implementing &&
+		r.LastOutcome != nil && r.LastOutcome.Status == "final_check" && r.FinalCheckPending()
 }
 
 // rereview tasks are in a review stage with no runner, while their PR has a clean
@@ -507,19 +532,32 @@ func handBackOrHold(rec *task.Record, now time.Time) bool {
 	return true
 }
 
-// launchFinalCheck starts the runner for a task handBackOrHold sent to its final check,
-// unless a runner or launch already has it.
-func (a App) launchFinalCheck(ctx context.Context, key task.Key) (*task.Record, error) {
+// updateHandingBack is a.update for a change that may run handBackOrHold. A task it
+// sends to the final check is claimed in that same write and then launched, so no
+// quit between two writes leaves it in a stage with no runner. A quitting process
+// changes nothing and gets a nil record; the next refresh makes the change.
+func (a App) updateHandingBack(ctx context.Context, key task.Key, change func(cur *task.Record) (*task.Record, error)) (*task.Record, error) {
+	release, err := a.Launches.hold()
+	if err != nil {
+		return nil, nil
+	}
+	defer release()
 	var token string
 	updated, err := a.update(ctx, key, func(cur *task.Record) (*task.Record, error) {
-		var err error
-		if cur != nil && cur.Delegation != nil && cur.State == task.Implementing && cur.FinalCheckPending() && cur.Delegation.RunnerPID == 0 && !launching(cur) {
-			token, err = a.claimLaunch(cur)
+		var before task.State
+		if cur != nil {
+			before = cur.State
 		}
-		return cur, err
+		next, err := change(cur)
+		if err != nil || next == nil || next.State == before || next.State != task.Implementing || !next.FinalCheckPending() ||
+			next.Delegation.RunnerPID != 0 || launching(next) {
+			return next, err
+		}
+		token, err = a.claimLaunch(next)
+		return next, err
 	})
-	if err != nil || token == "" {
-		return updated, err
+	if err == nil && token != "" {
+		updated, err = a.launch(ctx, key, token)
 	}
-	return a.launch(ctx, key, token)
+	return updated, err
 }

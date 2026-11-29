@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/brymartinez/foreman/internal/task"
 )
@@ -227,4 +228,221 @@ func TestARunnerThatTakesTheTaskBeforeItsLaunchFinishesKeepsItsRecordAndLog(t *t
 	if got.Delegation.RunnerLog == "" {
 		t.Fatal("the runner log was not recorded")
 	}
+}
+
+// stalledAccounts stops answering once armed reports a saved launch claim, as a
+// command waiting on a dead connection does until it is cancelled.
+type stalledAccounts struct {
+	AccountProvider
+	armed   func() bool
+	entered chan struct{}
+}
+
+func (s stalledAccounts) ActiveAccount(ctx context.Context) (Account, error) {
+	if !s.armed() {
+		return s.AccountProvider.ActiveAccount(ctx)
+	}
+	close(s.entered)
+	<-ctx.Done()
+	return Account{}, ctx.Err()
+}
+
+func TestAStalledLaunchEndsAndRecordsWhy(t *testing.T) {
+	for name, tc := range map[string]struct {
+		timeout, grace time.Duration
+		leave          func(f fixture, cancel context.CancelFunc)
+		why            error
+	}{
+		"the dashboard quits":     {time.Hour, 20 * time.Millisecond, func(f fixture, _ context.CancelFunc) { f.app.StopLaunches() }, errLaunchAtLeave},
+		"a quit waits for it":     {time.Hour, 20 * time.Millisecond, func(f fixture, _ context.CancelFunc) { f.app.HurryLaunches() }, errLaunchAtLeave},
+		"the caller is cancelled": {time.Hour, 20 * time.Millisecond, func(_ fixture, cancel context.CancelFunc) { cancel() }, errLaunchAtLeave},
+		"nothing interrupts it":   {50 * time.Millisecond, time.Hour, func(fixture, context.CancelFunc) {}, errLaunchSlow},
+	} {
+		t.Run(name, func(t *testing.T) {
+			timeout, grace := launchTimeout, launchGrace
+			launchTimeout, launchGrace = tc.timeout, tc.grace
+			defer func() { launchTimeout, launchGrace = timeout, grace }()
+			f := newFixture()
+			f.app.Launches = &Launches{}
+			claimed := func() bool {
+				for _, rec := range f.store.recs {
+					if rec.Delegation != nil && rec.Delegation.Launch != nil {
+						return true
+					}
+				}
+				return false
+			}
+			stalled := stalledAccounts{AccountProvider: f.accts, armed: claimed, entered: make(chan struct{})}
+			f.app.Accounts = stalled
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			type outcome struct {
+				rec *task.Record
+				err error
+			}
+			done := make(chan outcome, 1)
+			req := startReq(t)
+			go func() {
+				rec, err := f.app.Start(ctx, req)
+				done <- outcome{rec, err}
+			}()
+			<-stalled.entered
+			tc.leave(f, cancel)
+			var got outcome
+			select {
+			case got = <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the launch never ended")
+			}
+			if got.err != nil {
+				t.Fatal(got.err)
+			}
+			d := got.rec.Delegation
+			if got.rec.State != task.Failed || d.Launch != nil || len(f.runners.spawned) != 0 {
+				t.Fatalf("state %s launch %+v spawned %d", got.rec.State, d.Launch, len(f.runners.spawned))
+			}
+			if summary := got.rec.LastOutcome.Summary; !strings.Contains(summary, tc.why.Error()) {
+				t.Fatalf("summary = %q, want %q", summary, tc.why)
+			}
+			select {
+			case <-f.app.StopLaunches():
+			case <-time.After(time.Second):
+				t.Fatal("the launch is still held")
+			}
+		})
+	}
+}
+
+// watchedStore calls saved after every update that wrote a record.
+type watchedStore struct {
+	TaskStore
+	saved func(*task.Record)
+}
+
+func (s watchedStore) Update(ctx context.Context, key task.Key, fn func(*task.Record) (*task.Record, error)) (*task.Record, error) {
+	rec, err := s.TaskStore.Update(ctx, key, fn)
+	if err == nil && rec != nil {
+		s.saved(rec)
+	}
+	return rec, err
+}
+
+func TestAFinalCheckIsClaimedByTheWriteThatAsksForIt(t *testing.T) {
+	for name, replies := range map[string]bool{"replies off": false, "replies on": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture()
+			key := gatedReviewed(t, f)
+			f.app.ReplyToPRFeedback = replies
+			saw := false
+			f.app.Store = watchedStore{f.app.Store, func(rec *task.Record) {
+				if rec.State != task.Implementing {
+					return
+				}
+				saw = true
+				if d := rec.Delegation; d.Launch == nil && d.RunnerPID == 0 {
+					t.Errorf("saved %s with no claim and no runner", rec.State)
+				}
+			}}
+			if _, _, err := f.app.Status(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if !saw || f.store.recs[key].Delegation.RunnerPID == 0 {
+				t.Fatalf("the final check did not start: %+v", f.store.recs[key])
+			}
+		})
+	}
+}
+
+func TestQuittingBeforeAFinalCheckLeavesTheTaskForTheNextRefresh(t *testing.T) {
+	for name, replies := range map[string]bool{"replies off": false, "replies on": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture()
+			key := gatedReviewed(t, f)
+			f.app.ReplyToPRFeedback = replies
+			spawned := len(f.runners.spawned)
+			quitting := f.app
+			quitting.Launches = &Launches{}
+			// The quit arrives during the refresh's first write, before the hand back.
+			inner, app := f.app.Store, quitting
+			quitting.Store = watchedStore{inner, func(*task.Record) { app.StopLaunches() }}
+			if _, _, err := quitting.Status(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.store.recs[key]; got.State != task.Reviewed || len(f.runners.spawned) != spawned {
+				t.Fatalf("state %s, spawned %d", got.State, len(f.runners.spawned)-spawned)
+			}
+			if _, _, err := f.app.Status(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.store.recs[key]; got.State != task.Implementing || len(f.runners.spawned) != spawned+1 {
+				t.Fatalf("the next refresh: state %s, spawned %d", got.State, len(f.runners.spawned)-spawned)
+			}
+		})
+	}
+}
+
+func TestAFinalCheckLeftWithoutARunnerIsRestartedOnce(t *testing.T) {
+	exited := exec.Command("true")
+	if err := exited.Run(); err != nil {
+		t.Fatal(err)
+	}
+	for name, claim := range map[string]*task.Launch{
+		"no claim":                   nil,
+		"a claim whose process died": {Token: "t", PID: exited.Process.Pid},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture()
+			key := gatedReviewed(t, f)
+			rec := f.store.recs[key]
+			// What an earlier version saved when it quit before claiming the launch.
+			handBackOrHold(rec, now)
+			rec.Delegation.RunnerPID, rec.Delegation.Launch = 0, claim
+			spawned := len(f.runners.spawned)
+			refresh := func() {
+				t.Helper()
+				if _, _, err := f.app.Status(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			refresh()
+			if len(f.runners.spawned) != spawned+1 {
+				t.Fatalf("spawned %d, want the final check restarted", len(f.runners.spawned)-spawned)
+			}
+			// The new runner exits without recording anything: do not keep starting it.
+			got := f.store.recs[key]
+			got.Delegation.RunnerPID, got.Delegation.Launch = 0, nil
+			refresh()
+			if len(f.runners.spawned) != spawned+1 {
+				t.Fatalf("spawned %d, want one restart", len(f.runners.spawned)-spawned)
+			}
+		})
+	}
+}
+
+func TestAQueuedStartInANamedRepositoryIgnoresOtherLinks(t *testing.T) {
+	f, unbound, triage := queuedFixture(t)
+	if err := triage.Save(unbound, "Compare https://github.com/testorg/example with https://github.com/testorg/other."); err != nil {
+		t.Fatal(err)
+	}
+	named := unbound
+	named.Repo = "testorg/example"
+	ws := &fakeWorkspace{pull: WorkspacePull{Queued: []WorkspaceQueued{{Key: named, Token: "ref-1"}}}}
+	f.app.Workspace = ws
+	if warns := f.app.refreshWorkspace(context.Background()); len(warns) != 0 {
+		t.Fatal(warns)
+	}
+	if rec := f.store.recs[named]; rec == nil || rec.Delegation == nil || len(ws.blocked) != 0 {
+		t.Fatalf("blocked %v, records %v", ws.blocked, f.store.recs)
+	}
+}
+
+func TestHurryingLaunchesRefusesNothing(t *testing.T) {
+	f := newFixture()
+	f.app.Launches = &Launches{}
+	f.app.HurryLaunches()
+	f.app.HurryLaunches()
+	if _, err := f.app.Start(context.Background(), startReq(t)); err != nil || len(f.runners.spawned) != 1 {
+		t.Fatalf("spawned %d, err = %v", len(f.runners.spawned), err)
+	}
+	<-f.app.StopLaunches()
 }

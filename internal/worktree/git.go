@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/brymartinez/foreman/internal/app"
+	"github.com/brymartinez/foreman/internal/subprocess"
 )
 
 type Git struct{}
@@ -59,8 +60,8 @@ func (g Git) committedHead(ctx context.Context, dir, branch, prior string, allow
 	if prior == "" || (head == prior && !allowSame) {
 		return "", errors.New("checkpoint has no new commit")
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "merge-base", "--is-ancestor", prior, head)
-	if err := cmd.Run(); err != nil {
+	cmd := subprocess.Command(ctx, "git", "-C", dir, "merge-base", "--is-ancestor", prior, head)
+	if err := subprocess.Run(cmd); err != nil {
 		return "", fmt.Errorf("checkpoint commit does not extend %s: %w", prior, err)
 	}
 	return head, nil
@@ -126,8 +127,8 @@ func fastForward(ctx context.Context, req app.WorktreeRequest, remote, branch st
 	if _, err := git(ctx, req.RepoDir, "fetch", remote, branch); err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", req.RepoDir, "merge-base", "--is-ancestor", "refs/heads/"+req.Branch, req.BaseRef)
-	if err := cmd.Run(); err != nil {
+	cmd := subprocess.Command(ctx, "git", "-C", req.RepoDir, "merge-base", "--is-ancestor", "refs/heads/"+req.Branch, req.BaseRef)
+	if err := subprocess.Run(cmd); err != nil {
 		return fmt.Errorf("local branch %s in %s has commits that %s lacks; remove or rename it, then start again: %w", req.Branch, req.RepoDir, req.BaseRef, err)
 	}
 	_, err := git(ctx, req.RepoDir, "branch", "--force", "--no-track", req.Branch, req.BaseRef)
@@ -237,7 +238,7 @@ func (Git) CommonDir(ctx context.Context, dir string) (string, error) {
 // BranchExists asks show-ref, which exits 1 only for a missing ref; any other
 // failure, such as a missing checkout, is an error.
 func (Git) BranchExists(ctx context.Context, dir, branch string) (bool, error) {
-	err := exec.CommandContext(ctx, "git", "-C", dir, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run()
+	err := subprocess.Run(subprocess.Command(ctx, "git", "-C", dir, "show-ref", "--verify", "--quiet", "refs/heads/"+branch))
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
@@ -260,9 +261,9 @@ func (Git) MergeConflicts(ctx context.Context, check app.MergeCheck) ([]string, 
 	}
 	args := []string{"merge-tree", "--write-tree", "--name-only", "--no-messages", head, "origin/" + check.Base}
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", check.Dir}, args...)...)
+	cmd := subprocess.Command(ctx, "git", append([]string{"-C", check.Dir}, args...)...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
+	err := subprocess.Run(cmd)
 	if err == nil {
 		return nil, nil
 	}
@@ -299,10 +300,10 @@ func (Git) Contains(ctx context.Context, dir, ancestor, descendant string) (bool
 	if _, err := git(ctx, dir, "fetch", "origin"); err != nil {
 		return false, err
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "merge-base", "--is-ancestor", ancestor, descendant)
+	cmd := subprocess.Command(ctx, "git", "-C", dir, "merge-base", "--is-ancestor", ancestor, descendant)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err := subprocess.Run(cmd)
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
@@ -362,9 +363,9 @@ func (g Git) PushReviewed(ctx context.Context, dir, branch, head string) error {
 
 func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := subprocess.Command(ctx, "git", append([]string{"-C", dir}, args...)...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	if err := subprocess.Run(cmd); err != nil {
 		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.Bytes(), nil
