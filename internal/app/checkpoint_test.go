@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -69,6 +70,26 @@ func TestCheckpointContinuesTheSameImplementationSession(t *testing.T) {
 		if strings.Contains(p, unwanted) {
 			t.Errorf("fresh prompt carried %q", unwanted)
 		}
+	}
+}
+
+func TestImplementationContinuesPastEightCheckpoints(t *testing.T) {
+	f := newFixture()
+	key := started(t, f, startReq(t))
+	postedPlan(f, f.store.recs[key])
+	const checkpoints = 9
+	for i := 1; i <= checkpoints; i++ {
+		f.wt.checkpointHeads = append(f.wt.checkpointHeads, fmt.Sprintf("commit%d", i))
+		f.claude.turns = append(f.claude.turns, checkpointTurn("implementation", "Continue the plan"))
+	}
+	f.claude.turns = append(f.claude.turns, prTurn("implementation"))
+	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	got := f.store.recs[key]
+	if got.State != task.WaitingForCI || got.Delegation.Checkpoints != checkpoints {
+		t.Fatalf("state %s, checkpoints %d, outcome %+v; want %s after %d checkpoints",
+			got.State, got.Delegation.Checkpoints, got.LastOutcome, task.WaitingForCI, checkpoints)
 	}
 }
 

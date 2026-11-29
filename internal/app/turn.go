@@ -39,7 +39,6 @@ type turnResult struct {
 	err            error
 }
 
-const maxImplementationCheckpoints = 8
 const maxCheckpointValidationRepairs = 2
 
 // prCheck verifies a turn's pr_opened claim and logs what it found.
@@ -71,9 +70,6 @@ func (a App) runTurn(ctx context.Context, rec *task.Record, req turnRequest, che
 	if turn.Outcome.Status == agent.Checkpoint {
 		if a.needsPlan(rec) || rec.Delegation.PR != 0 || req.findings != nil || len(req.feedback) > 0 || req.merge != nil || req.openBodyFile != "" || req.finalCheck != nil || rec.Delegation.ConflictPending {
 			return turnResult{turn: turn, err: fmt.Errorf("checkpoint is only allowed during initial implementation")}
-		}
-		if rec.Delegation.Checkpoints >= maxImplementationCheckpoints {
-			return turnResult{turn: turn, err: fmt.Errorf("implementation exceeded %d checkpoints", maxImplementationCheckpoints)}
 		}
 		head, err := a.Worktrees.Checkpoint(ctx, rec.Delegation.Worktree, rec.Delegation.Branch, rec.Delegation.CheckpointHead)
 		if err != nil {

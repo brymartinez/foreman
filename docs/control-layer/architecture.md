@@ -79,6 +79,7 @@ runs in: PLANNING, IMPLEMENTING, SELF_REVIEW, ADVERSARIAL_REVIEW, or OPENING_PR)
     blocked / failed -> save outcome and stop
   implementer = Start or Resume(retained implementation session, checked plan)
     checkpoint -> verify clean descendant commit and continue same session
+                  accept any number of verified checkpoints
     pr_opened / review_ready -> verify Git and PR facts; enter SELF_REVIEW
   for each reviewed revision:
     self-reviewer = fresh read-only session, when enabled
