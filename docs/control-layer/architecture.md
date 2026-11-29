@@ -748,13 +748,15 @@ the same commit. The commit message records why it changed.
   when available or wait for explicit role replacement; other provider errors stop the turn.
 - **Planning is its own retained role.** The planner receives the issue description and
   confirmed triage decisions, writes Requirements and Implementation plan, and checks both against
-  that scope before returning `planned`. Foreman keeps document shape validation,
-  source fingerprints, and idempotent comment publication in Go. The implementer then
-  receives the checked documents in its retained session. It follows the implementation
-  plan in order and tests each behavior change first. If the plan is incomplete, conflicts
-  with the code, or cannot be followed, it reports `blocked` instead of revising the plan,
-  adding scope, changing expected behavior, or skipping work. A changed confirmed scope
-  returns to the planner and implementer before review.
+  that scope before returning `planned`. The plan specifies the starting conditions,
+  action, and observable result for each behavior change. It covers relevant failure
+  and recovery cases and names the checks that must pass before review. Foreman keeps
+  document shape validation, source fingerprints, and idempotent comment publication in
+  Go. The implementer receives the checked documents in its retained session. It follows
+  the implementation plan in order and tests each behavior change first. If the plan is
+  incomplete, conflicts with the code, or cannot be followed, it reports `blocked`
+  instead of revising the plan, adding scope, changing expected behavior, or skipping
+  work. A changed confirmed scope returns to the planner and implementer before review.
 - **Only learning sits outside the four roles.** Automatic diagnostic calls do not run
   in the task lifecycle. Learning is a detached side job that starts after a clean
   review or on changed evidence; it reads the task and never changes it. Standalone
