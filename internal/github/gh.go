@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,30 +27,99 @@ type Runner func(ctx context.Context, dir string, args ...string) ([]byte, error
 
 type Client struct {
 	Run Runner
+	// Clone runs `gh repo clone`, whose git must stop with it; nil uses Run.
+	Clone Runner
 }
 
-func New() Client { return Client{Run: execGH} }
+func New() Client { return Client{Run: execGH, Clone: execClone} }
 
-// EnsureCheckout clones a repository into path when needed, then reads its
-// repository metadata. Existing checkouts are reused as they are.
+// Ensure clones a repository into path when needed, then reads its repository
+// metadata. A clone is made beside path and renamed into place once it holds commits,
+// so an unfinished one is never used. An existing checkout is reused as it is, unless
+// it has no ref at all, which only an interrupted clone leaves; Foreman never deletes
+// one.
 func (c Client) Ensure(ctx context.Context, repo task.Repo, path string) (app.RepoInfo, error) {
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		if _, err := c.Run(ctx, "", "repo", "clone", string(repo), path); err != nil {
+	path = filepath.Clean(path)
+	info, err := os.Stat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		if err := c.clone(ctx, repo, path); err != nil {
 			return app.RepoInfo{}, err
 		}
-	} else if err != nil {
+	case err != nil:
 		return app.RepoInfo{}, fmt.Errorf("repository checkout %s: %w", path, err)
-	} else if info, err := os.Stat(path); err != nil || !info.IsDir() {
+	case !info.IsDir():
 		return app.RepoInfo{}, fmt.Errorf("repository checkout %s is not a directory", path)
+	default:
+		if err := checkCloned(ctx, path); err != nil {
+			return app.RepoInfo{}, err
+		}
 	}
-	return c.RepoAt(ctx, filepath.Clean(path))
+	return c.RepoAt(ctx, path)
+}
+
+func (c Client) clone(ctx context.Context, repo task.Repo, path string) error {
+	parent := filepath.Dir(path)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(parent, ".clone-"+filepath.Base(path)+"-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp) // only what this call made
+	run := c.Clone
+	if run == nil {
+		run = c.Run
+	}
+	made := filepath.Join(tmp, "checkout")
+	if _, err := run(ctx, "", "repo", "clone", string(repo), made); err != nil {
+		return err
+	}
+	if err := checkCloned(ctx, made); err != nil {
+		return err
+	}
+	if err := os.Rename(made, path); err != nil {
+		// Another start cloned it meanwhile.
+		if info, serr := os.Stat(path); serr == nil && info.IsDir() {
+			return checkCloned(ctx, path)
+		}
+		return fmt.Errorf("repository checkout %s: %w", path, err)
+	}
+	return nil
+}
+
+// checkCloned refuses a checkout with no ref. git clone writes refs only after the
+// pack is complete, so any ref means the objects are there. The ceiling keeps a plain
+// directory from being answered by a repository above it.
+func checkCloned(ctx context.Context, path string) error {
+	var stdout, stderr bytes.Buffer
+	cmd := subprocess.Command(ctx, "git", "-C", path, "for-each-ref", "--count=1")
+	cmd.Env = append(os.Environ(), "GIT_CEILING_DIRECTORIES="+filepath.Dir(path))
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := subprocess.Run(cmd); err != nil {
+		return fmt.Errorf("repository checkout %s cannot be read: %w: %s", path, err, strings.TrimSpace(stderr.String()))
+	}
+	if strings.TrimSpace(stdout.String()) == "" {
+		return fmt.Errorf("repository checkout %s holds no commits, as an interrupted clone leaves it; move or remove it, then try again", path)
+	}
+	return nil
 }
 
 func execGH(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return runGH(ctx, dir, subprocess.Command, subprocess.Run, args...)
+}
+
+// execClone is execGH for `gh repo clone`: its git stops with it.
+func execClone(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return runGH(ctx, dir, subprocess.Group, subprocess.RunGroup, args...)
+}
+
+func runGH(ctx context.Context, dir string, command func(context.Context, string, ...string) *exec.Cmd, run func(*exec.Cmd) error, args ...string) ([]byte, error) {
 	var stdout, stderr bytes.Buffer
-	cmd := subprocess.Command(ctx, "gh", args...)
+	cmd := command(ctx, "gh", args...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, &stdout, &stderr
-	if err := subprocess.Run(cmd); err != nil {
+	if err := run(cmd); err != nil {
 		return stdout.Bytes(), fmt.Errorf("gh %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.Bytes(), nil

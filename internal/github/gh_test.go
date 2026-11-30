@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/brymartinez/foreman/internal/app"
+	"github.com/brymartinez/foreman/internal/subprocess"
 	"github.com/brymartinez/foreman/internal/task"
 )
 
@@ -115,11 +118,36 @@ func TestGetIssueAndRepoAt(t *testing.T) {
 	}
 }
 
+// makeRepo makes a repository with one commit at dir.
+func makeRepo(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+}
+
+// emptyRepo makes a repository with no commits at dir, as an interrupted clone leaves.
+func emptyRepo(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+}
+
 func TestEnsureCheckoutClonesMissingRepository(t *testing.T) {
 	var calls []string
 	run := func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		calls = append(calls, strings.Join(args, " "))
 		if strings.HasPrefix(strings.Join(args, " "), "repo clone") {
+			makeRepo(t, args[3])
 			return nil, nil
 		}
 		return fixtures(t)(context.Background(), "", args...)
@@ -129,8 +157,205 @@ func TestEnsureCheckoutClonesMissingRepository(t *testing.T) {
 	if err != nil || info.Repo != "testorg/example" {
 		t.Fatalf("info = %+v, err = %v", info, err)
 	}
-	if len(calls) == 0 || calls[0] != "repo clone testorg/example "+path {
+	const prefix = "repo clone testorg/example "
+	if len(calls) == 0 || !strings.HasPrefix(calls[0], prefix) {
 		t.Fatalf("clone calls = %v", calls)
+	}
+	into := strings.TrimPrefix(calls[0], prefix)
+	if into == path || filepath.Dir(filepath.Dir(into)) != filepath.Dir(path) {
+		t.Fatalf("cloned into %s, want a directory made inside %s", into, filepath.Dir(path))
+	}
+	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
+		t.Fatalf("the clone is not at the final path: %v", err)
+	}
+}
+
+// standInGH puts a gh first on PATH that clones as STAND_IN_MODE says and answers
+// repo view.
+func standInGH(t *testing.T, mode string) {
+	t.Helper()
+	dir := t.TempDir()
+	script := `#!/bin/sh
+case "$1 $2" in
+"repo clone")
+	case "$STAND_IN_MODE" in
+	hang)
+		mkdir -p "$4/.git"
+		( while :; do echo x >> "$STAND_IN_TICKS"; sleep 0.02; done ) &
+		touch "$STAND_IN_STARTED"
+		wait
+		;;
+	real) git clone -q "$STAND_IN_ORIGIN" "$4" ;;
+	esac
+	;;
+"repo view") echo '{"nameWithOwner":"testorg/example","defaultBranchRef":{"name":"main"}}' ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("STAND_IN_MODE", mode)
+}
+
+func TestACancelledCloneStopsAndLeavesNothing(t *testing.T) {
+	was := subprocess.WaitDelay
+	subprocess.WaitDelay = 200 * time.Millisecond
+	t.Cleanup(func() { subprocess.WaitDelay = was })
+	work := t.TempDir()
+	started, ticks := filepath.Join(work, "started"), filepath.Join(work, "ticks")
+	t.Setenv("STAND_IN_STARTED", started)
+	t.Setenv("STAND_IN_TICKS", ticks)
+	standInGH(t, "hang")
+	repos := filepath.Join(work, "repos")
+	path := filepath.Join(repos, "testorg-example")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for {
+			if _, err := os.Stat(started); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	if _, err := New().Ensure(ctx, "testorg/example", path); err == nil {
+		t.Fatal("a cancelled clone succeeded")
+	}
+	size := func() int64 {
+		info, err := os.Stat(ticks)
+		if err != nil {
+			return 0
+		}
+		return info.Size()
+	}
+	before := size()
+	time.Sleep(200 * time.Millisecond)
+	if after := size(); after != before {
+		t.Fatalf("the clone's git went on writing after the cancel: %d to %d bytes", before, after)
+	}
+	if entries, _ := os.ReadDir(repos); len(entries) != 0 {
+		t.Fatalf("the repositories directory holds %v", entries)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the final path exists: %v", err)
+	}
+
+	origin := filepath.Join(work, "origin")
+	makeRepo(t, origin)
+	t.Setenv("STAND_IN_ORIGIN", origin)
+	t.Setenv("STAND_IN_MODE", "real")
+	info, err := New().Ensure(context.Background(), "testorg/example", path)
+	if err != nil || info.Repo != "testorg/example" {
+		t.Fatalf("info = %+v, err = %v", info, err)
+	}
+	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
+		t.Fatalf("the clone is missing: %v", err)
+	}
+	if entries, _ := os.ReadDir(repos); len(entries) != 1 {
+		t.Fatalf("the repositories directory holds %v", entries)
+	}
+}
+
+func TestEnsureReusesARealCheckoutAndRefusesAnInterruptedOne(t *testing.T) {
+	var cloned bool
+	run := func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if args[0] == "repo" && args[1] == "clone" {
+			cloned = true
+		}
+		return fixtures(t)(context.Background(), "", args...)
+	}
+	real := filepath.Join(t.TempDir(), "real")
+	makeRepo(t, real)
+	extra := filepath.Join(real, "notes.txt")
+	if err := os.WriteFile(extra, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Client{Run: run}).Ensure(context.Background(), "testorg/example", real); err != nil || cloned {
+		t.Fatalf("a real checkout: err = %v, cloned = %v", err, cloned)
+	}
+	if _, err := os.Stat(extra); err != nil {
+		t.Fatalf("the untracked file is gone: %v", err)
+	}
+	partial := filepath.Join(t.TempDir(), "partial")
+	emptyRepo(t, partial)
+	_, err := (Client{Run: run}).Ensure(context.Background(), "testorg/example", partial)
+	if err == nil || !strings.Contains(err.Error(), "interrupted clone") || cloned {
+		t.Fatalf("a checkout without commits: err = %v, cloned = %v", err, cloned)
+	}
+	if _, err := os.Stat(partial); err != nil {
+		t.Fatalf("the refused checkout was removed: %v", err)
+	}
+}
+
+func TestACloneThatAnotherStartFinishedFirstIsNotReplaced(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		appear  func(t *testing.T, path string)
+		refused bool
+	}{
+		{"with commits", makeRepo, false},
+		{"without commits", emptyRepo, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := t.TempDir()
+			path := filepath.Join(parent, "checkout")
+			run := func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				if args[0] == "repo" && args[1] == "clone" {
+					tc.appear(t, path)
+					if err := os.WriteFile(filepath.Join(path, "theirs"), nil, 0o644); err != nil {
+						t.Fatal(err)
+					}
+					makeRepo(t, args[3])
+					return nil, nil
+				}
+				return fixtures(t)(context.Background(), "", args...)
+			}
+			_, err := (Client{Run: run}).Ensure(context.Background(), "testorg/example", path)
+			if tc.refused != (err != nil) || tc.refused && !strings.Contains(err.Error(), "interrupted clone") {
+				t.Fatalf("err = %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(path, "theirs")); err != nil {
+				t.Fatalf("the checkout that appeared was replaced: %v", err)
+			}
+			if entries, _ := os.ReadDir(parent); len(entries) != 1 {
+				t.Fatalf("the parent holds %v", entries)
+			}
+		})
+	}
+}
+
+func TestACloneThatMadeNoCommitsLeavesNothing(t *testing.T) {
+	parent := t.TempDir()
+	path := filepath.Join(parent, "checkout")
+	run := func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if args[0] == "repo" && args[1] == "clone" {
+			emptyRepo(t, args[3])
+			return nil, nil
+		}
+		return fixtures(t)(context.Background(), "", args...)
+	}
+	if _, err := (Client{Run: run}).Ensure(context.Background(), "testorg/example", path); err == nil {
+		t.Fatal("a clone without commits was accepted")
+	}
+	if entries, _ := os.ReadDir(parent); len(entries) != 0 {
+		t.Fatalf("the parent holds %v", entries)
+	}
+}
+
+func TestAPlainDirectoryInsideAnotherRepositoryIsNotACheckout(t *testing.T) {
+	outer := t.TempDir()
+	makeRepo(t, outer)
+	path := filepath.Join(outer, "checkout")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := Client{Run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		return fixtures(t)(context.Background(), "", args...)
+	}}
+	if _, err := c.Ensure(context.Background(), "testorg/example", path); err == nil || !strings.Contains(err.Error(), "cannot be read") {
+		t.Fatalf("err = %v; the repository above answered for a plain directory", err)
 	}
 }
 

@@ -316,6 +316,9 @@ the same commit. The commit message records why it changed.
   5-second `WaitDelay` then kills the command and closes output a leftover child still
   holds. A command that succeeded and left such a child counts as successful. These
   commands stay in Foreman's process group, so ssh can still prompt on the terminal.
+  `gh repo clone` is the exception: it runs in its own session, so cancelling it stops
+  its git as well, after WaitDelay by SIGKILL, and an ssh prompt there fails instead of
+  waiting.
 - **A removed task file cancels launch and stops its runner.** Launch stops before
   spawning if a preflight read finds no record. If it disappears after spawning,
   launch waits for the new runner to stop and reports a failed stop. Runner writes go
@@ -1052,7 +1055,10 @@ the same commit. The commit message records why it changed.
 - **Lookup failures warn and retry** next refresh without blocking other items. A 404
   or 410 on an undelegated item is reported once and then no longer checked.
 - **Delegation doesn't need a checkout:** foreman keeps a clone under
-  `repositories_dir` and creates worktrees from it.
+  `repositories_dir` and creates worktrees from it. A clone is made in a temporary
+  directory beside its final path and renamed into place once it holds commits, so an
+  unfinished clone is never used. An existing checkout without any ref is refused, and
+  Foreman never deletes one.
 
 ### Dashboard
 
