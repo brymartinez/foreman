@@ -190,6 +190,10 @@ class Handler(BaseHTTPRequestHandler):
     def handle_request(self):
         with LOCK:
             body = self.body()
+            # Notion refuses a body that is not an object, null included, whatever the method.
+            if not isinstance(body, dict):
+                self.reply(400, {"code": "invalid_json", "message": "Error parsing JSON body."})
+                return
             u = urlparse(self.path)
             parts = u.path.strip("/").split("/")
             if parts[0] == "__admin":

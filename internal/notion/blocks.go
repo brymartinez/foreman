@@ -224,7 +224,13 @@ func (c *Client) listAll(ctx context.Context, method, path string, body map[stri
 				b["start_cursor"] = cursor
 			}
 		}
-		if err := c.do(ctx, method, p, b, &resp); err != nil {
+		// A nil map in an interface is not nil, and would be sent as the body null,
+		// which Notion refuses.
+		var payload any
+		if b != nil {
+			payload = b
+		}
+		if err := c.do(ctx, method, p, payload, &resp); err != nil {
 			return err
 		}
 		for _, r := range resp.Results {

@@ -101,7 +101,12 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 			f.reply(w, 413, map[string]any{"code": "validation_error", "message": "payload too large"})
 			return
 		}
-		_ = json.Unmarshal(raw, &body)
+		// Notion parses a body before anything else and refuses one that is not an
+		// object, null included, whatever the method.
+		if len(raw) > 0 && (json.Unmarshal(raw, &body) != nil || body == nil) {
+			f.reply(w, 400, map[string]any{"code": "invalid_json", "message": "Error parsing JSON body."})
+			return
+		}
 	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	if len(parts) < 2 || parts[0] != "v1" {
