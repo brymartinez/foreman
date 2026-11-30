@@ -82,19 +82,33 @@ func knowledgeSchema() map[string]map[string]any {
 // Ensure finds the two databases by title, creates the missing ones, and adds
 // missing fields. It never deletes a field, a page, or a database.
 func (b *Backend) Ensure(ctx context.Context) error {
-	kids, err := b.C.blocksOf(ctx, b.ParentID)
+	tasks, know, err := b.resolveDatabases(ctx, true)
 	if err != nil {
 		return err
+	}
+	b.mu.Lock()
+	b.tasks, b.knowledge, b.ensured = tasks, know, true
+	b.mu.Unlock()
+	return nil
+}
+
+func (b *Backend) resolveDatabases(ctx context.Context, setup bool) (dbRef, dbRef, error) {
+	kids, err := b.C.blocksOf(ctx, b.ParentID)
+	if err != nil {
+		return dbRef{}, dbRef{}, err
 	}
 	found := map[string]string{}
 	for _, k := range kids {
 		if k.Type == "child_database" {
-			if _, dup := found[k.text()]; !dup {
-				found[k.text()] = k.ID
+			title := k.text()
+			if _, dup := found[title]; !dup {
+				found[title] = k.ID
+			} else if !setup && (title == tasksTitle || title == knowledgeTitle) {
+				return dbRef{}, dbRef{}, fmt.Errorf("notion: multiple databases named %s on the source page", title)
 			}
 		}
 	}
-	ensureOne := func(title string, schema map[string]map[string]any) (dbRef, error) {
+	resolveOne := func(title string, schema map[string]map[string]any) (dbRef, error) {
 		id := found[title]
 		var db struct {
 			ID          string `json:"id"`
@@ -103,6 +117,9 @@ func (b *Backend) Ensure(ctx context.Context) error {
 			} `json:"data_sources"`
 		}
 		if id == "" {
+			if !setup {
+				return dbRef{}, fmt.Errorf("notion: source database %s is missing", title)
+			}
 			props := map[string]any{}
 			for k, v := range schema {
 				props[k] = v
@@ -121,38 +138,42 @@ func (b *Backend) Ensure(ctx context.Context) error {
 		if len(db.DataSources) == 0 {
 			return dbRef{}, fmt.Errorf("notion: database %s has no data source", title)
 		}
+		if !setup && len(db.DataSources) != 1 {
+			return dbRef{}, fmt.Errorf("notion: source database %s has multiple data sources", title)
+		}
 		ref := dbRef{id: db.ID, source: db.DataSources[0].ID}
 		var src struct {
-			Properties map[string]json.RawMessage `json:"properties"`
+			Properties map[string]struct {
+				Type string `json:"type"`
+			} `json:"properties"`
 		}
 		if err := b.C.do(ctx, "GET", "/v1/data_sources/"+ref.source, nil, &src); err != nil {
 			return dbRef{}, err
 		}
 		missing := map[string]any{}
 		for name, s := range schema {
-			if _, ok := src.Properties[name]; !ok {
+			if property, ok := src.Properties[name]; !ok {
 				missing[name] = s
+			} else if _, matches := s[property.Type]; !setup && !matches {
+				return dbRef{}, fmt.Errorf("notion: source database %s field %q has unexpected type %q", title, name, property.Type)
 			}
 		}
 		if len(missing) > 0 {
+			if !setup {
+				return dbRef{}, fmt.Errorf("notion: source database %s is missing Foreman fields", title)
+			}
 			if err := b.C.do(ctx, "PATCH", "/v1/data_sources/"+ref.source, map[string]any{"properties": missing}, nil); err != nil {
 				return dbRef{}, err
 			}
 		}
 		return ref, nil
 	}
-	tasks, err := ensureOne(tasksTitle, tasksSchema())
+	tasks, err := resolveOne(tasksTitle, tasksSchema())
 	if err != nil {
-		return err
+		return dbRef{}, dbRef{}, err
 	}
-	know, err := ensureOne(knowledgeTitle, knowledgeSchema())
-	if err != nil {
-		return err
-	}
-	b.mu.Lock()
-	b.tasks, b.knowledge, b.ensured = tasks, know, true
-	b.mu.Unlock()
-	return nil
+	know, err := resolveOne(knowledgeTitle, knowledgeSchema())
+	return tasks, know, err
 }
 
 func (b *Backend) ready(ctx context.Context) error {
@@ -261,12 +282,7 @@ func taskFields(p pageObj) workspace.TaskEntry {
 	return e
 }
 
-func (b *Backend) entry(ctx context.Context, p pageObj) (workspace.TaskEntry, error) {
-	e := taskFields(p)
-	body, err := b.body(ctx, p)
-	if err != nil {
-		return e, err
-	}
+func taskEntry(e workspace.TaskEntry, body pageBody) workspace.TaskEntry {
 	e.Description = body.Description
 	var rec workspace.Record
 	if i, perr := selectPayload(body.Payloads, func(text string) error {
@@ -278,7 +294,7 @@ func (b *Backend) entry(ctx context.Context, p pageObj) (workspace.TaskEntry, er
 	} else {
 		e.ParseErr = perr
 	}
-	return e, nil
+	return e
 }
 
 func (b *Backend) CodedAnswers() bool { return true }
@@ -299,17 +315,47 @@ func (b *Backend) ListTasks(ctx context.Context) ([]workspace.TaskEntry, error) 
 	if err := b.ready(ctx); err != nil {
 		return nil, err
 	}
-	pages, err := b.queryPages(ctx, b.tasks.source, nil)
+	return b.readTasks(ctx, b.tasks.source, b.body, false)
+}
+
+// ReadSource inventories an existing workspace without provisioning databases
+// or using cached page bodies.
+func (b *Backend) ReadSource(ctx context.Context) (workspace.SourceSnapshot, error) {
+	tasks, knowledge, err := b.resolveDatabases(ctx, false)
+	if err != nil {
+		return workspace.SourceSnapshot{}, err
+	}
+	taskEntries, err := b.readTasks(ctx, tasks.source, b.freshBody, true)
+	if err != nil {
+		return workspace.SourceSnapshot{}, err
+	}
+	knowledgeEntries, err := b.readKnowledge(ctx, knowledge.source, nil, b.freshBody)
+	if err != nil {
+		return workspace.SourceSnapshot{}, err
+	}
+	return workspace.NewSourceSnapshot(taskEntries, knowledgeEntries)
+}
+
+func (b *Backend) freshBody(ctx context.Context, page pageObj) (pageBody, error) {
+	return b.C.readBody(ctx, page.ID)
+}
+
+func (b *Backend) readTasks(ctx context.Context, source string, readBody func(context.Context, pageObj) (pageBody, error), skipCheck bool) ([]workspace.TaskEntry, error) {
+	pages, err := b.queryPages(ctx, source, nil)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]workspace.TaskEntry, 0, len(pages))
 	for _, p := range pages {
-		e, err := b.entry(ctx, p)
+		entry := taskFields(p)
+		if skipCheck && entry.ID == checkForemanID {
+			continue
+		}
+		body, err := readBody(ctx, p)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, e)
+		out = append(out, taskEntry(entry, body))
 	}
 	return out, nil
 }
@@ -669,19 +715,21 @@ func (b *Backend) listKnowledge(ctx context.Context, filter map[string]any) ([]w
 	if err := b.ready(ctx); err != nil {
 		return nil, err
 	}
-	pages, err := b.queryPages(ctx, b.knowledge.source, filter)
+	if filter != nil {
+		return b.readKnowledge(ctx, b.knowledge.source, filter, b.freshBody)
+	}
+	return b.readKnowledge(ctx, b.knowledge.source, nil, b.body)
+}
+
+func (b *Backend) readKnowledge(ctx context.Context, source string, filter map[string]any, readBody func(context.Context, pageObj) (pageBody, error)) ([]workspace.KnowledgeEntry, error) {
+	pages, err := b.queryPages(ctx, source, filter)
 	if err != nil {
 		return nil, err
 	}
 	var out []workspace.KnowledgeEntry
 	for _, p := range pages {
 		e := workspace.KnowledgeEntry{Repo: strings.TrimSpace(plainOf(p.Properties["Repository"].Title)), Ref: p.ID, EditedAt: parseTime(p.Edited)}
-		var body pageBody
-		if filter != nil {
-			body, err = b.C.readBody(ctx, p.ID)
-		} else {
-			body, err = b.body(ctx, p)
-		}
+		body, err := readBody(ctx, p)
 		if err != nil {
 			return nil, err
 		}
