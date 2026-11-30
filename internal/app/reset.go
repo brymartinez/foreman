@@ -48,6 +48,13 @@ func (a App) Reset(ctx context.Context, rec *task.Record) (*task.Record, error) 
 
 	mark.At = a.Now()
 	mark.Cleanup = &task.ResetCleanup{Worktree: d.Worktree, Branch: d.Branch, RepoDir: repoDir, RunnerLog: d.RunnerLog, Since: mark.At, Owner: resetOwner, PID: os.Getpid()}
+	// Held from the saved record to the recorded cleanup, so a quitting dashboard does
+	// not stop in the middle of the removal.
+	release, err := a.Launches.hold()
+	if err != nil {
+		return nil, fmt.Errorf("nothing was deleted: %w", err)
+	}
+	defer release()
 	stub, err := a.update(ctx, cur.Key, func(cur *task.Record) (*task.Record, error) {
 		// The task can change while GitHub is read; a run started since owns it.
 		if err := a.resettable(cur); err != nil {
@@ -68,10 +75,12 @@ func (a App) Reset(ctx context.Context, rec *task.Record) (*task.Record, error) 
 		return nil, fmt.Errorf("nothing was deleted: %w", err)
 	}
 
-	left, problems := a.cleanUp(ctx, *mark.Cleanup)
+	removal, stop := a.preparation(ctx)
+	left, problems := a.cleanUp(removal, *mark.Cleanup)
+	stop()
 	// Finishing the removal lets a start through. Only what could not be removed stays
 	// listed, and the next start removes it; a path removed here is never removed again.
-	done, err := a.update(ctx, cur.Key, func(cur *task.Record) (*task.Record, error) {
+	done, err := a.update(context.WithoutCancel(ctx), cur.Key, func(cur *task.Record) (*task.Record, error) {
 		if cur == nil || cur.Reset == nil || cur.Reset.Cleanup == nil || !cur.Reset.At.Equal(mark.At) {
 			return nil, nil
 		}

@@ -245,7 +245,7 @@ func (a App) Cancel(ctx context.Context, rec *task.Record) (*task.Record, error)
 		return nil, fmt.Errorf("runner %d has not exited yet; the dashboard checks again on its next refresh", pid)
 	}
 	// A runner that exited without recording its stop still holds its pid.
-	return a.update(ctx, rec.Key, existing(func(cur *task.Record) {
+	return a.update(context.WithoutCancel(ctx), rec.Key, existing(func(cur *task.Record) {
 		if running(cur.State) && cur.Delegation.RunnerPID == pid {
 			cur.State = task.Failed
 			cur.LastOutcome = &task.Outcome{Status: Cancelled, Summary: fmt.Sprintf("run cancelled; runner %d exited without recording an outcome", pid), At: a.Now()}

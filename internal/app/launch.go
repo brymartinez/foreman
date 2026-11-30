@@ -12,9 +12,9 @@ import (
 	"github.com/brymartinez/foreman/internal/task"
 )
 
-// Launches counts the launches a process has under way, from the saved claim to the
-// spawned runner. A process about to exit stops new ones and waits for these, so it
-// leaves no task claimed with no runner. The zero value is ready to use, and a nil
+// Launches counts the launches and reset removals a process has under way. A process
+// about to exit refuses new ones and waits for saved claims to reach a runner and
+// saved resets to record their cleanup. The zero value is ready to use, and a nil
 // Launches tracks nothing.
 type Launches struct {
 	mu   sync.Mutex
@@ -126,9 +126,9 @@ var (
 	errLaunchAtLeave = errors.New("foreman was exiting and the launch was not ready")
 )
 
-// preparation is the context a launch prepares under. The claim is already saved, so
-// the caller's cancellation does not end it at once: that would fail a launch that
-// was about to finish. It ends after launchTimeout, or launchGrace after the caller
+// preparation is the context a launch prepares under and a reset removes under. The
+// record is already saved, so the caller's cancellation does not end it at once.
+// It ends after launchTimeout, or launchGrace after the caller
 // is cancelled or the process stops launching, and its cause says which.
 func (a App) preparation(ctx context.Context) (context.Context, func()) {
 	limited, stopTimer := context.WithTimeoutCause(context.WithoutCancel(ctx), launchTimeout, errLaunchSlow)

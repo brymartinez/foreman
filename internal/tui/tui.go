@@ -26,6 +26,10 @@ import (
 // more than a pane can show. Tests shrink it.
 var logChunk int64 = 128 << 10
 
+// makeRaw and restoreTerm switch the terminal's mode. Tests replace them to run the
+// dashboard on pipes.
+var makeRaw, restoreTerm = term.MakeRaw, term.Restore
+
 type Options struct {
 	In          *os.File
 	Out         *os.File
@@ -97,14 +101,14 @@ func (r result) staleView(m *Model) bool {
 	return r.report != nil && r.allRepos != m.AllRepos
 }
 
-// Run draws the dashboard on o.Out until the user quits or ctx ends. It puts the
+// Run draws the dashboard on o.Out until the user quits or signalled ends. It puts the
 // terminal in raw mode and restores it, so the caller must have checked that
 // o.In and o.Out are terminals.
-func Run(ctx context.Context, o Options) (err error) {
-	ctx, cancel := context.WithCancel(ctx)
+func Run(signalled context.Context, o Options) (err error) {
+	ctx, cancel := context.WithCancel(signalled)
 	defer cancel()
 
-	state, err := term.MakeRaw(int(o.In.Fd()))
+	state, err := makeRaw(int(o.In.Fd()))
 	if err != nil {
 		return fmt.Errorf("put the terminal in raw mode: %w", err)
 	}
@@ -115,7 +119,7 @@ func Run(ctx context.Context, o Options) (err error) {
 		}
 		// Restore the terminal even on a panic, so the shell stays usable.
 		fmt.Fprint(o.Out, showCursor+leaveAlt)
-		if restoreErr := term.Restore(int(o.In.Fd()), state); err == nil {
+		if restoreErr := restoreTerm(int(o.In.Fd()), state); err == nil {
 			err = restoreErr
 		}
 	}()
@@ -207,7 +211,7 @@ func Run(ctx context.Context, o Options) (err error) {
 			case ActionQuit:
 				// A command still launching a runner must not hold the exit for long.
 				o.Source.HurryLaunches()
-				return finish(ctx, o.Out, &m, results, pending)
+				return finish(signalled, cancel, o.Out, &m, keys, results, pending)
 			case ActionRefresh:
 				refresh()
 			case ActionToggleView:
@@ -261,10 +265,7 @@ func Run(ctx context.Context, o Options) (err error) {
 				go func() {
 					r := runIntake(ctx, o.Intake, a)
 					r.finished = finished
-					select {
-					case results <- r:
-					case <-ctx.Done():
-					}
+					results <- r
 				}()
 			case ActionTriage:
 				if o.Triage == nil {
@@ -346,21 +347,51 @@ func (p *painter) paint(m Model) {
 	p.frozen = m.LogPaused
 }
 
-// finish waits for a Start or Cancel to come back before Run returns, so the process
-// never exits between App.Start persisting the first stage and the runner being spawned.
-func finish(ctx context.Context, out io.Writer, m *Model, results <-chan result, pending int) error {
+// quitGrace is how long a quit waits for the commands in flight before it stops them,
+// and quitSettle how long a stopped command then has to return: longer than
+// internal/subprocess takes to kill a command, and SQLite to give up on a lock. Tests
+// shorten them.
+var (
+	quitGrace  = 30 * time.Second
+	quitSettle = 20 * time.Second
+)
+
+// finish waits for the commands in flight, so a quit right after a key still does what
+// the key asked. After quitGrace, or on ctrl-c, stop cancels them: what is not saved
+// yet is given up, and awaitLaunches covers what is. It waits for a stopped command to
+// return, so none leaves a child process behind, but not past quitSettle. A second q
+// changes nothing, because it is easily pressed by accident. ctx ends on a signal
+// alone, and then nothing is waited for.
+func finish(ctx context.Context, stop context.CancelFunc, out io.Writer, m *Model, keys <-chan Key, results <-chan result, pending int) error {
+	// Not every screen has the message line.
+	m.intake.panel, m.HelpOpen, m.Mode = intakeClosed, false, Browsing
+	message := "Finishing the last command… ctrl-c stops it"
+	limit, stopped := time.After(quitGrace), false
 	for pending > 0 {
-		m.Message = "Finishing the last command…"
+		m.Message = message
 		draw(out, Frame(*m))
+		giveUp := false
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-limit:
+			if stopped {
+				return nil
+			}
+			giveUp = true
+		case k := <-keys:
+			giveUp = k.Kind == KeyCtrlC
 		case r := <-results:
 			if r.finished {
 				pending--
 				m.Done(r.key)
 			}
 			apply(m, r)
+		}
+		if giveUp && !stopped {
+			stop()
+			message = "Stopping the last command…"
+			limit, stopped = time.After(quitSettle), true
 		}
 	}
 	return nil
@@ -373,7 +404,7 @@ func awaitLaunches(out io.Writer, m *Model, done <-chan struct{}) {
 		return
 	default:
 	}
-	m.Message = "Finishing the last launch…"
+	m.Message = "Finishing the last launch or reset…"
 	draw(out, Frame(*m))
 	<-done
 }
