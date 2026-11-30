@@ -542,10 +542,19 @@ the same commit. The commit message records why it changed.
   quota, `auto.max_concurrent`, branch proposal) whether or
   not auto mode is on. A start that cannot happen leaves `Queue` ticked and publishes the
   reason through `Blocked`.
-- **Automatic starts reserve a slot.** `App.ReserveSlot` takes one of
-  `auto.max_concurrent` slots, counting active runs and starts under way, before a
-  queued start or an auto start resolves its repository, route, and branch. It covers
-  one process; a second dashboard on the host counts only saved runs.
+- **Automatic starts reserve a slot.** `App.ReserveSlot` reserves before a dashboard auto
+  start or queued start resolves the repository, route, and branch. One SQLite writer
+  transaction reaps abandoned reservations, counts active runs and starts under way, and
+  records the admitted start. All processes on one host that share the database share this
+  count. Count each active task row and each distinct reserved issue without an active task.
+  The saved launch claim and active state belong to the same write, so a reservation and its
+  matching task use one slot. A manual start is recorded and counts against future automatic
+  admission even when it starts above the cap. An unset app limit of zero admits without a
+  cap and still records the start. Release closes the reservation's host-local file lock.
+  The next admission removes the row. Shared probes coexist, and admission skips a bounded
+  number of free IDs whose files are still held. A crash releases the lock even when another
+  process reuses the PID. No admission transaction covers routing, backend calls, worktree
+  preparation, or spawning.
 - **Moving is explicit and verified.** The `workspace` table holds the cutover marker
   (backend, target, time, counts). Every database-backed command
   holds a shared file lease for its full lifetime. A move requires the exclusive
@@ -602,12 +611,15 @@ the same commit. The commit message records why it changed.
   host that runs them. With a shared store, the store holds the shared record and the
   host database stays the working copy (see Workspace store).
   `database` in `config.yaml` (default `<data>/foreman.db`) is one file with a
-  versioned schema (`internal/db`, table `schema_migrations`). Opening it applies any
-  newer migration, each in its own transaction, and refuses a file written by a newer
-  Foreman. The file runs in WAL mode with a 15-second busy timeout, and every
-  transaction takes the write lock when it begins, so the dashboard and every runner,
-  separate processes, never overwrite one another. GitHub still owns its issues; the
-  database holds Foreman's state for them.
+  versioned schema (`internal/db`, table `schema_migrations`). Opening SQLite applies newer
+  migrations in order, each in its own transaction, and refuses a file written by a newer
+  Foreman. Stop older Foreman processes before applying a migration that changes host-wide
+  coordination. An older process with an open connection can keep using its old rules. The
+  SQLite database and its coordination files live on a local filesystem on one host. SQLite
+  runs in WAL mode with a 15-second busy timeout. A writer takes the write lock at the
+  beginning of its transaction. Dashboards and runners can safely serialize local writes
+  while readers continue. GitHub still owns its issues; the database holds Foreman's state
+  for them.
 - **A task is one row per source-qualified issue.** The row key is
   `owner/repo#<number>` for GitHub and `owner/repo#local:<ID>` for local issues. The
   `document` column is the task's Markdown, frontmatter and notes body, so user

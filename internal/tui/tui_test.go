@@ -31,9 +31,15 @@ func (s stubSource) Tasks(context.Context) ([]*task.Record, error) { return s.re
 func (s stubSource) Start(context.Context, app.StartRequest) (*task.Record, error) {
 	return s.rec, s.err
 }
-func (s stubSource) ReserveSlot(context.Context, task.Key) (func(), error) {
-	return func() {}, nil
+func (s stubSource) ReserveSlot(context.Context, task.Key) (app.StartSlot, error) {
+	return noopStartSlot{}, nil
 }
+
+type noopStartSlot struct{}
+
+func (noopStartSlot) Rekey(context.Context, task.Key) error { return nil }
+func (noopStartSlot) Release()                              {}
+
 func (s stubSource) HurryLaunches() {}
 func (s stubSource) StopLaunches() <-chan struct{} {
 	done := make(chan struct{})
@@ -673,7 +679,7 @@ type fullSource struct {
 	starts *int
 }
 
-func (s fullSource) ReserveSlot(context.Context, task.Key) (func(), error) {
+func (s fullSource) ReserveSlot(context.Context, task.Key) (app.StartSlot, error) {
 	return nil, fmt.Errorf("%w: 1 runs are active and auto.max_concurrent is 1", app.ErrNoSlot)
 }
 
@@ -721,5 +727,51 @@ func TestQuittingWaitsForALaunchUnderWay(t *testing.T) {
 	case <-returned:
 	case <-time.After(2 * time.Second):
 		t.Fatal("the dashboard never exited")
+	}
+}
+
+type watchedAutoSlot struct {
+	released int
+}
+
+func (*watchedAutoSlot) Rekey(context.Context, task.Key) error { return nil }
+func (s *watchedAutoSlot) Release()                            { s.released++ }
+
+type watchedAutoSource struct {
+	stubSource
+	slot    *watchedAutoSlot
+	t       *testing.T
+	wait    bool
+	started bool
+}
+
+func (s *watchedAutoSource) ReserveSlot(context.Context, task.Key) (app.StartSlot, error) {
+	return s.slot, nil
+}
+
+func (s *watchedAutoSource) ProposeBranch(context.Context, app.StartRequest) (app.BranchProposal, error) {
+	if s.slot.released != 0 {
+		s.t.Error("auto released its reservation before proposing the branch")
+	}
+	return app.BranchProposal{Name: "feat/test", Uncertain: s.wait, Reason: "needs input"}, nil
+}
+
+func (s *watchedAutoSource) Start(_ context.Context, req app.StartRequest) (*task.Record, error) {
+	s.started = true
+	if req.Slot != s.slot || s.slot.released != 0 {
+		s.t.Error("auto did not pass its live reservation to Start")
+	}
+	return &task.Record{Key: requestKey(req), Delegation: &task.Delegation{Branch: req.BranchName}}, nil
+}
+
+func TestAutoStartOwnsReservationThroughStartOrBranchWait(t *testing.T) {
+	for _, wait := range []bool{true, false} {
+		t.Run(fmt.Sprintf("wait=%v", wait), func(t *testing.T) {
+			s := &watchedAutoSource{slot: &watchedAutoSlot{}, t: t, wait: wait}
+			result := autoStart(context.Background(), s, app.StartRequest{Repo: "a/b", Issue: 1, Agent: task.Claude}, nil)
+			if result.err != nil || s.started == wait || s.slot.released != 1 {
+				t.Fatalf("auto: started=%v released=%d err=%v", s.started, s.slot.released, result.err)
+			}
+		})
 	}
 }

@@ -109,6 +109,18 @@ type Key struct {
 	ExternalID string
 }
 
+// SlotKey identifies a task for counting. A local issue is one task whether or not
+// its repository is chosen yet.
+func SlotKey(key Key) Key {
+	switch key.Source {
+	case Local:
+		return Key{Source: Local, ExternalID: key.ExternalID}
+	case GitHub:
+		key.Source = ""
+	}
+	return key
+}
+
 type Source string
 
 const (

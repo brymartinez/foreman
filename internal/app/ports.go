@@ -25,6 +25,18 @@ type TaskStore interface {
 	Update(ctx context.Context, key task.Key, fn func(cur *task.Record) (*task.Record, error)) (*task.Record, error)
 }
 
+// StartSlot belongs to one caller. The caller releases it after Start returns.
+type StartSlot interface {
+	// Rekey updates the issue identity before the caller releases the slot.
+	Rekey(context.Context, task.Key) error
+	Release()
+}
+
+type StartSlots interface {
+	// Acquire records a start. A positive max applies only to automatic admission.
+	Acquire(context.Context, task.Key, int) (StartSlot, error)
+}
+
 type TriageStore interface {
 	Read(key task.Key) (string, error)
 	LockStart(key task.Key) (func(), error)

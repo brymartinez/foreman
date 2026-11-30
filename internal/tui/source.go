@@ -18,7 +18,7 @@ type Source interface {
 	Tasks(ctx context.Context) ([]*task.Record, error)
 	Start(ctx context.Context, req app.StartRequest) (*task.Record, error)
 	// ReserveSlot holds a concurrency slot for an auto start, as App.ReserveSlot does.
-	ReserveSlot(ctx context.Context, key task.Key) (func(), error)
+	ReserveSlot(ctx context.Context, key task.Key) (app.StartSlot, error)
 	// HurryLaunches says the dashboard wants to exit, so a launch under way has a
 	// short time left to prepare.
 	HurryLaunches()

@@ -360,7 +360,11 @@ func TestQueuedTaskWaitsWhileAnotherStartHoldsTheLastSlot(t *testing.T) {
 	triage.Save(unbound, "Keep the cache API. Implement in https://github.com/testorg/example.")
 	f.app.MaxConcurrent = 1
 	other := task.Key{Repo: "testorg/example", Number: 9}
-	defer trackStart(other, other.Repo, other.Number)()
+	manual, err := f.app.acquireStart(context.Background(), other, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manual.Release()
 	ws := &fakeWorkspace{pull: WorkspacePull{Queued: []WorkspaceQueued{{Key: unbound}}}}
 	f.app.Workspace = ws
 	f.app.refreshWorkspace(context.Background())
@@ -476,7 +480,7 @@ func TestAQueuedStartHoldsItsSlotWhileItResolves(t *testing.T) {
 		probed = true
 		release, err := dashboard.ReserveSlot(context.Background(), task.Key{Repo: "testorg/example", Number: 9})
 		if err == nil {
-			release()
+			release.Release()
 		}
 		during = err
 	}
@@ -499,15 +503,19 @@ func TestAReservedSlotCountsOnceHoweverItsKeyIsWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer release()
+	defer release.Release()
 	bound := unbound
 	bound.Repo = "testorg/example"
-	defer trackStart(bound, bound.Repo, 0)() // the start that follows the reservation
+	manual, err := f.app.acquireStart(context.Background(), bound, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manual.Release()
 	second, err := f.app.ReserveSlot(context.Background(), task.Key{Repo: "testorg/example", Number: 9})
 	if err != nil {
 		t.Fatalf("one task took two slots: %v", err)
 	}
-	defer second()
+	defer second.Release()
 	if _, err := f.app.ReserveSlot(context.Background(), task.Key{Repo: "testorg/example", Number: 10}); !errors.Is(err, ErrNoSlot) {
 		t.Fatalf("third reservation = %v", err)
 	}

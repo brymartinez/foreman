@@ -14,6 +14,8 @@ import (
 )
 
 type StartRequest struct {
+	// Slot is a borrowed automatic reservation. Its caller owns release.
+	Slot        StartSlot
 	Key         task.Key  // source-qualified inbox identity; legacy callers use Repo and Issue
 	Repo        task.Repo // optional with Dir; required when starting from a managed checkout
 	Issue       int
@@ -40,7 +42,19 @@ var ErrDelegated = errors.New("already delegated")
 // Start prepares the worktree and task file, then launches the detached runner.
 // Rerunning it for a FAILED task, or one whose runner died, resumes from durable state.
 func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) {
-	defer trackStart(req.Key, req.Repo, req.Issue)()
+	slot := req.Slot
+	if slot == nil {
+		initial := req.Key
+		if initial == (task.Key{}) {
+			initial = task.Key{Repo: req.Repo, Number: req.Issue}
+		}
+		manual, err := a.acquireStart(ctx, initial, 0)
+		if err != nil {
+			return nil, err
+		}
+		slot = manual
+		defer slot.Release()
+	}
 	if a.Triage != nil && req.Key.Source == task.Local {
 		unlock, err := a.Triage.LockStart(req.Key)
 		if err != nil {
@@ -69,6 +83,9 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 	}
 	if key.Repo != info.Repo {
 		return nil, fmt.Errorf("issue belongs to %s, not %s", key.Repo, info.Repo)
+	}
+	if err := slot.Rekey(ctx, key); err != nil {
+		return nil, fmt.Errorf("update the start reservation: %w", err)
 	}
 	req.Repo, req.Key = info.Repo, key
 	if a.Triage != nil && key.Source != task.Local {
