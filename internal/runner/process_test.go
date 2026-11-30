@@ -144,3 +144,32 @@ func TestSpawnLearnRunsTheLearnerWithItsOutputInLearningLog(t *testing.T) {
 		t.Fatalf("learning.log = %q", out)
 	}
 }
+
+func TestLaunchedFindsARunnerSpawnedWithTheToken(t *testing.T) {
+	t.Setenv("FOREMAN_RUNNER_TEST", "wait")
+	p := Processes{LogDir: t.TempDir(), StopWait: 5 * time.Second}
+	key := task.Key{Repo: "o/r", Number: 9}
+	pid, _, err := p.Spawn(key, "5eed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGTERM) })
+	if !p.Launched("5eed") {
+		t.Error("a live runner spawned with the token was not found")
+	}
+	if p.Launched("other") || p.Launched("") {
+		t.Error("a token no runner was spawned with was found")
+	}
+	for deadline := time.Now().Add(5 * time.Second); !p.Alive(pid); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("runner never came up")
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	if stopped, err := p.Stop(key, pid); err != nil || !stopped {
+		t.Fatalf("Stop = %v, %v", stopped, err)
+	}
+	if p.Launched("5eed") {
+		t.Error("a runner that exited was still found")
+	}
+}

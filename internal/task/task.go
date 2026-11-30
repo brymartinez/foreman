@@ -92,6 +92,16 @@ func ParseRepo(s string) (Repo, error) {
 	return Repo(s), nil
 }
 
+// ParseRepoText reads a repository as a person writes it: spaces around it, a closing
+// period, and a .git suffix are not part of the name.
+func ParseRepoText(s string) (Repo, error) {
+	s = strings.TrimRight(strings.TrimSpace(s), ".")
+	if n := len(s) - len(".git"); n > 0 && strings.EqualFold(s[n:], ".git") {
+		s = s[:n]
+	}
+	return ParseRepo(s)
+}
+
 type Key struct {
 	Repo       Repo
 	Number     int
@@ -305,8 +315,9 @@ type Delegation struct {
 // Launch is taken under the task lock before a runner is spawned, by the foreman
 // process PID. Only the runner given Token may work the task, so two launches never
 // run two runners. A claim holds other launches off while PID runs. PID is cleared
-// once the launch has recorded its runner, and a later launch replaces a claim its
-// launcher or runner left behind.
+// once the launch has recorded its runner. A claim whose launcher exited, with no live
+// runner spawned with its token, is dead: a refresh fails the task, and a start may
+// replace it. A later launch also replaces a claim its runner left behind.
 type Launch struct {
 	Token string    `yaml:"token"`
 	PID   int       `yaml:"pid,omitempty"`

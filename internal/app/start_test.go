@@ -156,6 +156,22 @@ type fakeRepositories struct {
 	path  string
 	info  RepoInfo
 	calls []task.Repo
+	// resolved lists the names Resolve was asked for. It answers with resolveInfo when
+	// that is set, and with info otherwise.
+	resolved    []task.Repo
+	resolveInfo RepoInfo
+	resolveErr  error
+}
+
+func (f *fakeRepositories) Resolve(_ context.Context, repo task.Repo) (RepoInfo, error) {
+	f.resolved = append(f.resolved, repo)
+	if f.resolveErr != nil {
+		return RepoInfo{}, f.resolveErr
+	}
+	if f.resolveInfo != (RepoInfo{}) {
+		return f.resolveInfo, nil
+	}
+	return f.info, nil
 }
 
 func (f *fakeRepositories) Ensure(_ context.Context, repo task.Repo, _ string) (RepoInfo, error) {
@@ -213,6 +229,7 @@ type fakeRunners struct {
 	entered  chan struct{}
 	release  chan struct{}
 	alive    map[int]bool
+	launched map[string]bool // tokens a live runner was spawned with
 	stopped  []int
 	onSpawn  func()
 	onStop   func(pid int) // plays the runner recording its stop
@@ -244,7 +261,8 @@ func (f *fakeRunners) Spawn(k task.Key, token string) (int, string, error) {
 	}
 	return 4242, "/logs/" + string(k.Repo) + ".log", nil
 }
-func (f *fakeRunners) Alive(pid int) bool { return f.alive[pid] }
+func (f *fakeRunners) Alive(pid int) bool         { return f.alive[pid] }
+func (f *fakeRunners) Launched(token string) bool { return f.launched[token] }
 func (f *fakeRunners) Stop(_ task.Key, pid int) (bool, error) {
 	f.stopped = append(f.stopped, pid)
 	if f.stopErr != nil {

@@ -172,6 +172,27 @@ func (a App) blockQueued(ctx context.Context, key task.Key, reason string) {
 	}
 }
 
+// spelledRepo is key's repository in GitHub's letter case. The filters, the checkout
+// path, and the task key all compare names exactly. A name that leads to another
+// repository stays as it is, and the start refuses it.
+func (a App) spelledRepo(ctx context.Context, key task.Key) (task.Repo, error) {
+	if a.Repositories == nil {
+		return key.Repo, nil
+	}
+	rec, err := a.Store.Get(ctx, key)
+	if err != nil || rec != nil {
+		return key.Repo, err // a record keeps the repository it is stored under
+	}
+	info, err := a.Repositories.Resolve(ctx, key.Repo)
+	if err != nil {
+		return "", fmt.Errorf("read repository %s: %w", key.Repo, err)
+	}
+	if strings.EqualFold(string(info.Repo), string(key.Repo)) {
+		return info.Repo, nil
+	}
+	return key.Repo, nil
+}
+
 // startOne starts one queued task. A reason with a nil error means the task cannot
 // start yet and why.
 func (a App) startOne(ctx context.Context, key task.Key) (*task.Record, string, error) {
@@ -200,6 +221,11 @@ func (a App) startOne(ctx context.Context, key task.Key) (*task.Record, string, 
 			}
 			req.Repo, req.Key.Repo = p.Repo, p.Repo
 		}
+		repo, err := a.spelledRepo(ctx, req.Key)
+		if err != nil {
+			return nil, "", err
+		}
+		req.Repo, req.Key.Repo = repo, repo
 		if !a.repoVisible(req.Repo, false) {
 			return nil, fmt.Sprintf("%s is excluded by the repository filters", req.Repo), nil
 		}

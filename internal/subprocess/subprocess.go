@@ -31,3 +31,49 @@ func Run(cmd *exec.Cmd) error {
 	}
 	return nil
 }
+
+// Group is Command for a command whose children must stop with it. It runs in a new
+// session, so a signal reaches all of them and none can wait on the terminal.
+func Group(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := Command(ctx, name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Cancel = func() error {
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM); !groupGone(err) {
+			return err
+		}
+		return nil
+	}
+	return cmd
+}
+
+// RunGroup runs a Group command. When it fails or is cancelled it returns only after
+// its children have exited, or have been killed after another WaitDelay.
+func RunGroup(cmd *exec.Cmd) error {
+	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		return nil
+	}
+	if err == nil || cmd.Process == nil {
+		return err
+	}
+	group := -cmd.Process.Pid
+	_ = syscall.Kill(group, syscall.SIGTERM)
+	for deadline := time.Now().Add(cmd.WaitDelay); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if groupGone(syscall.Kill(group, 0)) {
+			return err
+		}
+	}
+	for range 100 {
+		if groupGone(syscall.Kill(group, syscall.SIGKILL)) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return err
+}
+
+// groupGone also takes EPERM, which macOS returns for a group of only zombies. Every
+// member is this user's own, so it never means a live process.
+func groupGone(err error) bool {
+	return errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM)
+}

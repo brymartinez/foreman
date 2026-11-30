@@ -187,7 +187,8 @@ foreman [-a|--auto|--no-auto] [-s github|local|all] [--mentions|--no-mentions]
                            than auto.max_concurrent runs are active (D144). A selected
                            source refresh in progress or failed blocks auto starts
 
-app.InboxView         -> runner pid dead in a stage -> FAILED
+app.InboxView         -> runner pid dead, or launcher dead before its runner started,
+                           in a stage -> FAILED
                          runner pid dead in any other state -> clear the pid
                          readiness gate (gate.go), per task with a PR:
                            PR closed  -> stop the runner, PR_CLOSED
@@ -293,7 +294,13 @@ the same commit. The commit message records why it changed.
   lock. Any start while that pid runs gets "already starting" and changes nothing. The
   launch clears the pid when it records the runner, so a dashboard that outlives the
   launch holds nothing; from then on the live runner holds starts off. A failed spawn
-  removes the claim. A claim whose launcher died is replaced by the next start. The
+  removes the claim. A claim is dead once its launcher's pid is gone and no live
+  runner's lock file holds its token; `Spawn` writes the token there before it forks.
+  The refresh then marks the task FAILED, a conflict repair NEEDS_DECISION, under the
+  same PR rule as a dead runner, unless the gate restarts or moves the task itself. A
+  live claim also keeps a leftover dead runner pid from failing the task. A start may
+  replace a dead claim, and the token refuses a runner of the replaced or reaped one. A
+  launcher pid reused by another process holds the claim until that process exits. The
   runner gets the token in `FOREMAN_LAUNCH`, and `RunTask` works the task only if the
   token matches. It then drops the claim and records its pid. Without the claim, two
   overlapping starts could each spawn a runner in one worktree.
@@ -309,6 +316,9 @@ the same commit. The commit message records why it changed.
   5-second `WaitDelay` then kills the command and closes output a leftover child still
   holds. A command that succeeded and left such a child counts as successful. These
   commands stay in Foreman's process group, so ssh can still prompt on the terminal.
+  `gh repo clone` is the exception: it runs in its own session, so cancelling it stops
+  its git as well, after WaitDelay by SIGKILL, and an ssh prompt there fails instead of
+  waiting.
 - **A removed task file cancels launch and stops its runner.** Launch stops before
   spawning if a preflight read finds no record. If it disappears after spawning,
   launch waits for the new runner to stop and reports a failed stop. Runner writes go
@@ -487,10 +497,14 @@ the same commit. The commit message records why it changed.
   a failure is logged to `<log_dir>/workspace.log` and the next refresh retries.
   Issue commands and dashboard intake publish before they return (`state.publishIssue`).
   Confirming scope on the host after an entry exists copies it to the visible fields unless the store's copy changed since the host last reconciled it. The backend makes that comparison as it writes: Obsidian inside the note edit, Notion on a page read immediately before the update. Notion has no conditional update, so an edit made between those two requests is lost. Each publish tries again while the host and the store differ. A note whose scope cannot be read, or a store that cannot hold it, keeps its scope and still takes the status and question. A new entry whose scope is too long is made without it; a move fails instead, because it must copy everything.
-  A pull reads no edit from an entry a publish has not finished writing. When a later
-  publish completes it, a field or scope the host left alone since the first attempt
-  still takes an edit typed in the store; one the host changed is recorded as the entry
-  now holds it, so older text there never replaces the host's. Stage start time is kept per entry so the digest is stable between refreshes.
+  A pull reads no edit from an entry a publish has not finished writing. Each
+  unfinished create keeps the text it tried to write (`workspace_entries.attempts`).
+  When a later publish completes the entry, a value that is one of those texts, or a
+  prefix of a description among them, is Foreman's own and never replaces the host's.
+  Any other value was typed in the store and is applied by the next pull, also when the
+  host changed the same value. An entry with no recorded attempt cannot tell the two
+  apart: its non-empty differing values are used, and the host's are written to the
+  workspace log. Stage start time is kept per entry so the digest is stable between refreshes.
 - **The refresh pulls first.** `App.refreshWorkspace` runs at the start of the inbox
   refresh. `Sync.Pull` gives a user-made entry a new `L-` ID (an entry whose payload names another task, such as a copied note, is never restored from it), saves `Confirmed triage`
   as triage while `Scope confirmed` is ticked (unticking removes nothing), rebuilds a
@@ -514,8 +528,10 @@ the same commit. The commit message records why it changed.
   (`workspace_entries.queued_at`). Foreman waits for the latest shared issue fields
   and any new confirmed triage to validate and sync before starting the request.
   A local task that never started binds no repository: its queued start takes the
-  issue's repository (the `Repository` field), and without one chooses from the
-  description and triage links. A reset task waits for a start from the dashboard, so
+  issue's repository (the `Repository` field, without a closing period or `.git`), and
+  without one chooses from the description and triage links. It uses GitHub's spelling
+  of that name before filters, the checkout, and the task key, which are all
+  case-sensitive. A reset task waits for a start from the dashboard, so
   queueing it holds the request and says so.
   Auto mode's rules apply (confirmed triage, one allowed repository, filters,
   quota, `auto.max_concurrent`, branch proposal) whether or
@@ -1041,7 +1057,10 @@ the same commit. The commit message records why it changed.
 - **Lookup failures warn and retry** next refresh without blocking other items. A 404
   or 410 on an undelegated item is reported once and then no longer checked.
 - **Delegation doesn't need a checkout:** foreman keeps a clone under
-  `repositories_dir` and creates worktrees from it.
+  `repositories_dir` and creates worktrees from it. A clone is made in a temporary
+  directory beside its final path and renamed into place once it holds commits, so an
+  unfinished clone is never used. An existing checkout without any ref is refused, and
+  Foreman never deletes one.
 
 ### Dashboard
 

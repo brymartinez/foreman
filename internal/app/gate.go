@@ -346,6 +346,9 @@ func (a App) recheckHandoffPlan(ctx context.Context, rec *task.Record, pr PullRe
 // cover the reopened PR, so it does not hand anything over.
 func reopen(rec *task.Record, pr PullRequest, ci task.CIStatus, now time.Time) string {
 	d := rec.Delegation
+	if !launching(rec) {
+		d.Launch = nil // a launch from before the PR closed
+	}
 	if pr.BaseRefName != "" {
 		d.BaseRef = "origin/" + pr.BaseRefName
 	}
