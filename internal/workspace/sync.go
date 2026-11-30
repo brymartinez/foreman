@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -114,20 +116,26 @@ type row struct {
 	// reconciled it. A pull applies the store's copy only when it differs, so a
 	// change made on the host is not undone by the stale copy the store still has.
 	FieldsSeen, TriageSeen string
+	// Attempts is what each create that did not finish tried to write, oldest first.
+	Attempts []TaskSeed
 }
 
 func (s *Sync) row(kind, key string) (row, error) {
 	var r row
-	err := s.DB.QueryRow(`SELECT ref, published_digest, answer_digest, stage, stage_at, question, fields_seen, triage_seen FROM workspace_entries WHERE kind = ? AND key = ?`, kind, key).
-		Scan(&r.Ref, &r.Digest, &r.AnswerDigest, &r.Stage, &r.StageAt, &r.Question, &r.FieldsSeen, &r.TriageSeen)
+	var attempts string
+	err := s.DB.QueryRow(`SELECT ref, published_digest, answer_digest, stage, stage_at, question, fields_seen, triage_seen, attempts FROM workspace_entries WHERE kind = ? AND key = ?`, kind, key).
+		Scan(&r.Ref, &r.Digest, &r.AnswerDigest, &r.Stage, &r.StageAt, &r.Question, &r.FieldsSeen, &r.TriageSeen, &attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row{}, nil
+	}
+	if err == nil && attempts != "" {
+		err = json.Unmarshal([]byte(attempts), &r.Attempts)
 	}
 	return r, err
 }
 
-// saveRow writes the columns publishing and acks own. FieldsSeen and TriageSeen
-// are written only by setSeen, so a publish never overwrites what a pull recorded.
+// saveRow writes the columns publishing and acks own. FieldsSeen, TriageSeen, and
+// Attempts are written only by setSeen, so a publish never overwrites what a pull recorded.
 func (s *Sync) saveRow(kind, key string, r row) error {
 	_, err := s.DB.Exec(`INSERT INTO workspace_entries (kind, key, ref, published_digest, answer_digest, stage, stage_at, question) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(kind, key) DO UPDATE SET ref = excluded.ref, published_digest = excluded.published_digest, answer_digest = excluded.answer_digest,
@@ -138,7 +146,7 @@ ON CONFLICT(kind, key) DO UPDATE SET ref = excluded.ref, published_digest = excl
 // setSeen records the hash of the store's copy of an entry's issue fields or
 // confirmed triage that the host has reconciled.
 func (s *Sync) setSeen(key, col, value string) error {
-	if col != "fields_seen" && col != "triage_seen" && col != "queued_at" {
+	if col != "fields_seen" && col != "triage_seen" && col != "queued_at" && col != "attempts" {
 		return fmt.Errorf("unknown column %q", col)
 	}
 	_, err := s.DB.Exec(`INSERT INTO workspace_entries (kind, key, `+col+`) VALUES ('task', ?, ?)
@@ -429,7 +437,7 @@ func (s *Sync) publish(ctx context.Context, key task.Key, reason string) error {
 	// A reply already in the store answers the question it shows, so it goes in the
 	// write that replaces that question.
 	clearAnswer := !coded && stored != prev.Question && !adopt
-	pub := TaskPublish{Record: r, ReplyCode: code, Reason: scrubHost(reason, b.rec), Create: seed, Resume: unfinished, Reseed: s.Reseed, Move: s.Reseed, ClearAnswer: clearAnswer}
+	pub := TaskPublish{Record: r, ReplyCode: code, Reason: scrubHost(reason, b.rec), Create: seed, Resume: unfinished && prev.resumable(seed), Reseed: s.Reseed, Move: s.Reseed, ClearAnswer: clearAnswer}
 	ref, err := s.Backend.UpsertTask(ctx, pub)
 	if errors.Is(err, ErrScopeTooLong) && !s.Reseed {
 		// The entry is made without the scope, so its status and questions still
@@ -457,16 +465,30 @@ func (s *Sync) publish(ctx context.Context, key task.Key, reason string) error {
 				}
 			}
 		}
+		// Every failed attempt is kept, not only the first: a create that never
+		// arrived leaves the next attempt to create the entry from newer text. An
+		// entry with nothing recorded stays that way.
+		if prev.Digest == "" && !(unfinished && prev.unrecorded()) {
+			if serr := s.recordAttempt(id, prev.Attempts, seed); serr != nil {
+				s.logf("%v", serr)
+			}
+		}
 		return fmt.Errorf("publish %s: %w", id, err)
 	}
 	if unfinished {
 		// Before the digest is saved, so a failure here leaves the entry unfinished.
-		if err := s.recordCompleted(ctx, id, ref, prev, seed); err != nil {
+		if err := s.recordCompleted(ctx, key, ref, prev, seed); err != nil {
 			return fmt.Errorf("publish %s: %w", id, err)
 		}
 	}
 	if err := s.saveRow("task", id, row{Ref: ref, Digest: digest, AnswerDigest: prev.AnswerDigest, Stage: status, StageAt: stageAt.Format(time.RFC3339), Question: stored}); err != nil {
 		return err
+	}
+	if len(prev.Attempts) > 0 {
+		// A leftover list is harmless once the digest is set.
+		if err := s.setSeen(id, "attempts", ""); err != nil {
+			s.logf("%v", err)
+		}
 	}
 	if prev.Ref == "" {
 		// A new entry was seeded from the host, so the store's copy is what the host has.
@@ -488,39 +510,88 @@ func (s *Sync) recordSeeded(id string, seed TaskSeed) error {
 	return s.setSeen(id, "triage_seen", triageHash(seed.ConfirmedTriage))
 }
 
-// recordCompleted records what the host has reconciled once a half-written entry is
-// complete. A field the host has left alone since the first attempt stays recorded
-// as that attempt wrote it, so an edit typed in the store still applies. A field the
-// host has changed since is recorded as the entry holds it now, because the entry
-// may still show the older text, which must not replace the host's.
-func (s *Sync) recordCompleted(ctx context.Context, id, ref string, prev row, seed TaskSeed) error {
-	attempted := strings.Split(prev.FieldsSeen, ",")
-	now := fieldParts(seed.entry())
-	recorded := len(attempted) == len(now)
-	fieldsMoved := !recorded || !slices.Equal(attempted, now[:])
-	triageMoved := seenOrEmpty(prev.TriageSeen) != triageHash(seed.ConfirmedTriage)
-	if !fieldsMoved && !triageMoved {
+// unrecorded reports an unfinished entry whose first attempt recorded nothing, as
+// older versions left it.
+func (r row) unrecorded() bool {
+	return r.FieldsSeen == "" && r.TriageSeen == "" && len(r.Attempts) == 0
+}
+
+// resumable reports that every unfinished attempt tried to write seed's description,
+// so what the entry holds of it can be continued.
+func (r row) resumable(seed TaskSeed) bool {
+	if parts := strings.Split(r.FieldsSeen, ","); len(parts) == 5 && parts[1] != fieldParts(seed.entry())[1] {
+		return false
+	}
+	return !slices.ContainsFunc(r.Attempts, func(a TaskSeed) bool {
+		return strings.TrimSpace(a.Description) != strings.TrimSpace(seed.Description)
+	})
+}
+
+// recordAttempt remembers the text of a create that did not finish, so the publish
+// that completes the entry can tell it from what a person typed.
+func (s *Sync) recordAttempt(id string, prior []TaskSeed, seed TaskSeed) error {
+	if slices.ContainsFunc(prior, func(a TaskSeed) bool { return reflect.DeepEqual(a, seed) }) {
 		return nil
 	}
+	raw, err := json.Marshal(append(slices.Clone(prior), seed))
+	if err != nil {
+		return err
+	}
+	return s.setSeen(id, "attempts", string(raw))
+}
+
+var fieldNames = [5]string{"title", "description", "source URL", "repository", "tags"}
+
+// recordCompleted records what the host has reconciled once a half-written entry is
+// complete. A value that is Foreman's own, one an unfinished attempt or this publish
+// wrote, is recorded as the entry holds it. A value typed in the store is recorded as
+// the host's, which differs from it, so the next pull applies it and ConfirmScope
+// leaves it alone.
+func (s *Sync) recordCompleted(ctx context.Context, key task.Key, ref string, prev row, seed TaskSeed) error {
+	id := ForemanID(key)
 	held, err := s.entryAt(ctx, ref)
 	if err != nil {
 		return fmt.Errorf("read back the completed entry: %w", err)
 	}
-	if fieldsMoved {
-		parts := fieldParts(held)
-		for i := range parts {
-			if recorded && attempted[i] == now[i] {
-				parts[i] = attempted[i]
-			}
+	unrecorded := prev.unrecorded()
+	seeds := append(slices.Clone(prev.Attempts), seed)
+	recorded := strings.Split(prev.FieldsSeen, ",")
+	parts, now, empty := fieldParts(held), fieldParts(seed.entry()), fieldParts(TaskEntry{})
+	var typed []string
+	for i := range parts {
+		own := len(recorded) == len(parts) && recorded[i] == parts[i] || unrecorded && parts[i] == empty[i]
+		for _, a := range seeds {
+			own = own || fieldParts(a.entry())[i] == parts[i] ||
+				i == 1 && strings.HasPrefix(strings.TrimSpace(a.Description), strings.TrimSpace(held.Description))
 		}
-		if err := s.setSeen(id, "fields_seen", strings.Join(parts[:], ",")); err != nil {
-			return err
+		if !own {
+			typed = append(typed, fieldNames[i])
+			parts[i] = now[i]
 		}
 	}
-	if triageMoved {
-		return s.setSeen(id, "triage_seen", triageHash(held.ConfirmedTriage))
+	scope := triageHash(held.ConfirmedTriage)
+	own := unrecorded && scope == triageHash("") || !unrecorded && scope == seenOrEmpty(prev.TriageSeen)
+	for _, a := range seeds {
+		own = own || scope == triageHash(a.ConfirmedTriage)
 	}
-	return nil
+	if !own {
+		typed = append(typed, "confirmed triage")
+		scope = triageHash(seed.ConfirmedTriage)
+	}
+	if key.Source != task.Local {
+		// A pull never applies fields to a GitHub task; only its scope can be typed.
+		typed = slices.DeleteFunc(typed, func(n string) bool { return n != "confirmed triage" })
+	}
+	if unrecorded && len(typed) > 0 {
+		// Old host text and typed text cannot be told apart here, so the store's text
+		// is used. Keep what it replaces where it can be recovered.
+		s.logf("the entry of %s was completed with nothing recorded of its first attempt, so its %s from the store replace the host's: title %q, description %q, source URL %q, repository %q, tags %q, confirmed triage %q",
+			id, strings.Join(typed, ", "), seed.Name, seed.Description, seed.SourceURL, seed.Repository, seed.Tags, seed.ConfirmedTriage)
+	}
+	if err := s.setSeen(id, "fields_seen", strings.Join(parts[:], ",")); err != nil {
+		return err
+	}
+	return s.setSeen(id, "triage_seen", scope)
 }
 
 // entryAt reads the user fields of the entry at ref, its description included.

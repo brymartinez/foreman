@@ -402,3 +402,334 @@ func TestAMoveKeepsRefusingScopeTooLongForTheStore(t *testing.T) {
 		t.Fatalf("publish = %v", err)
 	}
 }
+
+func (h *harness) pulls() {
+	h.t.Helper()
+	for range 3 {
+		h.pull()
+	}
+}
+
+func (h *harness) hostIssue() localissues.Issue {
+	h.t.Helper()
+	li, err := localissues.GetIn(h.s.DB, "L-0A1B2C3D")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return li
+}
+
+func (h *harness) hostScope() string {
+	h.t.Helper()
+	scope, err := h.s.triage(localissues.Key("L-0A1B2C3D", ""))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return scope
+}
+
+// hostMovedOn changes the half-written issue's title, link, and scope on the host, as
+// a person would between the failed create and the publish that completes it.
+func (h *harness) hostMovedOn(li localissues.Issue) localissues.Issue {
+	h.t.Helper()
+	li.Title, li.SourceURL = "Host title", "https://example.com/host"
+	if err := localissues.PutIn(h.s.DB, li); err != nil {
+		h.t.Fatal(err)
+	}
+	h.hostTriage("the second scope")
+	return li
+}
+
+func TestTextTypedIntoAHalfWrittenEntryWinsWhenTheHostChangedTheSameValue(t *testing.T) {
+	h := newHarness(t)
+	h.hostTriage("the first scope")
+	li, ref := h.halfWritten()
+	h.hostMovedOn(li)
+	h.mem.UserEdit(ref, func(e *TaskEntry) { e.Name, e.ConfirmedTriage, e.ScopeConfirmed = "Typed title", "typed", true })
+	h.pulls()
+	got := h.hostIssue()
+	if got.Title != "Typed title" || got.SourceURL != "https://example.com/host" {
+		t.Fatalf("the host's issue became %+v", got)
+	}
+	if scope := h.hostScope(); scope != "typed" {
+		t.Fatalf("the host's scope became %q", scope)
+	}
+	if e := h.entries()[0]; e.Name != "Typed title" || e.ConfirmedTriage != "typed" || !e.ScopeConfirmed {
+		t.Fatalf("the entry became %+v", e)
+	}
+}
+
+func TestScopeTypedIntoAHalfWrittenEntryWaitsForItsBoxWhenTheHostChangedIt(t *testing.T) {
+	h := newHarness(t)
+	h.hostTriage("the first scope")
+	li, ref := h.halfWritten()
+	h.hostMovedOn(li)
+	h.mem.UserEdit(ref, func(e *TaskEntry) { e.ConfirmedTriage, e.ScopeConfirmed = "typed", false })
+	h.pulls()
+	if scope := h.hostScope(); scope != "the second scope" {
+		t.Fatalf("the host's scope became %q before the box was ticked", scope)
+	}
+	if e := h.entries()[0]; e.ConfirmedTriage != "typed" {
+		t.Fatalf("the typed scope was overwritten with %q", e.ConfirmedTriage)
+	}
+	h.mem.UserEdit(ref, func(e *TaskEntry) { e.ScopeConfirmed = true })
+	h.pull()
+	if scope := h.hostScope(); scope != "typed" {
+		t.Fatalf("the host's scope is %q after the box was ticked", scope)
+	}
+}
+
+// forgetRecorded makes the entry look as an older build left it, with nothing about
+// its first attempt recorded.
+func (h *harness) forgetRecorded() {
+	h.t.Helper()
+	if _, err := h.s.DB.Exec(`UPDATE workspace_entries SET fields_seen = '', triage_seen = '', attempts = ''`); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func TestTextTypedIntoAnEntryWithNothingRecordedIsApplied(t *testing.T) {
+	h := newHarness(t)
+	h.hostTriage("the first scope")
+	li, ref := h.halfWritten()
+	h.forgetRecorded()
+	h.mem.UserEdit(ref, func(e *TaskEntry) { e.Name, e.ConfirmedTriage, e.ScopeConfirmed = "Typed title", "typed", true })
+	h.pulls()
+	got := h.hostIssue()
+	if got.Title != "Typed title" || got.Description != li.Description {
+		t.Fatalf("the host's issue became %+v", got)
+	}
+	if scope := h.hostScope(); scope != "typed" {
+		t.Fatalf("the host's scope became %q", scope)
+	}
+	if e := h.entries()[0]; e.Name != "Typed title" || e.ConfirmedTriage != "typed" || e.Description != li.Description {
+		t.Fatalf("the entry became %+v", e)
+	}
+	if log := strings.Join(h.s.Problems(), "\n"); !strings.Contains(log, "the first scope") {
+		t.Fatalf("the replaced host text was not logged: %q", log)
+	}
+}
+
+func TestAnEntryWithNothingRecordedAndNothingTypedIsLeftAlone(t *testing.T) {
+	h := newHarness(t)
+	h.hostTriage("the first scope")
+	li, _ := h.halfWritten()
+	h.forgetRecorded()
+	h.pulls()
+	got := h.hostIssue()
+	if got.Title != li.Title || got.Description != li.Description || h.hostScope() != "the first scope" {
+		t.Fatalf("the host changed: %+v, scope %q", got, h.hostScope())
+	}
+	if e := h.entries()[0]; e.Description != li.Description {
+		t.Fatalf("the entry's description is %q", e.Description)
+	}
+	if problems := h.s.Problems(); len(problems) != 0 {
+		t.Fatalf("problems = %v", problems)
+	}
+}
+
+func TestScopeTypedIntoAnEntryWithNothingRecordedReachesAHostWithoutOne(t *testing.T) {
+	h := newHarness(t)
+	_, ref := h.halfWritten()
+	h.forgetRecorded()
+	h.mem.UserEdit(ref, func(e *TaskEntry) { e.ConfirmedTriage, e.ScopeConfirmed = "typed", true })
+	h.pulls()
+	if scope := h.hostScope(); scope != "typed" {
+		t.Fatalf("the host's scope is %q", scope)
+	}
+}
+
+// losesFirstCreate fails the first create without making an entry.
+type losesFirstCreate struct {
+	*Memory
+	lost bool
+}
+
+func (b *losesFirstCreate) UpsertTask(ctx context.Context, p TaskPublish) (string, error) {
+	if !b.lost {
+		b.lost = true
+		return "", errors.New("lost")
+	}
+	return b.Memory.UpsertTask(ctx, p)
+}
+
+func TestAnEntryCreatedByASecondAttemptIsNotReadBackAsTyped(t *testing.T) {
+	h := newHarness(t)
+	h.s.Backend = &losesFirstCreate{Memory: h.mem}
+	li := localissues.Issue{ID: "L-0A1B2C3D", Title: "First title", Description: "first half and second half of a long description", Status: localissues.Open, CreatedAt: t0, UpdatedAt: t0}
+	key := localissues.Key(li.ID, "")
+	if err := localissues.PutIn(h.s.DB, li); err != nil {
+		t.Fatal(err)
+	}
+	h.hostTriage("scope one")
+	if err := h.s.Publish(h.ctx, key); err == nil {
+		t.Fatal("the lost create must be reported")
+	}
+	move := func(n string) {
+		li.Title, li.Description = n+" title", n+" half and "+n+" half of a long description"
+		if err := localissues.PutIn(h.s.DB, li); err != nil {
+			t.Fatal(err)
+		}
+		h.hostTriage("scope " + n)
+	}
+	move("second")
+	h.mem.PartialOnWrite = h.mem.Writes + 1
+	if err := h.s.Publish(h.ctx, key); err == nil {
+		t.Fatal("the dropped write must be reported")
+	}
+	h.mem.PartialOnWrite = 0
+	move("third")
+	h.pulls()
+	got := h.hostIssue()
+	if got.Title != "third title" || got.Description != li.Description || h.hostScope() != "scope third" {
+		t.Fatalf("the host became %+v, scope %q", got, h.hostScope())
+	}
+	if e := h.entries()[0]; e.ConfirmedTriage != "scope third" {
+		t.Fatalf("the entry's scope is %q", e.ConfirmedTriage)
+	}
+}
+
+func TestScopeTypedIntoAHalfWrittenEntryReplacesAScopeTooLongForTheStore(t *testing.T) {
+	h := newHarness(t)
+	h.s.Backend = shortScope{h.mem}
+	h.hostTriage("a scope much longer than the field")
+	_, ref := h.halfWritten()
+	h.mem.UserEdit(ref, func(e *TaskEntry) { e.ConfirmedTriage, e.ScopeConfirmed = "typed", true })
+	h.pulls()
+	if scope := h.hostScope(); scope != "typed" {
+		t.Fatalf("the host's scope is %q", scope)
+	}
+	if e := h.entries()[0]; e.ConfirmedTriage != "typed" {
+		t.Fatalf("the entry's scope is %q", e.ConfirmedTriage)
+	}
+}
+
+// editsAfterWrite runs a person's edit after the store applied a write and before the
+// host reads the entry back.
+type editsAfterWrite struct {
+	*Memory
+	edit func()
+}
+
+func (b *editsAfterWrite) UpsertTask(ctx context.Context, p TaskPublish) (string, error) {
+	ref, err := b.Memory.UpsertTask(ctx, p)
+	if err == nil && b.edit != nil {
+		edit := b.edit
+		b.edit = nil
+		edit()
+	}
+	return ref, err
+}
+
+func TestScopeTypedBetweenTheWriteAndTheReadBackStillWins(t *testing.T) {
+	h := newHarness(t)
+	h.hostTriage("the first scope")
+	li, ref := h.halfWritten()
+	h.hostMovedOn(li)
+	h.s.Backend = &editsAfterWrite{Memory: h.mem, edit: func() {
+		h.mem.UserEdit(ref, func(e *TaskEntry) { e.ConfirmedTriage, e.ScopeConfirmed = "typed", true })
+	}}
+	h.pulls()
+	if scope := h.hostScope(); scope != "typed" {
+		t.Fatalf("the host's scope is %q", scope)
+	}
+	if e := h.entries()[0]; e.ConfirmedTriage != "typed" {
+		t.Fatalf("the entry's scope is %q", e.ConfirmedTriage)
+	}
+}
+
+// recordsResume keeps the Resume flag of every write.
+type recordsResume struct {
+	*Memory
+	resumes []bool
+}
+
+func (b *recordsResume) UpsertTask(ctx context.Context, p TaskPublish) (string, error) {
+	b.resumes = append(b.resumes, p.Resume)
+	return b.Memory.UpsertTask(ctx, p)
+}
+
+// A store that finishes a half-written description by appending must not append the
+// end of a newer text to the start of an older one.
+func TestAHalfWrittenDescriptionIsContinuedOnlyWhileEveryAttemptTriedToWriteIt(t *testing.T) {
+	for _, tc := range []struct {
+		name, description string
+		partialAgain      bool // a second, unfinished attempt with other text
+		want              bool
+	}{
+		{"unchanged", "", false, true},
+		{"rewritten on the host", "first half and another end", false, false},
+		{"changed back after an attempt with other text", "", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			li, _ := h.halfWritten()
+			key, original := localissues.Key(li.ID, ""), li.Description
+			b := &recordsResume{Memory: h.mem}
+			h.s.Backend = b
+			put := func(description string) {
+				t.Helper()
+				li.Description = description
+				if err := localissues.PutIn(h.s.DB, li); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.partialAgain {
+				put("first half and text of a second attempt")
+				h.mem.PartialOnWrite = h.mem.Writes + 1
+				if err := h.s.Publish(h.ctx, key); err == nil {
+					t.Fatal("the dropped write must be reported")
+				}
+				h.mem.PartialOnWrite = 0
+				put(original)
+			}
+			if tc.description != "" {
+				put(tc.description)
+			}
+			b.resumes = nil
+			if err := h.s.Publish(h.ctx, key); err != nil {
+				t.Fatal(err)
+			}
+			if len(b.resumes) != 1 || b.resumes[0] != tc.want {
+				t.Fatalf("resume = %v, want [%v]", b.resumes, tc.want)
+			}
+		})
+	}
+}
+
+func TestAnEmptyValueOfAnEntryWithNothingRecordedIsNotReadAsCleared(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		link, scope bool
+	}{{"field", true, false}, {"scope", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.hostTriage("the first scope")
+			li, ref := h.halfWritten()
+			h.forgetRecorded()
+			li.SourceURL = "https://example.com/host"
+			if err := localissues.PutIn(h.s.DB, li); err != nil {
+				t.Fatal(err)
+			}
+			h.mem.UserEdit(ref, func(e *TaskEntry) {
+				e.SourceURL = li.SourceURL
+				if tc.link {
+					e.SourceURL = ""
+				}
+				if tc.scope {
+					e.ConfirmedTriage, e.ScopeConfirmed = "", false
+				}
+			})
+			h.pulls()
+			if got := h.hostIssue(); got.SourceURL != li.SourceURL {
+				t.Fatalf("the host's link became %q", got.SourceURL)
+			}
+			if scope := h.hostScope(); scope != "the first scope" {
+				t.Fatalf("the host's scope became %q", scope)
+			}
+			if problems := h.s.Problems(); len(problems) != 0 {
+				t.Fatalf("problems = %v", problems)
+			}
+		})
+	}
+}

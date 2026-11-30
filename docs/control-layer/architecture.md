@@ -487,10 +487,14 @@ the same commit. The commit message records why it changed.
   a failure is logged to `<log_dir>/workspace.log` and the next refresh retries.
   Issue commands and dashboard intake publish before they return (`state.publishIssue`).
   Confirming scope on the host after an entry exists copies it to the visible fields unless the store's copy changed since the host last reconciled it. The backend makes that comparison as it writes: Obsidian inside the note edit, Notion on a page read immediately before the update. Notion has no conditional update, so an edit made between those two requests is lost. Each publish tries again while the host and the store differ. A note whose scope cannot be read, or a store that cannot hold it, keeps its scope and still takes the status and question. A new entry whose scope is too long is made without it; a move fails instead, because it must copy everything.
-  A pull reads no edit from an entry a publish has not finished writing. When a later
-  publish completes it, a field or scope the host left alone since the first attempt
-  still takes an edit typed in the store; one the host changed is recorded as the entry
-  now holds it, so older text there never replaces the host's. Stage start time is kept per entry so the digest is stable between refreshes.
+  A pull reads no edit from an entry a publish has not finished writing. Each
+  unfinished create keeps the text it tried to write (`workspace_entries.attempts`).
+  When a later publish completes the entry, a value that is one of those texts, or a
+  prefix of a description among them, is Foreman's own and never replaces the host's.
+  Any other value was typed in the store and is applied by the next pull, also when the
+  host changed the same value. An entry with no recorded attempt cannot tell the two
+  apart: its non-empty differing values are used, and the host's are written to the
+  workspace log. Stage start time is kept per entry so the digest is stable between refreshes.
 - **The refresh pulls first.** `App.refreshWorkspace` runs at the start of the inbox
   refresh. `Sync.Pull` gives a user-made entry a new `L-` ID (an entry whose payload names another task, such as a copied note, is never restored from it), saves `Confirmed triage`
   as triage while `Scope confirmed` is ticked (unticking removes nothing), rebuilds a
