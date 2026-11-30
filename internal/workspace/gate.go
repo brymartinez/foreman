@@ -3,14 +3,17 @@
 package workspace
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/brymartinez/foreman/internal/config"
+	"github.com/brymartinez/foreman/internal/hostlock"
 )
 
 // MoveLock names the row in the locks table that `foreman storage move` holds. The
@@ -85,16 +88,24 @@ func HasWork(q Queryer) (bool, error) {
 }
 
 // MoveRunning reports whether a live process holds the move lock.
-func MoveRunning(q Queryer) (bool, error) {
+func MoveRunning(d *sql.DB) (bool, error) {
 	var pid int
-	err := q.QueryRow(`SELECT pid FROM locks WHERE name = ?`, MoveLock).Scan(&pid)
+	var token string
+	err := d.QueryRow(`SELECT pid, token FROM locks WHERE name = ?`, MoveLock).Scan(&pid, &token)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return pidAlive(pid), nil
+	if !strings.HasPrefix(token, flockTokenPrefix) {
+		return pidAlive(pid), nil
+	}
+	dir, err := hostlock.ForDB(context.Background(), d)
+	if err != nil {
+		return false, err
+	}
+	return dir.Held("workspace:" + MoveLock)
 }
 
 func pidAlive(pid int) bool {

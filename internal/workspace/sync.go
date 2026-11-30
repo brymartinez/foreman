@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/brymartinez/foreman/internal/app"
+	"github.com/brymartinez/foreman/internal/hostlock"
 	"github.com/brymartinez/foreman/internal/knowledge"
 	"github.com/brymartinez/foreman/internal/localissues"
 	"github.com/brymartinez/foreman/internal/store"
@@ -184,25 +186,30 @@ func fieldParts(e TaskEntry) [5]string {
 
 func triageHash(text string) string { return hash(strings.TrimSpace(text)) }
 
-// lock serializes publishes of one entry across the dashboard, runners, and
-// learners on this host. It names its holder's pid, so a crashed holder's lock is
-// taken over.
+const flockTokenPrefix = "flock:"
+
+// lock serializes updates to a workspace entry across processes.
 func (s *Sync) lock(ctx context.Context, name string) (func(), error) {
+	dir, err := hostlock.ForDB(ctx, s.DB)
+	if err != nil {
+		return nil, err
+	}
 	wait := s.LockWait
 	if wait == 0 {
 		wait = 20 * time.Second
 	}
 	deadline := time.Now().Add(wait)
-	token := fmt.Sprintf("%d-%d", pidSelf(), time.Now().UnixNano())
-	for {
-		got, err := s.tryLock(name, token)
-		if err != nil {
+	// Give a short-lived shared probe at least one chance to release its file,
+	// even if the wait budget expires during the first attempt.
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if got {
-			return func() { _, _ = s.DB.Exec(`DELETE FROM locks WHERE name = ? AND token = ?`, name, token) }, nil
+		unlock, err := s.tryLock(ctx, dir, name)
+		if unlock != nil || err != nil {
+			return unlock, err
 		}
-		if time.Now().After(deadline) {
+		if attempt > 0 && time.Now().After(deadline) {
 			return nil, fmt.Errorf("another publish of %s is still running", name)
 		}
 		select {
@@ -213,26 +220,45 @@ func (s *Sync) lock(ctx context.Context, name string) (func(), error) {
 	}
 }
 
-func (s *Sync) tryLock(name, token string) (bool, error) {
-	tx, err := s.DB.Begin()
+func (s *Sync) tryLock(ctx context.Context, dir hostlock.Dir, name string) (unlock func(), err error) {
+	f, err := dir.Try("workspace:" + name)
+	if err != nil || f == nil {
+		return nil, err
+	}
+	defer func() {
+		if unlock == nil {
+			_ = f.Close()
+		}
+	}()
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer tx.Rollback()
 	var pid int
-	err = tx.QueryRow(`SELECT pid FROM locks WHERE name = ?`, name).Scan(&pid)
+	var previous string
+	err = tx.QueryRowContext(ctx, `SELECT pid, token FROM locks WHERE name = ?`, name).Scan(&pid, &previous)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
-		return false, err
-	case pidAlive(pid):
-		return false, nil
+		return nil, err
+	case !strings.HasPrefix(previous, flockTokenPrefix) && pidAlive(pid):
+		return nil, nil
 	}
-	if _, err := tx.Exec(`INSERT INTO locks (name, pid, token, since) VALUES (?, ?, ?, ?)
+	token := flockTokenPrefix + rand.Text()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO locks (name, pid, token, since) VALUES (?, ?, ?, ?)
 ON CONFLICT(name) DO UPDATE SET pid = excluded.pid, token = excluded.token, since = excluded.since`, name, pidSelf(), token, time.Now().UTC().Format(time.RFC3339)); err != nil {
-		return false, err
+		return nil, err
 	}
-	return true, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return sync.OnceFunc(func() {
+		defer f.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, _ = s.DB.ExecContext(ctx, `DELETE FROM locks WHERE name = ? AND token = ?`, name, token)
+	}), nil
 }
 
 func hash(parts ...string) string {

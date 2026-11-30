@@ -490,11 +490,16 @@ the same commit. The commit message records why it changed.
 - **Shared text is scrubbed of host values.** `workspace.scrubHost` replaces the task's
   paths and account, any absolute path, and the account-check message before an outcome
   or a queue reason reaches the store.
-- **Publishing reads saved state and calls no model.** `Sync.Publish` takes a host-local
-  lock per task or repository (the `locks` table, named by pid, taken over when the
-  holder is dead), builds the record, and skips the write when its digest equals
-  `workspace_entries.published_digest`. `App.update` publishes after a committed update;
-  a failure is logged to `<log_dir>/workspace.log` and the next refresh retries.
+- **Publishing reads saved state and calls no model.** Publish and pull share one host-local
+  file lock per task or repository entry. The lock file lives beside the canonical SQLite
+  database in its `.locks` directory. The owner keeps a close-on-exec descriptor for the
+  operation. A forked child can briefly hold a copy until exec. The lock is released when
+  the last descriptor closes, even if the PID is later reused. Keep the file in place so
+  every opener locks the same inode. The `locks` row
+  carries the PID for older readers. A row tagged `flock:` uses the file lock for liveness.
+  An untagged row still uses the PID check. `Sync.Publish` skips the write when the digest
+  equals `workspace_entries.published_digest`. `App.update` publishes after a committed
+  update. A failure is logged to `<log_dir>/workspace.log` and the next refresh retries.
   Issue commands and dashboard intake publish before they return (`state.publishIssue`).
   Confirming scope on the host after an entry exists copies it to the visible fields unless the store's copy changed since the host last reconciled it. The backend makes that comparison as it writes: Obsidian inside the note edit, Notion on a page read immediately before the update. Notion has no conditional update, so an edit made between those two requests is lost. Each publish tries again while the host and the store differ. A note whose scope cannot be read, or a store that cannot hold it, keeps its scope and still takes the status and question. A new entry whose scope is too long is made without it; a move fails instead, because it must copy everything.
   A pull reads no edit from an entry a publish has not finished writing. Each
@@ -553,9 +558,13 @@ the same commit. The commit message records why it changed.
   and the work, so a move that finished meanwhile is never overwritten and a mistyped
   page binds nothing. Moving back is not
   supported. `storage check` and `storage move` skip the gate, the stage files, and any
-  agent. `Move.Run` refuses while a runner, a launch claim, a start lock, or a learner
-  lock is live, takes the move lock, runs the check, upserts tasks (every task, one per
-  local issue, then every local issue without a task) and then knowledge, trashes duplicate entries (the oldest
+  agent. `Move.Run` takes the workspace move lock, rechecks the cutover marker, and refuses
+  while the preflight finds a runner, launch claim, issue start lock, or learner lock. The
+  move uses the same file-lock protocol as publication. The gate uses a shared probe for a
+  tagged row and the PID check for an untagged row. The exclusive workspace lease covers
+  the full command. The move runs the destination check and upserts tasks (every task, one
+  per local issue, then every local issue without a task) and then knowledge, trashes
+  duplicate entries (the oldest
   stays), reads every entry back and compares the parsed record, key fields, counts, and
   each repository's knowledge digest, and only then writes the marker in one
   transaction. A failure names the entries that differ and leaves the workspace on
