@@ -179,6 +179,10 @@ func (b *Backend) scan() ([]found, error) {
 	if err := b.Ensure(context.Background()); err != nil {
 		return nil, err
 	}
+	return b.readNotes(false)
+}
+
+func (b *Backend) readNotes(strict bool) ([]found, error) {
 	files, err := os.ReadDir(b.tasks())
 	if err != nil {
 		return nil, err
@@ -191,10 +195,19 @@ func (b *Backend) scan() ([]found, error) {
 		path := filepath.Join(b.tasks(), f.Name())
 		info, err := f.Info()
 		if err != nil {
+			if strict {
+				return nil, err
+			}
 			continue
+		}
+		if strict && !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("source task %q is not a regular file", path)
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
+			if strict {
+				return nil, err
+			}
 			continue
 		}
 		n, perr := parseNote(raw)
@@ -274,11 +287,32 @@ func (b *Backend) ListTasks(context.Context) ([]workspace.TaskEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]workspace.TaskEntry, 0, len(fs))
-	for _, f := range fs {
-		out = append(out, entryOf(f))
+	return entriesOf(fs, false), nil
+}
+
+// ReadSource inventories existing notes and knowledge without creating folders.
+func (b *Backend) ReadSource(ctx context.Context) (workspace.SourceSnapshot, error) {
+	notes, err := b.readNotes(true)
+	if err != nil {
+		return workspace.SourceSnapshot{}, err
 	}
-	return out, nil
+	repositories, err := b.readKnowledge(ctx, true)
+	if err != nil {
+		return workspace.SourceSnapshot{}, err
+	}
+	return workspace.NewSourceSnapshot(entriesOf(notes, true), repositories)
+}
+
+func entriesOf(notes []found, skipCheck bool) []workspace.TaskEntry {
+	out := make([]workspace.TaskEntry, 0, len(notes))
+	for _, f := range notes {
+		entry := entryOf(f)
+		if skipCheck && entry.ID == checkID {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 func (b *Backend) setForeman(n *note, r workspace.Record) error {
@@ -503,15 +537,46 @@ func (b *Backend) ListKnowledge(ctx context.Context) ([]workspace.KnowledgeEntry
 	if err := b.Ensure(ctx); err != nil {
 		return nil, err
 	}
+	return b.readKnowledge(ctx, false)
+}
+
+func (b *Backend) readKnowledge(ctx context.Context, strict bool) ([]workspace.KnowledgeEntry, error) {
+	root := filepath.Join(b.root(), knowledgeDir)
+	if strict {
+		info, err := os.Lstat(root)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("workspace knowledge path %q is not a directory", root)
+		}
+	}
 	var out []workspace.KnowledgeEntry
-	err := filepath.WalkDir(filepath.Join(b.root(), knowledgeDir), func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasPrefix(d.Name(), ".") || !strings.HasSuffix(d.Name(), ".md") {
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if strict && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(filepath.Join(b.root(), knowledgeDir), path)
+		if strict && !strings.HasPrefix(d.Name(), ".") && d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("source knowledge path %q is a symbolic link", path)
+		}
+		if d.IsDir() || strings.HasPrefix(d.Name(), ".") || !strings.HasSuffix(d.Name(), ".md") {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, path)
 		owner, name, _ := strings.Cut(strings.TrimSuffix(filepath.ToSlash(rel), ".md"), "/")
 		repo := unknowledgeName(owner) + "/" + unknowledgeName(name)
-		info, _ := d.Info()
+		info, err := d.Info()
+		if strict {
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("source knowledge %q is not a regular file", path)
+			}
+		}
 		e := workspace.KnowledgeEntry{Repo: repo, Ref: path}
 		if info != nil {
 			e.EditedAt = info.ModTime().UTC()

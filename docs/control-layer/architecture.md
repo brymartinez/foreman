@@ -441,6 +441,13 @@ the same commit. The commit message records why it changed.
   depends on what the store holds is one `Backend` call: `UpsertTask` clears a stale
   answer with the question it replaces, and `ConfirmScope` compares the shared scope as
   it writes.
+- **A source inventory is read-only.** Notion and Obsidian expose `ReadSource` for
+  inventory before a target change. It reads existing containers and preserves
+  editable fields alongside the parsed records. A draft issue without an ID keeps
+  its original reference. Notion reads page bodies without its refresh cache.
+  Inventory fails on an unreadable entry, missing payload for an assigned ID, or
+  duplicate or mismatched record identity. The storage command still uses the
+  SQLite move described below.
 - **Field ownership.** Foreman writes only its own fields (Notion: `Foreman ID`,
   `Status`, `Source`, `Question`, `Branch`, `PR`, `Commit`, `Updated by Foreman`, and the
   `Foreman record` toggle section; Obsidian: `foreman_*` keys, including `foreman_title`
