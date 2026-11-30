@@ -2,7 +2,6 @@ package workspace
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -47,7 +46,7 @@ func (m Move) Run(ctx context.Context) (MoveResult, error) {
 	}
 	unlock, err := s.lock(ctx, MoveLock)
 	if err != nil {
-		return MoveResult{}, errors.New("another foreman storage move is running")
+		return MoveResult{}, fmt.Errorf("take the storage move lock: %w", err)
 	}
 	defer unlock()
 	// Another move may have finished while this one waited for the lock.
