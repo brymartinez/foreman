@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -563,4 +565,89 @@ func TestASignalAfterTheClaimStillSettlesTheLaunch(t *testing.T) {
 			}
 		})
 	}
+}
+
+// queueSpelled queues the unbound local issue under name, with triage that names no
+// repository.
+func queueSpelled(t *testing.T, name task.Repo) (fixture, task.Key, *fakeWorkspace) {
+	t.Helper()
+	f, unbound, triage := queuedFixture(t)
+	if err := triage.Save(unbound, "Keep the cache API."); err != nil {
+		t.Fatal(err)
+	}
+	named := unbound
+	named.Repo = name
+	ws := &fakeWorkspace{pull: WorkspacePull{Queued: []WorkspaceQueued{{Key: named, Token: "ref-1"}}}}
+	f.app.Workspace = ws
+	return f, named, ws
+}
+
+func TestAQueuedStartUsesGitHubsSpellingOfTheRepository(t *testing.T) {
+	spelled := task.Key{Repo: "testorg/example", Source: task.Local, ExternalID: localID}
+	t.Run("it starts under GitHub's spelling", func(t *testing.T) {
+		f, named, ws := queueSpelled(t, "testorg/Example")
+		if warns := f.app.refreshWorkspace(context.Background()); len(warns) != 0 {
+			t.Fatal(warns)
+		}
+		if rec := f.store.recs[spelled]; rec == nil || rec.Delegation == nil || f.store.recs[named] != nil {
+			t.Fatalf("records = %v", f.store.recs)
+		}
+		// The branch proposal and the start each ensure the checkout.
+		if len(f.repos.calls) == 0 || slices.Compact(slices.Clone(f.repos.calls))[0] != "testorg/example" || len(slices.Compact(slices.Clone(f.repos.calls))) != 1 || len(ws.blocked) != 0 {
+			t.Fatalf("checkouts = %v, blocked = %v", f.repos.calls, ws.blocked)
+		}
+		if len(ws.acks) != 1 || ws.acks[0].Kind != AckQueue {
+			t.Fatalf("acks = %+v", ws.acks)
+		}
+	})
+	t.Run("the filters see GitHub's spelling", func(t *testing.T) {
+		f, _, ws := queueSpelled(t, "testorg/Example")
+		f.app.ExcludedRepositories = []task.Repo{"testorg/example"}
+		f.app.refreshWorkspace(context.Background())
+		if len(ws.blocked) != 1 || len(f.runners.spawned) != 0 || len(ws.acks) != 0 {
+			t.Fatalf("blocked %v, spawned %d, acks %v", ws.blocked, len(f.runners.spawned), ws.acks)
+		}
+		f, _, _ = queueSpelled(t, "testorg/Example")
+		f.app.IncludedRepositories = []task.Repo{"testorg/example"}
+		f.app.refreshWorkspace(context.Background())
+		if len(f.runners.spawned) != 1 {
+			t.Fatalf("spawned %d", len(f.runners.spawned))
+		}
+	})
+	t.Run("a lookup that fails blocks the start", func(t *testing.T) {
+		f, _, ws := queueSpelled(t, "testorg/Example")
+		f.repos.resolveErr = errors.New("gh is down")
+		f.app.refreshWorkspace(context.Background())
+		for _, reason := range ws.blocked {
+			if !strings.Contains(reason, "gh is down") {
+				t.Fatalf("reason = %q", reason)
+			}
+		}
+		if len(ws.blocked) != 1 || len(f.runners.spawned) != 0 || len(ws.acks) != 0 {
+			t.Fatalf("blocked %v, spawned %d, acks %v", ws.blocked, len(f.runners.spawned), ws.acks)
+		}
+	})
+	t.Run("a renamed repository is refused as before", func(t *testing.T) {
+		f, _, ws := queueSpelled(t, "testorg/Old")
+		f.repos.resolveInfo = RepoInfo{Repo: "testorg/new", DefaultBranch: "main"}
+		f.app.refreshWorkspace(context.Background())
+		if len(f.runners.spawned) != 0 || len(ws.blocked) != 1 {
+			t.Fatalf("blocked %v, spawned %d", ws.blocked, len(f.runners.spawned))
+		}
+		for _, reason := range ws.blocked {
+			if !strings.Contains(reason, "issue belongs to") {
+				t.Fatalf("reason = %q", reason)
+			}
+		}
+	})
+	t.Run("a record stored under the name keeps it", func(t *testing.T) {
+		f, named, _ := queueSpelled(t, "testorg/Example")
+		rec := &task.Record{Key: named, Kind: task.Issue}
+		f.store.recs[named] = rec
+		before := *rec
+		f.app.refreshWorkspace(context.Background())
+		if len(f.repos.resolved) != 0 || !reflect.DeepEqual(*f.store.recs[named], before) {
+			t.Fatalf("resolved %v, record %+v", f.repos.resolved, f.store.recs[named])
+		}
+	})
 }

@@ -156,6 +156,22 @@ type fakeRepositories struct {
 	path  string
 	info  RepoInfo
 	calls []task.Repo
+	// resolved lists the names Resolve was asked for. It answers with resolveInfo when
+	// that is set, and with info otherwise.
+	resolved    []task.Repo
+	resolveInfo RepoInfo
+	resolveErr  error
+}
+
+func (f *fakeRepositories) Resolve(_ context.Context, repo task.Repo) (RepoInfo, error) {
+	f.resolved = append(f.resolved, repo)
+	if f.resolveErr != nil {
+		return RepoInfo{}, f.resolveErr
+	}
+	if f.resolveInfo != (RepoInfo{}) {
+		return f.resolveInfo, nil
+	}
+	return f.info, nil
 }
 
 func (f *fakeRepositories) Ensure(_ context.Context, repo task.Repo, _ string) (RepoInfo, error) {

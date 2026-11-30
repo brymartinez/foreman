@@ -220,6 +220,32 @@ func TestAQueuedIssueStartsInTheRepositoryItNames(t *testing.T) {
 	}
 }
 
+func TestAQueuedIssueStartsInTheRepositoryItNamesHoweverItIsSpelled(t *testing.T) {
+	for _, tc := range []struct{ typed, want string }{
+		{"o/named.git", "o/named"}, {"o/named.", "o/named"}, {"O/Named", "O/Named"},
+	} {
+		h := newHarness(t)
+		h.mem.UserCreate(TaskEntry{Name: "New work", Repository: tc.typed, Queue: true})
+		queued := h.pull().Queued
+		if len(queued) != 1 || string(queued[0].Key.Repo) != tc.want || queued[0].BlockedReason != "" {
+			t.Fatalf("%q: queued = %+v", tc.typed, queued)
+		}
+	}
+}
+
+// A new entry whose Repository has spaces around it is not adopted, so the spaces are
+// typed into an entry that already is one.
+func TestAQueuedIssueWhoseRepositoryHasSpacesStartsInIt(t *testing.T) {
+	h := newHarness(t)
+	ref := h.mem.UserCreate(TaskEntry{Name: "New work"})
+	h.pull()
+	h.mem.UserEdit(ref, func(e *TaskEntry) { e.Repository, e.Queue = " o/named ", true })
+	queued := h.pull().Queued
+	if len(queued) != 1 || queued[0].Key.Repo != "o/named" || queued[0].BlockedReason != "" {
+		t.Fatalf("queued = %+v", queued)
+	}
+}
+
 // halfWritten publishes an issue whose entry is created without the end of its
 // description, and returns the issue and the entry's reference.
 func (h *harness) halfWritten() (localissues.Issue, string) {

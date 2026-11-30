@@ -201,6 +201,8 @@ type LocalIssues interface {
 // commands such as inbox. Explicit start still uses the caller's checkout.
 type RepositoryManager interface {
 	Ensure(ctx context.Context, repo task.Repo, path string) (RepoInfo, error)
+	// Resolve reads a repository's name as GitHub spells it, without a checkout.
+	Resolve(ctx context.Context, repo task.Repo) (RepoInfo, error)
 }
 
 type WorktreeRequest struct {

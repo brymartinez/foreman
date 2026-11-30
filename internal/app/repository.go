@@ -50,7 +50,7 @@ func (a App) ProposeRepository(ctx context.Context, key task.Key) (RepositoryPro
 	}
 	repos := map[string]task.Repo{}
 	for _, match := range repositoryLink.FindAllStringSubmatch(text, -1) {
-		repo, err := task.ParseRepo(strings.TrimSuffix(strings.TrimRight(match[1], "."), ".git"))
+		repo, err := task.ParseRepoText(match[1])
 		if err == nil {
 			repos[strings.ToLower(string(repo))] = repo
 		}

@@ -528,8 +528,10 @@ the same commit. The commit message records why it changed.
   (`workspace_entries.queued_at`). Foreman waits for the latest shared issue fields
   and any new confirmed triage to validate and sync before starting the request.
   A local task that never started binds no repository: its queued start takes the
-  issue's repository (the `Repository` field), and without one chooses from the
-  description and triage links. A reset task waits for a start from the dashboard, so
+  issue's repository (the `Repository` field, without a closing period or `.git`), and
+  without one chooses from the description and triage links. It uses GitHub's spelling
+  of that name before filters, the checkout, and the task key, which are all
+  case-sensitive. A reset task waits for a start from the dashboard, so
   queueing it holds the request and says so.
   Auto mode's rules apply (confirmed triage, one allowed repository, filters,
   quota, `auto.max_concurrent`, branch proposal) whether or

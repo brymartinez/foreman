@@ -93,3 +93,19 @@ func TestConflictAttempted(t *testing.T) {
 		t.Error("an empty record attempted nothing")
 	}
 }
+
+func TestParseRepoTextReadsARepositoryAsAPersonWritesIt(t *testing.T) {
+	for in, want := range map[string]Repo{
+		"o/n": "o/n", " o/n ": "o/n", "o/n.git": "o/n", "o/n.": "o/n", "o/n.git.": "o/n", "o/n.GIT": "o/n",
+		"o/n.github.io": "o/n.github.io",
+	} {
+		if got, err := ParseRepoText(in); err != nil || got != want {
+			t.Errorf("ParseRepoText(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"o", "", "o/.git", "https://github.com/o/n"} {
+		if got, err := ParseRepoText(in); err == nil {
+			t.Errorf("ParseRepoText(%q) = %q, want an error", in, got)
+		}
+	}
+}

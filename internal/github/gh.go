@@ -463,7 +463,17 @@ func (c Client) GetIssue(ctx context.Context, key task.Key) (app.Issue, error) {
 }
 
 func (c Client) RepoAt(ctx context.Context, dir string) (app.RepoInfo, error) {
-	out, err := c.Run(ctx, dir, "repo", "view", "--json", "nameWithOwner,defaultBranchRef")
+	return c.repoView(ctx, dir)
+}
+
+// Resolve reads repo's name as GitHub spells it, without a checkout.
+func (c Client) Resolve(ctx context.Context, repo task.Repo) (app.RepoInfo, error) {
+	return c.repoView(ctx, "", string(repo))
+}
+
+// repoView runs `gh repo view` for the repository in dir, or for the one args name.
+func (c Client) repoView(ctx context.Context, dir string, args ...string) (app.RepoInfo, error) {
+	out, err := c.Run(ctx, dir, append(append([]string{"repo", "view"}, args...), "--json", "nameWithOwner,defaultBranchRef")...)
 	if err != nil {
 		return app.RepoInfo{}, err
 	}

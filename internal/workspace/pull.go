@@ -306,7 +306,7 @@ func queueTarget(key task.Key, rec *task.Record, li *localissues.Issue) (task.Ke
 	if li == nil {
 		return key, ""
 	}
-	if repo, err := task.ParseRepo(strings.TrimSpace(li.Repo)); err == nil {
+	if repo, err := task.ParseRepoText(li.Repo); err == nil {
 		key.Repo = repo
 		// An imported record of the same repository is the one the start continues.
 		if rec != nil && strings.EqualFold(string(rec.Repo), string(repo)) {

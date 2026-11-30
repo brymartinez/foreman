@@ -92,6 +92,16 @@ func ParseRepo(s string) (Repo, error) {
 	return Repo(s), nil
 }
 
+// ParseRepoText reads a repository as a person writes it: spaces around it, a closing
+// period, and a .git suffix are not part of the name.
+func ParseRepoText(s string) (Repo, error) {
+	s = strings.TrimRight(strings.TrimSpace(s), ".")
+	if n := len(s) - len(".git"); n > 0 && strings.EqualFold(s[n:], ".git") {
+		s = s[:n]
+	}
+	return ParseRepo(s)
+}
+
 type Key struct {
 	Repo       Repo
 	Number     int

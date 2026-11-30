@@ -722,3 +722,18 @@ func TestPullRequestsForBranchRefusesAListThatHitsTheLimit(t *testing.T) {
 		t.Fatalf("err = %v; a full page may hide another PR on the branch", err)
 	}
 }
+
+func TestResolveReadsTheNameGitHubSpellsWithoutACheckout(t *testing.T) {
+	var got string
+	c := Client{Run: func(_ context.Context, dir string, args ...string) ([]byte, error) {
+		got = dir + "|" + strings.Join(args, " ")
+		return []byte(`{"nameWithOwner":"testorg/example","defaultBranchRef":{"name":"main"}}`), nil
+	}}
+	info, err := c.Resolve(context.Background(), "TestOrg/Example")
+	if err != nil || info.Repo != "testorg/example" || info.DefaultBranch != "main" {
+		t.Fatalf("info = %+v, %v", info, err)
+	}
+	if want := "|repo view TestOrg/Example --json nameWithOwner,defaultBranchRef"; got != want {
+		t.Fatalf("gh call = %q, want %q", got, want)
+	}
+}
