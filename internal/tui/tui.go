@@ -26,6 +26,10 @@ import (
 // more than a pane can show. Tests shrink it.
 var logChunk int64 = 128 << 10
 
+// makeRaw and restoreTerm switch the terminal's mode. Tests replace them to run the
+// dashboard on pipes.
+var makeRaw, restoreTerm = term.MakeRaw, term.Restore
+
 type Options struct {
 	In          *os.File
 	Out         *os.File
@@ -104,7 +108,7 @@ func Run(ctx context.Context, o Options) (err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	state, err := term.MakeRaw(int(o.In.Fd()))
+	state, err := makeRaw(int(o.In.Fd()))
 	if err != nil {
 		return fmt.Errorf("put the terminal in raw mode: %w", err)
 	}
@@ -115,7 +119,7 @@ func Run(ctx context.Context, o Options) (err error) {
 		}
 		// Restore the terminal even on a panic, so the shell stays usable.
 		fmt.Fprint(o.Out, showCursor+leaveAlt)
-		if restoreErr := term.Restore(int(o.In.Fd()), state); err == nil {
+		if restoreErr := restoreTerm(int(o.In.Fd()), state); err == nil {
 			err = restoreErr
 		}
 	}()
