@@ -586,7 +586,7 @@ var helpKeys = []helpKey{
 	{"a", "turn auto mode on or off, kept for the next launch", "a auto"},
 	{"r", "refresh selected issue sources", "r refresh"},
 	{"?", "show this help", "? help"},
-	{"q, ctrl-c", "quit", "q quit"},
+	{"q, ctrl-c", "quit; ctrl-c again stops a command that does not finish", "q quit"},
 }
 
 // helpLines fills the screen under the header with the keys, the version, and how to

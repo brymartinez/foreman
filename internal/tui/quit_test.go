@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -278,4 +279,190 @@ func TestEveryExitStopsLaunchesAndWaitsForThem(t *testing.T) {
 			d.exits()
 		})
 	}
+}
+
+// quitTimes sets the limits of a quit for one test.
+func quitTimes(t *testing.T, grace, settle time.Duration) {
+	t.Helper()
+	g, s := quitGrace, quitSettle
+	quitGrace, quitSettle = grace, settle
+	t.Cleanup(func() { quitGrace, quitSettle = g, s })
+}
+
+func TestAStalledCommandDoesNotKeepTheDashboardOpen(t *testing.T) {
+	inbox := app.InboxReport{Current: []app.InboxEntry{own(1, 0)}, SourcesFresh: true}
+	reviewed := inboxReviewed()
+	for name, tc := range map[string]struct {
+		report app.InboxReport
+		rec    *task.Record
+		auto   Auto
+		keys   []string // pressed once the screen shows the text before each
+	}{
+		"auto start":     {report: inbox, auto: Auto{Enabled: true, Agent: task.Claude, Max: 1}},
+		"cancel":         {rec: record(10, task.Implementing), keys: []string{"a/b", "\tcy"}},
+		"help is open":   {rec: record(10, task.Implementing), keys: []string{"a/b", "\tcy", "a/b", "?"}},
+		"reset":          {rec: record(10, task.Failed), keys: []string{"a/b", "\tx", "y reset", "y"}},
+		"answer":         {rec: asking(10), keys: []string{"a/b", "\t\r", "Retry 4xx?", "\r"}},
+		"resume":         {report: reviewed, rec: record(10, task.Reviewed), keys: []string{"feedback", "\r"}},
+		"save intake":    {keys: []string{"foreman", "F", "ctrl-d discard", "\t", "y save issue", "y"}},
+		"discard intake": {keys: []string{"foreman", "F", "ctrl-d discard", "\x04", "y discard", "y"}},
+	} {
+		for how, quit := range map[string]struct {
+			again string
+			grace time.Duration
+		}{
+			"on its own": {"", time.Millisecond},
+			"on ctrl-c":  {"\x03", time.Hour},
+		} {
+			t.Run(name+" "+how, func(t *testing.T) {
+				quitTimes(t, quit.grace, time.Hour)
+				s := newQuitSource()
+				close(s.launched)
+				s.report = tc.report
+				if tc.rec != nil {
+					s.recs = []*task.Record{tc.rec}
+				}
+				unwound := make(chan struct{})
+				s.block = func(ctx context.Context) error {
+					<-ctx.Done()
+					close(unwound)
+					return ctx.Err()
+				}
+				d := runDashboard(t, s, tc.auto, blockedIntake{s})
+				for i := 0; i+1 < len(tc.keys); i += 2 {
+					d.shows(tc.keys[i])
+					d.press(tc.keys[i+1])
+				}
+				d.wait("the command", s.entered)
+				d.press("\x03")
+				if quit.again != "" {
+					d.shows("Finishing the last command")
+					d.running()
+					d.press(quit.again)
+				}
+				d.exits()
+				select {
+				case <-unwound:
+				default:
+					t.Fatal("the dashboard left the command running")
+				}
+				select {
+				case <-s.stopping:
+				default:
+					t.Fatal("launches were not stopped")
+				}
+			})
+		}
+	}
+}
+
+func TestASecondQStopsNothing(t *testing.T) {
+	quitTimes(t, time.Hour, time.Hour)
+	s := newQuitSource()
+	close(s.launched)
+	s.recs = []*task.Record{record(10, task.Implementing)}
+	saved := make(chan struct{})
+	var stopped atomic.Bool
+	s.block = func(ctx context.Context) error {
+		<-saved
+		stopped.Store(ctx.Err() != nil)
+		return errEnded
+	}
+	d := runDashboard(t, s, Auto{}, nil)
+	d.press("\tcy")
+	d.wait("the command", s.entered)
+	d.press("q")
+	d.shows("Finishing the last command")
+	// Each handled key draws a frame.
+	d.press("qqqq")
+	d.draws(5)
+	close(saved)
+	d.exits()
+	if stopped.Load() {
+		t.Fatal("a second q stopped the command")
+	}
+}
+
+func TestAStoppedCommandHasTimeToReturn(t *testing.T) {
+	quitTimes(t, time.Hour, time.Hour)
+	s := newQuitSource()
+	close(s.launched)
+	s.recs = []*task.Record{record(10, task.Implementing)}
+	var returned atomic.Bool
+	s.block = func(ctx context.Context) error {
+		<-ctx.Done()
+		// Longer than a dashboard that does not wait takes to exit. A dashboard that
+		// waits passes whatever this is.
+		time.Sleep(100 * time.Millisecond)
+		returned.Store(true)
+		return ctx.Err()
+	}
+	s.onStop = func() {
+		if !returned.Load() {
+			t.Error("the dashboard exited before the command it stopped returned")
+		}
+	}
+	d := runDashboard(t, s, Auto{}, nil)
+	d.press("\tcy")
+	d.wait("the command", s.entered)
+	d.press("q")
+	d.shows("Finishing the last command")
+	d.press("\x03\x03")
+	d.shows("Stopping the last command")
+	d.exits()
+}
+
+func TestACommandThatCannotBeStoppedIsLeftBehind(t *testing.T) {
+	quitTimes(t, time.Millisecond, time.Millisecond)
+	s := newQuitSource()
+	close(s.launched)
+	s.recs = []*task.Record{record(10, task.Implementing)}
+	ended := make(chan struct{})
+	defer close(ended)
+	s.block = func(context.Context) error { <-ended; return errEnded }
+	d := runDashboard(t, s, Auto{}, nil)
+	d.press("\tcy")
+	d.wait("the command", s.entered)
+	d.press("q")
+	d.exits()
+}
+
+func TestASignalEndsAQuitThatWaits(t *testing.T) {
+	quitTimes(t, time.Hour, time.Hour)
+	s := newQuitSource()
+	close(s.launched)
+	s.recs = []*task.Record{record(10, task.Implementing)}
+	ended := make(chan struct{})
+	defer close(ended)
+	s.block = func(context.Context) error { <-ended; return errEnded }
+	d := runDashboard(t, s, Auto{}, nil)
+	d.press("\tcy")
+	d.wait("the command", s.entered)
+	d.press("q")
+	d.shows("Finishing the last command")
+	d.cancel()
+	d.exits()
+}
+
+// A launch claimed before the quit gave up on commands is still waited for.
+func TestAStoppedCommandsLaunchIsWaitedFor(t *testing.T) {
+	quitTimes(t, time.Millisecond, time.Millisecond)
+	s := newQuitSource()
+	s.recs = []*task.Record{record(10, task.Implementing)}
+	s.block = func(context.Context) error { <-s.launched; return errEnded }
+	d := runDashboard(t, s, Auto{}, nil)
+	d.press("\tcy")
+	d.wait("the command", s.entered)
+	d.press("q")
+	d.shows("Finishing the last launch")
+	d.running()
+	close(s.launched)
+	d.exits()
+}
+
+// inboxReviewed is an inbox whose issue can be resumed.
+func inboxReviewed() app.InboxReport {
+	e := entry("a/b", 10, "feedback")
+	e.Delegated, e.State = true, task.Reviewed
+	return app.InboxReport{Current: []app.InboxEntry{e}, SourcesFresh: true}
 }

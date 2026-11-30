@@ -183,7 +183,7 @@ task's state. The selected row is drawn in reverse video with no color inside it
 | `pgup` `pgdn`, `end` | optional log scroll keys for keyboards that have them |
 | `esc` | close the log or abandon a prompt |
 | `?` | show the keys and the version |
-| `q`, `ctrl+c` | quit |
+| `q`, `ctrl+c` | quit; while it finishes a command, ctrl+c stops that command |
 
 The branch prompt shows why Foreman proposed the name or needs a manual choice.
 Its heading marks proposals that need your choice. The line range shows where you are

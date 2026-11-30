@@ -335,7 +335,7 @@ func TestFinishWaitsForAStartInFlight(t *testing.T) {
 	m := Model{Width: 100, Height: 30}
 	done := make(chan error, 1)
 	go func() {
-		done <- finish(context.Background(), io.Discard, &m, results, 1)
+		done <- finish(context.Background(), func() {}, io.Discard, &m, nil, results, 1)
 	}()
 	select {
 	case <-done:
@@ -605,7 +605,7 @@ func TestFinishWaitsForAnAnswerInFlight(t *testing.T) {
 	m := prompting()
 	press(&m, Key{Kind: KeyEnter})
 	done := make(chan error, 1)
-	go func() { done <- finish(context.Background(), io.Discard, &m, results, 1) }()
+	go func() { done <- finish(context.Background(), func() {}, io.Discard, &m, nil, results, 1) }()
 	select {
 	case <-done:
 		t.Fatal("finish returned while an answer was still in flight")

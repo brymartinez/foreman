@@ -1075,14 +1075,19 @@ the same commit. The commit message records why it changed.
 - **It never blocks or misdraws:** the terminal check runs before config loads, so a
   piped `foreman` prints usage and exits 0; control characters in dynamic text become
   spaces; widths are counted in terminal columns; GitHub refreshes run off the input
-  goroutine; quitting waits for a `Start`, `Cancel`, `Reset`, or `Respond` in flight.
+  goroutine; quitting waits for a `Start`, `Cancel`, `Reset`, `Resume`, `Respond`, or an intake save or
+  discard in flight, for at most 30 seconds. After that, or on Ctrl-C while it waits, it
+  cancels them and gives them 20 seconds to return, so their child processes stop with the dashboard.
+  A second `q` changes nothing. A cancelled command that has claimed nothing saves nothing.
   A refresh also launches runners, so every exit calls `App.StopLaunches`, which refuses
-  new launches and waits for each one between its saved claim and its spawned runner.
+  new launches and waits for each one between its saved claim and its spawned runner, and for a reset
+  between its saved record and its recorded cleanup. Nothing shortens that wait but its own limits.
   A quit calls `App.HurryLaunches` before it waits for those commands.
   A saved claim outlives the caller's cancellation, so a signal does not abandon it.
   Preparing the worktree and checking the account have five minutes, cut to 30 seconds
   once the caller is cancelled or the process is quitting. A launch that runs out of
-  time fails the task with the reason, which leaves it to be restarted.
+  time fails the task with the reason, which leaves it to be restarted. A reset's removal
+  has the same limits, and one that runs out of time records what it could not remove.
 - **Reset is offered only where it can act.** `x` and its footer hint appear for a
   FAILED selection; on a narrow footer the hint stays and later hints drop. The
   confirmation replaces the panes with the task file's path, the runner log's path,
