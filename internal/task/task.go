@@ -305,8 +305,9 @@ type Delegation struct {
 // Launch is taken under the task lock before a runner is spawned, by the foreman
 // process PID. Only the runner given Token may work the task, so two launches never
 // run two runners. A claim holds other launches off while PID runs. PID is cleared
-// once the launch has recorded its runner, and a later launch replaces a claim its
-// launcher or runner left behind.
+// once the launch has recorded its runner. A claim whose launcher exited, with no live
+// runner spawned with its token, is dead: a refresh fails the task, and a start may
+// replace it. A later launch also replaces a claim its runner left behind.
 type Launch struct {
 	Token string    `yaml:"token"`
 	PID   int       `yaml:"pid,omitempty"`

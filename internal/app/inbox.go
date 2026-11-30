@@ -405,8 +405,8 @@ func keepsState(r *task.Record) bool {
 func (a App) releaseDead(ctx context.Context, recs []*task.Record, dead []deadRunner, closed map[task.Key]bool) error {
 	for _, dr := range dead {
 		r := recs[dr.index]
-		if !closed[r.Key] || r.Delegation == nil || r.Delegation.RunnerPID != dr.pid {
-			continue
+		if dr.pid == 0 || !closed[r.Key] || r.Delegation == nil || r.Delegation.RunnerPID != dr.pid {
+			continue // a dead launch claim holds no runner pid; the closed issue ends the task anyway
 		}
 		updated, err := a.update(ctx, r.Key, func(cur *task.Record) (*task.Record, error) {
 			if cur.Delegation != nil && cur.Delegation.RunnerPID == dr.pid {

@@ -71,6 +71,10 @@ func (p Processes) Spawn(key task.Key, token string) (int, string, error) {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return 0, "", err
 	}
+	// Before the fork, so a launcher that dies after it leaves a runner Launched finds.
+	if _, err := lock.WriteString(token); err != nil {
+		return 0, "", err
+	}
 	cmd := exec.Command(exe, RunCommand, keyArg(key))
 	cmd.Env = append(os.Environ(), LaunchEnv+"="+token)
 	// The log must be the file itself. Any other writer makes this process copy
@@ -145,6 +149,43 @@ func (p Processes) Alive(pid int) bool {
 	// A runner launched before lock files were introduced still needs the old check.
 	out, err := exec.Command("ps", "-p", fmt.Sprint(pid), "-o", "command=").Output()
 	return err == nil && bytes.Contains(out, []byte(" "+RunCommand+" "))
+}
+
+// Launched reports a live runner that was spawned with token, whether or not it has
+// taken its task yet. Spawn writes the token into the lock file before it forks, and
+// the runner holds that lock until it exits, so a launcher that died between the fork
+// and recording the runner's pid left a runner this still finds. Runners from older
+// builds have empty lock files and are not found; the token still fences them.
+func (p Processes) Launched(token string) bool {
+	if token == "" {
+		return false
+	}
+	// The temporary name is covered too: a launcher killed before the rename leaves it.
+	entries, err := os.ReadDir(p.LogDir)
+	if err != nil {
+		return !os.IsNotExist(err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, ".runner-") || !strings.HasSuffix(name, ".lock") {
+			continue
+		}
+		path := filepath.Join(p.LogDir, name)
+		if raw, err := os.ReadFile(path); err == nil && string(raw) == token && locked(path) {
+			return true
+		}
+	}
+	return false
+}
+
+// locked reports a lock file some process holds.
+func locked(path string) bool {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == syscall.EWOULDBLOCK
 }
 
 // Stop sends the runner SIGTERM, which cancels its context and so stops the agent's

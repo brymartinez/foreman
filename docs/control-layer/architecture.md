@@ -187,7 +187,8 @@ foreman [-a|--auto|--no-auto] [-s github|local|all] [--mentions|--no-mentions]
                            than auto.max_concurrent runs are active (D144). A selected
                            source refresh in progress or failed blocks auto starts
 
-app.InboxView         -> runner pid dead in a stage -> FAILED
+app.InboxView         -> runner pid dead, or launcher dead before its runner started,
+                           in a stage -> FAILED
                          runner pid dead in any other state -> clear the pid
                          readiness gate (gate.go), per task with a PR:
                            PR closed  -> stop the runner, PR_CLOSED
@@ -293,7 +294,13 @@ the same commit. The commit message records why it changed.
   lock. Any start while that pid runs gets "already starting" and changes nothing. The
   launch clears the pid when it records the runner, so a dashboard that outlives the
   launch holds nothing; from then on the live runner holds starts off. A failed spawn
-  removes the claim. A claim whose launcher died is replaced by the next start. The
+  removes the claim. A claim is dead once its launcher's pid is gone and no live
+  runner's lock file holds its token; `Spawn` writes the token there before it forks.
+  The refresh then marks the task FAILED, a conflict repair NEEDS_DECISION, under the
+  same PR rule as a dead runner, unless the gate restarts or moves the task itself. A
+  live claim also keeps a leftover dead runner pid from failing the task. A start may
+  replace a dead claim, and the token refuses a runner of the replaced or reaped one. A
+  launcher pid reused by another process holds the claim until that process exits. The
   runner gets the token in `FOREMAN_LAUNCH`, and `RunTask` works the task only if the
   token matches. It then drops the claim and records its pid. Without the claim, two
   overlapping starts could each spawn a runner in one worktree.

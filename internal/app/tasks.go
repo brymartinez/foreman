@@ -83,13 +83,15 @@ func (a App) listReaped(ctx context.Context) ([]*task.Record, error) {
 }
 
 // deadRunner is a task in a list whose runner is gone: where it sits in the list, the
-// pid that was gone, and the PR the task had. reap keeps the pid so it fails only the
-// run deadRunners judged, not whatever the task holds by the time it writes. The PR is
-// what reapable needs to tell a local judgement from one the gate has to make.
+// pid that was gone, and the PR the task had. reap keeps the pid and the launch claim
+// so it fails only the run deadRunners judged, not whatever the task holds by the time
+// it writes. The PR is what reapable needs to tell a local judgement from one the gate
+// has to make. launch is the dead launch claim, or zero for a dead runner.
 type deadRunner struct {
-	index int
-	pid   int
-	pr    int
+	index  int
+	pid    int
+	pr     int
+	launch task.Launch
 }
 
 // reapable drops the dead runners whose task the gate did not read this pass. A task
@@ -109,7 +111,11 @@ func reapable(recs []*task.Record, dead []deadRunner, checked map[task.Key]bool)
 
 // deadRunners finds the tasks in recs that a runner should be driving but no longer
 // is. A runner clears its pid when it records an outcome, so a set pid on a dead
-// process means it crashed or was killed.
+// process means it crashed or was killed. A launch that claimed the task and never
+// recorded a runner is dead too, once its launcher has exited and no live runner was
+// spawned with its token. A live claim is never judged dead, whatever runner pid an
+// earlier run left behind, and the tasks the gate restarts or moves itself are left to
+// it.
 //
 // It is separate from reap because the two happen either side of the readiness gate.
 // The gate reads each task's PR first, so a dead runner on a PR the developer closed
@@ -120,15 +126,35 @@ func (a App) deadRunners(recs []*task.Record) []deadRunner {
 	var dead []deadRunner
 	for i, r := range recs {
 		d := r.Delegation
-		if running(r.State) && d != nil && d.RunnerPID != 0 && !a.Runners.Alive(d.RunnerPID) {
+		if !running(r.State) || d == nil || a.liveRunner(r) {
+			continue
+		}
+		switch {
+		case holdsClaim(r):
+			// The launcher is judged first: once it is gone no runner can appear later,
+			// so a runner that is not found now never will be.
+			if l := *d.Launch; !gateOwns(r) && !processAlive(l.PID) && !a.Runners.Launched(l.Token) {
+				dead = append(dead, deadRunner{index: i, pid: d.RunnerPID, pr: d.PR, launch: l})
+			}
+		case d.RunnerPID != 0:
 			dead = append(dead, deadRunner{index: i, pid: d.RunnerPID, pr: d.PR})
 		}
 	}
 	return dead
 }
 
+// holdsClaim reports a launch that has not recorded its runner.
+func holdsClaim(r *task.Record) bool {
+	d := r.Delegation
+	return d != nil && d.Launch != nil && d.Launch.PID != 0
+}
+
+// gateOwns reports a task the readiness gate moves or restarts by itself.
+func gateOwns(r *task.Record) bool { return gated(r) || rereview(r) || unclaimed(r) }
+
 // reap marks the tasks deadRunners found as FAILED, unless they have moved on since. A
-// runner that died during a merge conflict repair leaves a decision instead.
+// runner that died during a merge conflict repair leaves a decision instead. A task a
+// launch claimed since the judgement, or whose claim a runner took over, is left alone.
 func (a App) reap(ctx context.Context, recs []*task.Record, dead []deadRunner) error {
 	for _, dr := range dead {
 		updated, err := a.update(ctx, recs[dr.index].Key, func(cur *task.Record) (*task.Record, error) {
@@ -136,7 +162,19 @@ func (a App) reap(ctx context.Context, recs []*task.Record, dead []deadRunner) e
 			if !running(cur.State) || d == nil || d.RunnerPID != dr.pid {
 				return cur, nil
 			}
+			token := ""
+			if holdsClaim(cur) {
+				token = d.Launch.Token
+			}
+			// A launch since the judgement, or a runner that took the claim over, owns the task.
+			if token != dr.launch.Token || token != "" && gateOwns(cur) {
+				return cur, nil
+			}
 			summary := fmt.Sprintf("runner (pid %d) exited without recording an outcome; see %s", d.RunnerPID, d.RunnerLog)
+			if token != "" {
+				summary = fmt.Sprintf("the foreman process launching the runner (pid %d) exited before the runner started; see %s", dr.launch.PID, d.RunnerLog)
+				d.Launch = nil
+			}
 			d.RunnerPID = 0
 			if d.ConflictPending {
 				failRepair(cur, summary, a.Now())

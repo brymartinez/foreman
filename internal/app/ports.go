@@ -311,6 +311,9 @@ type Runners interface {
 	// Spawn passes token to the runner, which must hold the task's launch claim.
 	Spawn(key task.Key, token string) (pid int, logPath string, err error)
 	Alive(pid int) bool
+	// Launched reports a live runner that was spawned with token, whether or not it
+	// has taken its task yet.
+	Launched(token string) bool
 	// Stop asks the runner to stop and waits for it to exit; false means it is still
 	// running when the wait ends.
 	Stop(key task.Key, pid int) (bool, error)

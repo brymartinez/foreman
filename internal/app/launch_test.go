@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -445,4 +446,267 @@ func TestHurryingLaunchesRefusesNothing(t *testing.T) {
 		t.Fatalf("spawned %d, err = %v", len(f.runners.spawned), err)
 	}
 	<-f.app.StopLaunches()
+}
+
+// deadClaim writes a launch claim held by pid, with the runner pid the record keeps.
+func deadClaim(f fixture, key task.Key, pid, runner int) task.Launch {
+	d := f.store.recs[key].Delegation
+	claim := task.Launch{Token: "x", PID: pid, Since: now}
+	d.Launch, d.RunnerPID = &claim, runner
+	return claim
+}
+
+func TestATaskWhoseLauncherDiedIsFailedAndCanStartAgain(t *testing.T) {
+	dead := deadPID(t)
+	for _, tc := range []struct {
+		name        string
+		launcher    int
+		runner      int
+		launched    bool
+		runnerAlive bool
+		failed      bool
+	}{
+		{"launcher dead, no runner recorded", dead, 0, false, false, true},
+		{"launcher dead, dead runner recorded", dead, 777, false, false, true},
+		{"launcher alive, no runner recorded", os.Getpid(), 0, false, false, false},
+		{"launcher alive, dead runner recorded", os.Getpid(), 777, false, false, false},
+		{"launcher dead, runner spawned with the token", dead, 0, true, false, false},
+		{"launcher dead, live runner recorded", dead, 4242, false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			rec, err := f.app.Start(context.Background(), startReq(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim := deadClaim(f, rec.Key, tc.launcher, tc.runner)
+			if tc.launched {
+				f.runners.launched = map[string]bool{"x": true}
+			}
+			f.runners.alive[4242] = tc.runnerAlive
+			for range 2 {
+				if _, err := f.app.Tasks(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := f.store.recs[rec.Key]
+			if !tc.failed {
+				if got.State != task.Planning || got.Delegation.Launch == nil || *got.Delegation.Launch != claim || got.Delegation.RunnerPID != tc.runner || len(f.notes.sent) != 0 {
+					t.Fatalf("state %s, claim %+v, runner %d, notes %v", got.State, got.Delegation.Launch, got.Delegation.RunnerPID, f.notes.sent)
+				}
+				return
+			}
+			if got.State != task.Failed || got.Delegation.Launch != nil || got.Delegation.RunnerPID != 0 {
+				t.Fatalf("state %s, claim %+v, runner %d", got.State, got.Delegation.Launch, got.Delegation.RunnerPID)
+			}
+			if got.LastOutcome == nil || !strings.Contains(got.LastOutcome.Summary, "exited before the runner started") {
+				t.Fatalf("outcome = %+v", got.LastOutcome)
+			}
+			if len(f.notes.sent) != 1 {
+				t.Fatalf("notifications = %v", f.notes.sent)
+			}
+			if _, err := f.app.Start(context.Background(), startReq(t)); err != nil {
+				t.Fatalf("start after the failure: %v", err)
+			}
+		})
+	}
+}
+
+func TestAReapedLaunchDoesNotUndoANewerOne(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(d *task.Delegation)
+	}{
+		{"a newer launch", func(d *task.Delegation) {
+			d.Launch = &task.Launch{Token: "new", PID: os.Getpid(), Since: now}
+		}},
+		{"a runner took the claim over", func(d *task.Delegation) { d.Launch, d.RunnerPID = nil, 4242 }},
+		{"the launch recorded its runner", func(d *task.Delegation) { d.Launch, d.RunnerPID = &task.Launch{Token: "x"}, 4242 }},
+		{"the launch finished without a runner pid", func(d *task.Delegation) { d.Launch = &task.Launch{Token: "x"} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			rec, err := f.app.Start(context.Background(), startReq(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadClaim(f, rec.Key, deadPID(t), 0)
+			recs, err := f.store.List(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			dead := f.app.deadRunners(recs)
+			if len(dead) != 1 {
+				t.Fatalf("setup: dead = %+v", dead)
+			}
+			tc.change(f.store.recs[rec.Key].Delegation)
+			d := *f.store.recs[rec.Key].Delegation
+			if d.Launch != nil {
+				l := *d.Launch
+				d.Launch = &l
+			}
+			if err := f.app.reap(context.Background(), recs, dead); err != nil {
+				t.Fatal(err)
+			}
+			got := f.store.recs[rec.Key]
+			if got.State != task.Planning || !reflect.DeepEqual(*got.Delegation, d) || len(f.notes.sent) != 0 {
+				t.Fatalf("the reap changed the task: state %s, %+v, notes %v", got.State, got.Delegation, f.notes.sent)
+			}
+		})
+	}
+}
+
+func TestAStaleRunnerOfAReapedLaunchIsRefused(t *testing.T) {
+	f := newFixture()
+	rec, err := f.app.Start(context.Background(), startReq(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadClaim(f, rec.Key, deadPID(t), 0)
+	if _, err := f.app.Tasks(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.store.recs[rec.Key]; got.State != task.Failed {
+		t.Fatalf("setup: state %s", got.State)
+	}
+	if err := f.app.RunTask(context.Background(), rec.Key, 4243, "x", io.Discard); err == nil {
+		t.Fatal("the runner of the reaped launch took a FAILED task")
+	}
+	// A start replaced the dead claim: the old runner is refused by its token.
+	if _, err := f.app.Start(context.Background(), startReq(t)); err != nil {
+		t.Fatal(err)
+	}
+	err = f.app.RunTask(context.Background(), rec.Key, 4243, "x", io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "launch") {
+		t.Fatalf("err = %v", err)
+	}
+	if f.claude.starts != 0 || len(f.claude.resumed) != 0 {
+		t.Fatalf("the stale runner ran the agent")
+	}
+	if got := f.store.recs[rec.Key]; got.State != task.Planning || got.Delegation.RunnerPID != 4242 {
+		t.Fatalf("state %s, runner %d", got.State, got.Delegation.RunnerPID)
+	}
+}
+
+// withDeadClaim moves a reviewed task into state, with the answer outcome a stage
+// leaves, and a claim whose launcher died before it recorded a runner.
+func withDeadClaim(t *testing.T, f fixture, state task.State) task.Key {
+	t.Helper()
+	key := reviewed(t, f)
+	rec := f.store.recs[key]
+	rec.State = state
+	rec.LastOutcome = &task.Outcome{Status: "answered"}
+	deadClaim(f, key, deadPID(t), 0)
+	return key
+}
+
+func TestADeadClaimOnATaskWithAPRIsJudgedOnlyOnceThePRIsRead(t *testing.T) {
+	ctx := context.Background()
+	t.Run("the PR cannot be read", func(t *testing.T) {
+		f := newFixture()
+		key := withDeadClaim(t, f, task.Implementing)
+		delete(f.gh.prs, 912)
+		refresh(t, f)
+		if _, err := f.app.Tasks(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.store.recs[key]; got.State != task.Implementing || got.Delegation.Launch == nil {
+			t.Fatalf("state %s, claim %+v", got.State, got.Delegation.Launch)
+		}
+		setPR(f, "open")
+	})
+	t.Run("the PR is open", func(t *testing.T) {
+		f := newFixture()
+		key := withDeadClaim(t, f, task.Implementing)
+		refresh(t, f)
+		if got := f.store.recs[key]; got.State != task.Failed || got.Delegation.PR != 912 || got.Delegation.Launch != nil {
+			t.Fatalf("state %s, PR %d, claim %+v", got.State, got.Delegation.PR, got.Delegation.Launch)
+		}
+	})
+	t.Run("the PR was closed", func(t *testing.T) {
+		f := newFixture()
+		key := withDeadClaim(t, f, task.Implementing)
+		sent := len(f.notes.sent)
+		setPR(f, "closed")
+		refresh(t, f)
+		if got := f.store.recs[key]; got.State != task.PRClosed || len(f.notes.sent) != sent {
+			t.Fatalf("state %s, notes %v", got.State, f.notes.sent[sent:])
+		}
+	})
+	t.Run("a merge conflict repair was running", func(t *testing.T) {
+		f := newFixture()
+		key := withDeadClaim(t, f, task.Implementing)
+		d := f.store.recs[key].Delegation
+		d.ConflictPending = true
+		d.ConflictAttempts = []task.ConflictAttempt{{Head: "c0ffee1", Base: "ba5e001"}}
+		refresh(t, f)
+		if got := f.store.recs[key]; got.State != task.NeedsDecision || got.Delegation.ConflictPending {
+			t.Fatalf("state %s, conflict pending %v", got.State, got.Delegation.ConflictPending)
+		}
+	})
+}
+
+func TestADeadClaimOnATaskTheGateMovesIsLeftToTheGate(t *testing.T) {
+	pending := task.CIStatus{State: task.CIPending}
+	t.Run("waiting for CI with its clean review", func(t *testing.T) {
+		f := newFixture()
+		key := withDeadClaim(t, f, task.WaitingForCI)
+		setCI(f, pending)
+		refresh(t, f)
+		if got := f.store.recs[key]; got.State != task.WaitingForCI {
+			t.Fatalf("state %s", got.State)
+		}
+	})
+	t.Run("a review stage the clean review still covers", func(t *testing.T) {
+		f := newFixture()
+		key := withDeadClaim(t, f, task.AdversarialReviewing)
+		spawned := len(f.runners.spawned)
+		setCI(f, pending)
+		refresh(t, f)
+		if got := f.store.recs[key]; got.State != task.WaitingForCI || len(f.runners.spawned) != spawned {
+			t.Fatalf("state %s, spawned %d", got.State, len(f.runners.spawned)-spawned)
+		}
+	})
+	t.Run("a review stage with a new head", func(t *testing.T) {
+		f := newFixture()
+		key := withDeadClaim(t, f, task.AdversarialReviewing)
+		spawned := len(f.runners.spawned)
+		setCI(f, pending)
+		setHead(f, "newhead")
+		refresh(t, f)
+		got := f.store.recs[key]
+		if len(f.runners.spawned) != spawned+1 || !got.State.Reviewing() || f.runners.tokens[spawned] == "x" {
+			t.Fatalf("state %s, spawned %d, tokens %v", got.State, len(f.runners.spawned)-spawned, f.runners.tokens)
+		}
+	})
+	t.Run("a review stage whose CI cannot be read", func(t *testing.T) {
+		f := newFixture()
+		key := withDeadClaim(t, f, task.AdversarialReviewing)
+		f.gh.ci = nil
+		refresh(t, f)
+		if got := f.store.recs[key]; got.State != task.AdversarialReviewing {
+			t.Fatalf("state %s", got.State)
+		}
+	})
+}
+
+func TestAReopenedPRDropsTheClaimOfAnEarlierLaunch(t *testing.T) {
+	f := newFixture()
+	key := reviewed(t, f)
+	setPR(f, "closed")
+	refresh(t, f)
+	if got := f.store.recs[key]; got.State != task.PRClosed {
+		t.Fatalf("setup: state %s", got.State)
+	}
+	rec := f.store.recs[key]
+	deadClaim(f, key, deadPID(t), 0)
+	rec.Reviews = nil
+	setCI(f, task.CIStatus{State: task.CIPending})
+	setPR(f, "open")
+	refresh(t, f)
+	refresh(t, f)
+	got := f.store.recs[key]
+	if got.State == task.Failed || !got.State.Active() || got.Delegation.Launch != nil {
+		t.Fatalf("state %s, claim %+v", got.State, got.Delegation.Launch)
+	}
 }
