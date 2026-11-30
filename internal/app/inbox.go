@@ -62,6 +62,7 @@ type App struct {
 	WorkspaceLog func(format string, args ...any)
 	// MaxConcurrent caps active runs before an automatic start waits. 0 sets no cap.
 	MaxConcurrent int
+	Slots         StartSlots
 	// Launches lets the dashboard finish its launches before it exits. nil tracks none.
 	Launches        *Launches
 	Models          task.ModelPolicy

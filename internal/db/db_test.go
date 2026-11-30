@@ -1,10 +1,16 @@
 package db
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/brymartinez/foreman/internal/app"
+	"github.com/brymartinez/foreman/internal/startslots"
+	"github.com/brymartinez/foreman/internal/task"
 )
 
 func TestOpenCreatesTheVersionedSchema(t *testing.T) {
@@ -110,5 +116,58 @@ func TestOpenKeepsURICharactersInThePath(t *testing.T) {
 			t.Fatalf("%s: second open lost the row: %q, %v", name, v, err)
 		}
 		again.Close()
+	}
+}
+
+func TestReservationMigrationFromSix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "foreman.db")
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if _, err := old.Exec(`CREATE TABLE schema_migrations (
+		version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:6] {
+		if err := apply(old, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacyConn, err := old.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacyConn.Close()
+	if _, err := legacyConn.ExecContext(context.Background(), `INSERT INTO tasks
+		(id,source,repo,number,external_id,state,title,document,updated_at)
+		VALUES ('acme/app#1','github','acme/app',1,'','PLANNING','active','','')`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		d, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		var n, version int
+		if err := d.QueryRow("SELECT count(*), max(version) FROM schema_migrations").Scan(&n, &version); err != nil || n != 7 || version != 7 {
+			t.Fatalf("migrations=%d version=%d err=%v", n, version, err)
+		}
+		if err := d.QueryRow("SELECT count(*) FROM start_reservations").Scan(&n); err != nil || n != 0 {
+			t.Fatalf("reservations=%d err=%v", n, err)
+		}
+		slot, err := (startslots.SQLite{DB: d}).Acquire(context.Background(), task.Key{Repo: "acme/app", Number: 2}, 1)
+		if slot != nil {
+			slot.Release()
+		}
+		if !errors.Is(err, app.ErrNoSlot) || slot != nil {
+			t.Fatalf("old task did not count: slot=%v err=%v", slot, err)
+		}
+	}
+	// An already-open connection can still use the old tables after the upgrade.
+	if _, err := legacyConn.ExecContext(context.Background(), "INSERT INTO meta (key,value) VALUES ('legacy-write','allowed')"); err != nil {
+		t.Fatal(err)
 	}
 }

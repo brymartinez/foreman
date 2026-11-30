@@ -571,7 +571,7 @@ func autoStart(ctx context.Context, s Source, req app.StartRequest, prior *agent
 	key := requestKey(req)
 	// Held through routing and the branch proposal, so a queued start in a running
 	// refresh cannot take this slot.
-	release, err := s.ReserveSlot(ctx, key)
+	slot, err := s.ReserveSlot(ctx, key)
 	switch {
 	case errors.Is(err, app.ErrNoSlot):
 		name := fmt.Sprintf("%s#%d", req.Repo, req.Issue)
@@ -582,7 +582,8 @@ func autoStart(ctx context.Context, s Source, req app.StartRequest, prior *agent
 	case err != nil:
 		return result{err: fmt.Errorf("auto: %w", err), key: key, auto: true, finished: true}
 	}
-	defer release()
+	defer slot.Release()
+	req.Slot = slot
 	if req.Key.Source == task.Local && req.Repo == "" {
 		p, err := s.ProposeRepository(ctx, req.Key)
 		if err != nil {

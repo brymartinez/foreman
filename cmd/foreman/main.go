@@ -25,6 +25,7 @@ import (
 	"github.com/brymartinez/foreman/internal/quota"
 	"github.com/brymartinez/foreman/internal/runner"
 	"github.com/brymartinez/foreman/internal/stages"
+	"github.com/brymartinez/foreman/internal/startslots"
 	"github.com/brymartinez/foreman/internal/task"
 	"github.com/brymartinez/foreman/internal/tui"
 	"github.com/brymartinez/foreman/internal/worktree"
@@ -130,6 +131,7 @@ func run(argv []string) int {
 		Workspace:            st.Workspace,
 		WorkspaceLog:         workspaceLog(cfg),
 		MaxConcurrent:        cfg.Auto.MaxConcurrent,
+		Slots:                startslots.SQLite{DB: st.DB},
 		Launches:             &app.Launches{},
 		Repositories:         github.New(),
 		Worktrees:            worktree.Git{},

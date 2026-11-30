@@ -426,6 +426,7 @@ func newFixture() fixture {
 		Accounts:          f.accts,
 		RemoteAuth:        f.accts,
 		ReplyToPRFeedback: true,
+		Slots:             &fixtureSlots{store: f.store},
 		Store:             f.store, GitHub: f.gh, Worktrees: f.wt, Runners: f.runners, Stages: f.stages,
 		Agents:       map[task.Agent]AgentAdapter{task.Claude: f.claude, task.Codex: f.codex},
 		WorktreesDir: "/wt", Repositories: f.repos, RepositoriesDir: "/repos",

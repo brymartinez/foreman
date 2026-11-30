@@ -124,7 +124,7 @@ func (a App) startQueued(ctx context.Context, queued []WorkspaceQueued) []error 
 			}
 			continue
 		}
-		release, err := a.ReserveSlot(ctx, q.Key)
+		slot, err := a.ReserveSlot(ctx, q.Key)
 		if errors.Is(err, ErrNoSlot) {
 			a.blockQueued(ctx, q.Key, err.Error())
 			continue
@@ -132,8 +132,7 @@ func (a App) startQueued(ctx context.Context, queued []WorkspaceQueued) []error 
 			warns = append(warns, fmt.Errorf("workspace: %w", err))
 			continue
 		}
-		rec, reason, err := a.startOne(ctx, q.Key)
-		release()
+		rec, reason, err := a.startOne(ctx, q.Key, slot)
 		switch {
 		case errors.Is(err, errQuitting):
 			return warns // the request stays queued for the next refresh
@@ -195,8 +194,9 @@ func (a App) spelledRepo(ctx context.Context, key task.Key) (task.Repo, error) {
 
 // startOne starts one queued task. A reason with a nil error means the task cannot
 // start yet and why.
-func (a App) startOne(ctx context.Context, key task.Key) (*task.Record, string, error) {
-	req := StartRequest{Repo: key.Repo, Issue: key.Number, NewOnly: true}
+func (a App) startOne(ctx context.Context, key task.Key, slot StartSlot) (*task.Record, string, error) {
+	defer slot.Release()
+	req := StartRequest{Repo: key.Repo, Issue: key.Number, NewOnly: true, Slot: slot}
 	if key.Source != task.Local && !a.repoVisible(key.Repo, false) {
 		return nil, fmt.Sprintf("%s is excluded by the repository filters", key.Repo), nil
 	}

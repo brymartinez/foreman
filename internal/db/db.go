@@ -131,6 +131,15 @@ ALTER TABLE workspace_entries ADD COLUMN queued_at TEXT NOT NULL DEFAULT '';
 	{6, "workspace entry create attempts", `
 ALTER TABLE workspace_entries ADD COLUMN attempts TEXT NOT NULL DEFAULT '';
 `},
+	{7, "host-local start reservations", `
+CREATE TABLE start_reservations (
+	id          INTEGER PRIMARY KEY CHECK (id > 0),
+	source      TEXT NOT NULL,
+	repo        TEXT NOT NULL,
+	number      INTEGER NOT NULL,
+	external_id TEXT NOT NULL
+);
+`},
 }
 
 // SchemaVersion is the newest schema this build knows.
