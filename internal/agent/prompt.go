@@ -178,15 +178,17 @@ func ImplementationPrompt(b TaskBrief) string {
 		s.WriteString("\n")
 	}
 	if !b.Planning && b.PR == 0 && b.Conflict == nil && b.Merge == nil {
-		finish := `open the pull request and report "pr_opened" instead. A small change may go directly to "pr_opened"`
+		finish := `open the pull request and report "pr_opened".`
 		if b.LocalReview {
-			finish = `report "review_ready" instead after validating the committed change. The accepted checkpoint commit may be the final commit; do not make an empty commit just to report "review_ready". A small change may go directly to "review_ready"`
+			finish = `report "review_ready" after validating the committed change. An accepted checkpoint commit can be the final commit if it contains the whole change and passes validation.`
 		}
 		fmt.Fprintf(&s, `## Implementation checkpoints
 
-For a multi-part change, complete one coherent, testable part at a time. When that part is committed and more work remains, end this turn with status "checkpoint". Ensure the worktree is clean, report the validation you ran, and set nextObjective to one short, concrete objective for the next turn. Do not push or open a pull request at a checkpoint. When the whole change is ready, %s.
+Keep working through the plan in this call. Commit tested parts as you go and continue to the next part. When the whole change is ready, %s
 
-The next turn resumes this session with the commit, nextObjective, and checked plan. Keep nextObjective short and concrete; the committed code and documents hold the details.
+Use status "checkpoint" only when you need to end this call and hand off unfinished work, for example to continue with a fresh context. Commit the tested work and leave the worktree clean. Report the validation you ran and set nextObjective to one short, concrete objective. Do not push or open a pull request at a checkpoint.
+
+After Foreman verifies the checkpoint, it starts a fresh session with the commit, nextObjective, and checked plan.
 
 `, finish)
 	}
@@ -418,7 +420,7 @@ func checkpointStatus(b TaskBrief) string {
 	if b.Planning || b.PR != 0 || b.Conflict != nil || b.Merge != nil {
 		return ""
 	}
-	return "- \"checkpoint\" after committing a tested part when more implementation remains: set nextObjective and validation. Set prNumber and prUrl to null.\n"
+	return "- \"checkpoint\" for a deliberate handoff after committing a tested part: set nextObjective and validation. Set prNumber and prUrl to null.\n"
 }
 
 func documentsRule(planning bool) string {

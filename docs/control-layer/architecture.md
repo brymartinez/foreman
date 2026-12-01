@@ -78,7 +78,8 @@ runs in: PLANNING, IMPLEMENTING, SELF_REVIEW, ADVERSARIAL_REVIEW, or OPENING_PR)
     plan_revision from the implementer -> replan before continuing
     blocked / failed -> save outcome and stop
   implementer = Start or Resume(retained implementation session, checked plan)
-    checkpoint -> verify clean descendant commit and continue same session
+    continue through tested commits in the same call by default
+    checkpoint -> verify clean descendant commit and start a fresh session
                   accept any number of verified checkpoints
     pr_opened / review_ready -> verify Git and PR facts; enter SELF_REVIEW
   for each reviewed revision:
@@ -336,7 +337,7 @@ the same commit. The commit message records why it changed.
   |---|---|---|
   | `stepAnswer` | legacy PR feedback turn, disabled by the CLI | unused |
   | `stepPickUpReview` | re-verify the PR, record its head | PR not open: implement. Else review |
-  | `stepImplement` | resume planner or implementer; then validate and publish the plan | planned: implement. Checkpoint: resume implementer. Commit or PR: review. Else done |
+  | `stepImplement` | resume planner or implementer; then validate and publish the plan | planned: implement. Checkpoint: start a fresh implementer session. Commit or PR: review. Else done |
   | `stepReview` | conflict check, optional self-review, required adversarial review | findings: implement, then return to the finding reviewer. Clean: handoff or open PR |
   | `stepOpenPR` | adopt or open the PR for a cleanly reviewed local commit | done |
   | `stepHandover` | legacy comment handover, disabled by the CLI | unused |
@@ -787,12 +788,18 @@ the same commit. The commit message records why it changed.
   it has an unread answer. When review starts after opening the PR, the implementer
   also publishes. Foreman verifies the repo, branch, base, state, and head of the PR.
   A PR the developer retargets keeps its new base.
-- **Retain the active implementation session.** Each new review correction starts
-  a fresh session with the checked plan, reviewed commit, findings, and developer
-  decisions. An interrupted correction or a developer answer to that correction
-  resumes the same session. Other implementation follow-ups resume the active
-  session when present. A missing or uncertain session pauses the role with
-  progress preserved. Other provider errors stop the turn.
+- **Retain the active implementation session.** The implementer continues through
+  tested commits in the same call. It reports a checkpoint when it needs to end
+  the call and hand off unfinished implementation. Foreman verifies the commit
+  and saves it with the next objective and reported validation. The next call
+  starts a fresh session with the checked plan, commit, and next objective.
+  An interruption or failed checkpoint validation retains the active session.
+  Each new review correction starts a fresh session with the checked plan,
+  reviewed commit, findings, and developer decisions. An interrupted correction
+  or a developer answer to that correction resumes the same session. Other
+  implementation follow-ups resume the active session when present. A missing
+  or uncertain session pauses the role with progress preserved. Other provider
+  errors stop the turn.
 - **Planning is its own retained role.** The planner receives the issue description and
   confirmed triage decisions, writes Requirements and Implementation plan, and checks both against
   that scope before returning `planned`. The plan specifies the starting conditions,
