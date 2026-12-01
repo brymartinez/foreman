@@ -410,6 +410,7 @@ func (r *taskRun) implement() (step, error) {
 			cur.Delegation.CheckpointHead = res.checkpointHead
 			cur.Delegation.CheckpointNext = res.turn.Outcome.NextObjective
 			cur.Delegation.Checkpoints++
+			cur.Delegation.Implementer.ID = ""
 			cur.Validation = res.turn.Outcome.Validation
 		}
 	}, r.log)

@@ -41,7 +41,7 @@ func postedPlan(f fixture, rec *task.Record) {
 	rec.Delegation.PlanDigest = planDigest(texts)
 }
 
-func TestCheckpointContinuesTheSameImplementationSession(t *testing.T) {
+func TestAcceptedCheckpointStartsAFreshImplementationSession(t *testing.T) {
 	f := newFixture()
 	key := started(t, f, startReq(t))
 	postedPlan(f, f.store.recs[key])
@@ -51,8 +51,8 @@ func TestCheckpointContinuesTheSameImplementationSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := f.store.recs[key]
-	if f.claude.starts != 1 || len(f.claude.resumed) != 1 {
-		t.Fatalf("starts %d resumes %d, want one start and one resume", f.claude.starts, len(f.claude.resumed))
+	if f.claude.starts != 2 || len(f.claude.resumed) != 0 {
+		t.Fatalf("starts %d resumes %d, want two starts and no resumes", f.claude.starts, len(f.claude.resumed))
 	}
 	if got.State != task.WaitingForCI || got.Delegation.Checkpoints != 1 || got.Delegation.CheckpointHead != "commit1" || got.Delegation.CheckpointNext != "" {
 		t.Fatalf("checkpoint and PR state = %+v", got.Delegation)
@@ -60,16 +60,17 @@ func TestCheckpointContinuesTheSameImplementationSession(t *testing.T) {
 	if got.Usage.ClaudeCostUSD != 1.25 || got.Usage.ClaudeTurns != 1 {
 		t.Fatalf("checkpoint usage = %+v", got.Usage)
 	}
-	p := f.claude.resumed[0]
-	for _, want := range []string{"first-session: ", "commit1", "Add the dashboard log pager", "Posted plan."} {
+	if got.Delegation.Implementer != (task.Session{Agent: task.Claude, ID: "second-session"}) {
+		t.Fatalf("implementer = %+v, want the new Claude session", got.Delegation.Implementer)
+	}
+	p := f.claude.prompts[1]
+	for _, want := range []string{"commit1", "Add the dashboard log pager", "Posted plan."} {
 		if !strings.Contains(p, want) {
 			t.Errorf("fresh prompt missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"Committed the first part"} {
-		if strings.Contains(p, unwanted) {
-			t.Errorf("fresh prompt carried %q", unwanted)
-		}
+	if strings.Contains(p, "Committed the first part") {
+		t.Error("fresh prompt carried the previous outcome summary")
 	}
 }
 
@@ -80,13 +81,16 @@ func TestImplementationContinuesPastEightCheckpoints(t *testing.T) {
 	const checkpoints = 9
 	for i := 1; i <= checkpoints; i++ {
 		f.wt.checkpointHeads = append(f.wt.checkpointHeads, fmt.Sprintf("commit%d", i))
-		f.claude.turns = append(f.claude.turns, checkpointTurn("implementation", "Continue the plan"))
+		f.claude.turns = append(f.claude.turns, checkpointTurn(fmt.Sprintf("session%d", i), "Continue the plan"))
 	}
 	f.claude.turns = append(f.claude.turns, prTurn("implementation"))
 	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	got := f.store.recs[key]
+	if f.claude.starts != checkpoints+1 || len(f.claude.resumed) != 0 {
+		t.Fatalf("starts %d resumes %d, want %d starts and no resumes", f.claude.starts, len(f.claude.resumed), checkpoints+1)
+	}
 	if got.State != task.WaitingForCI || got.Delegation.Checkpoints != checkpoints {
 		t.Fatalf("state %s, checkpoints %d, outcome %+v; want %s after %d checkpoints",
 			got.State, got.Delegation.Checkpoints, got.LastOutcome, task.WaitingForCI, checkpoints)
@@ -108,7 +112,7 @@ func TestFailedCheckpointValidationResumesSameSessionForRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := f.store.recs[key]
-	if got.State != task.WaitingForCI || got.Delegation.Checkpoints != 1 || f.claude.starts != 1 || len(f.claude.resumed) != 2 {
+	if got.State != task.WaitingForCI || got.Delegation.Checkpoints != 1 || f.claude.starts != 2 || len(f.claude.resumed) != 1 {
 		t.Fatalf("state %s checkpoints %d starts %d resumes %v", got.State, got.Delegation.Checkpoints, f.claude.starts, f.claude.resumed)
 	}
 	if !strings.Contains(f.claude.resumed[0], "first-session") || !strings.Contains(f.claude.resumed[0], "pnpm lint") {
@@ -153,6 +157,9 @@ func TestCheckpointVerificationFailureStopsBeforeAnotherSession(t *testing.T) {
 	got := f.store.recs[key]
 	if got.State != task.Failed || !strings.Contains(got.LastOutcome.Summary, "uncommitted files") || f.claude.starts != 1 || got.Delegation.Checkpoints != 0 {
 		t.Fatalf("state %s outcome %+v starts %d checkpoints %d", got.State, got.LastOutcome, f.claude.starts, got.Delegation.Checkpoints)
+	}
+	if got.Delegation.Implementer.ID != "first-session" {
+		t.Fatalf("invalid checkpoint changed the session: %+v", got.Delegation.Implementer)
 	}
 	if !strings.Contains(log.String(), "foreman: runner 4242 finished: FAILED: verify implementation checkpoint: checkpoint has uncommitted files") {
 		t.Fatalf("failure missing from runner log: %s", log.String())

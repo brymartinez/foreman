@@ -106,6 +106,24 @@ func TestParseOutcomePreservesFailedCheckpointChecksForRepair(t *testing.T) {
 	}
 }
 
+func TestImplementationPromptContinuesThroughRoutineCommits(t *testing.T) {
+	b := localBrief()
+	b.PlanText = "1. Add the page.\n2. Add the log pager."
+	p := ImplementationPrompt(b)
+	for _, want := range []string{
+		"Keep working through the plan in this call",
+		"Commit tested parts as you go",
+		`status "checkpoint" only when you need to end this call and hand off unfinished work`,
+		`"checkpoint" for a deliberate handoff after committing a tested part`,
+		"it starts a fresh session",
+		`When the whole change is ready, report "review_ready"`,
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("implementation prompt lacks %q", want)
+		}
+	}
+}
+
 func TestImplementationPromptOffersCheckpointsOnlyBeforeAPullRequest(t *testing.T) {
 	b := TaskBrief{Key: task.Key{Repo: "a/b", Number: 7}, IssueBody: "A detailed issue body", Branch: "feat/7", BaseBranch: "main", Worktree: "/wt"}
 	if p := ImplementationPrompt(b); !strings.Contains(p, `status "checkpoint"`) {
