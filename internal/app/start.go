@@ -548,7 +548,7 @@ func (a App) restoreWorktree(ctx context.Context, key task.Key) error {
 	if rec == nil || rec.Delegation == nil {
 		return errTaskRemoved
 	}
-	if rec.Delegation.WorktreeRemovedAt.IsZero() {
+	if rec.Delegation.WorktreeRemovedAt.IsZero() || pendingStopDecision(rec) != nil {
 		return nil
 	}
 	d := rec.Delegation
@@ -571,8 +571,7 @@ func (a App) restoreWorktree(ctx context.Context, key task.Key) error {
 	return err
 }
 
-// launchAccount checks the task's account before a runner starts, so a mismatch
-// fails the task without spending a runner on it.
+// launchAccount checks the account before launching a runner that can act on the repository.
 func (a App) launchAccount(ctx context.Context, key task.Key) error {
 	rec, err := a.Store.Get(ctx, key)
 	if err != nil {
@@ -580,6 +579,9 @@ func (a App) launchAccount(ctx context.Context, key task.Key) error {
 	}
 	if rec == nil || rec.Delegation == nil {
 		return errTaskRemoved
+	}
+	if pendingStopDecision(rec) != nil {
+		return nil
 	}
 	return a.checkAccount(ctx, rec)
 }

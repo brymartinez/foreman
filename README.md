@@ -449,9 +449,10 @@ with, including on restart. Both reviewers inspect the verified fix range
 on follow-ups. Each new set of findings starts a fresh correction session with the
 checked plan and the findings for that round. If the correction is interrupted or
 asks a question, Foreman resumes that session. The change then goes back to the
-reviewer that raised the findings. The task pauses at its
-fix limit until you choose another round; unresolved adversarial findings cannot be
-accepted.
+reviewer that raised the findings. At the fix limit, choose another round or stop.
+If you stop, Foreman saves a private Markdown handoff beside the task log and logs
+its path. Give the handoff to another agent to continue manually in the saved
+worktree.
 
 With `review_before_pr: true`, a new task is reviewed before its PR opens, so
 automated reviews that run on new PRs see the finished change. The implementer

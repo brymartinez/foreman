@@ -985,8 +985,11 @@ the same commit. The commit message records why it changed.
   review or accept unresolved adversarial findings. If final validation changes code,
   the changed revision returns to the review that covers it. `review_rounds` (1) sets
   passes over a review diff and `fix_rounds` (3) sets reviewed fix attempts before a
-  pause for the developer. There are no automatic learning or diagnostic model calls
-  during a task.
+  pause for the developer. If the developer chooses to stop, the runner writes a
+  private Markdown handoff from the task record beside the runner log and logs its
+  path. The handoff records the worktree, revision, plan, and unresolved findings for
+  manual continuation. A write error is logged and the stop still takes effect.
+  There are no automatic learning or diagnostic model calls during a task.
 - **Quota and model choice are deterministic.** Foreman reads the saved task policy
   for each role. It does not ask an agent to choose a provider or model. Quota checks
   may pause a role; they never waive review.

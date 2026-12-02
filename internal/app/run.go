@@ -58,6 +58,20 @@ func (a App) RunTask(ctx context.Context, key task.Key, pid int, token string, l
 		}
 		fmt.Fprintf(log, "foreman: runner %d finished: %s%s\n", pid, last.State, summary)
 	}()
+	if stop := pendingStopDecision(rec); stop != nil {
+		path, err := a.writeStopHandoff(rec, *stop)
+		if err != nil {
+			fmt.Fprintf(log, "foreman: could not write manual handoff: %v\n", err)
+		} else {
+			fmt.Fprintf(log, "foreman: manual handoff written to %s\n", path)
+		}
+		_, err = a.update(final, rec.Key, existing(func(cur *task.Record) {
+			now := a.Now()
+			failTask(cur, stopSummary(cur), now)
+			markDelivered(cur, now)
+		}))
+		return err
+	}
 	if rec, err = a.logRoute(ctx, rec, log); err != nil {
 		return err
 	}
@@ -104,13 +118,6 @@ func (a App) RunTask(ctx context.Context, key task.Key, pid int, token string, l
 			}))
 			return err
 		}
-	}
-	if stoppedAtLimit(rec) {
-		_, err = a.update(final, rec.Key, existing(func(cur *task.Record) {
-			failTask(cur, stopSummary(cur), a.Now())
-			markDelivered(cur, a.Now())
-		}))
-		return err
 	}
 	r := &taskRun{a: a, ctx: ctx, final: final, log: log, rec: rec, feedback: feedback,
 		forcePlan: rec.Delegation.PR != 0 && !rec.PlanPosted()}
@@ -1409,23 +1416,35 @@ func escalateSelfReview(rec *task.Record, rounds int, diag task.Diagnosis, now t
 
 // stopBeforePROption ends a task reviewed before its PR that the developer does not
 // want fixed further. The next run fails the task, so no PR opens without a clean review.
-var stopBeforePROption = task.Option{Label: "B", Description: "Stop the task without opening a pull request"}
+var stopBeforePROption = task.Option{Label: "B", Description: "Stop the task without opening a pull request and save a manual handoff"}
 
 // stopAtLimitOption ends a task with a PR whose own review is not clean. The PR and
 // branch stay, and the task is never handed over, since only a clean competing review
 // passes the gate.
-var stopAtLimitOption = task.Option{Label: "B", Description: "Stop the task. The pull request and branch stay as they are, and the task is not handed over."}
+var stopAtLimitOption = task.Option{Label: "B", Description: "Stop the task and save a manual handoff for the existing pull request"}
 
-// stoppedAtLimit reports a task whose developer chose to stop it at the fix limit, in
-// an answer the runner has not acted on yet.
-func stoppedAtLimit(rec *task.Record) bool {
-	return slices.ContainsFunc(rec.Undelivered(), stopAnswer)
+// pendingStopDecision finds the stop answer the runner has not acted on yet.
+func pendingStopDecision(rec *task.Record) *task.Decision {
+	for i := range rec.Decisions {
+		d := &rec.Decisions[i]
+		if d.DeliveredAt.IsZero() && d.Answer != "" && stopAnswer(*d) {
+			return d
+		}
+	}
+	return nil
 }
 
 // stopAnswer reports a decision answered with a stop at the fix limit.
 func stopAnswer(d task.Decision) bool {
 	for _, o := range d.Question.Options {
-		if (o.Description == stopBeforePROption.Description || o.Description == stopAtLimitOption.Description) && d.Answer == optionText(o) {
+		if d.Answer != optionText(o) {
+			continue
+		}
+		// Match the old wording too, since pending questions are persisted.
+		switch o.Description {
+		case stopBeforePROption.Description, stopAtLimitOption.Description,
+			"Stop the task without opening a pull request",
+			"Stop the task. The pull request and branch stay as they are, and the task is not handed over.":
 			return true
 		}
 	}

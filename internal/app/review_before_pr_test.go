@@ -1,9 +1,12 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -364,10 +367,15 @@ func TestReviewBeforePRAnotherRoundResetsTheLimitAndContinues(t *testing.T) {
 
 func TestReviewBeforePRStopAnswerFailsWithoutAPR(t *testing.T) {
 	f, key := pausedAtFixLimit(t)
-	stop := f.store.recs[key].Pending().Question.Options[1]
+	rec := f.store.recs[key]
+	stop := rec.Pending().Question.Options[1]
 	answer(f, key, optionText(stop))
+	dir := t.TempDir()
+	rec.Delegation.RunnerLog = filepath.Join(dir, "task.log")
+	f.gh.issue.Labels = nil
 	turns := len(f.claude.resumed) + f.claude.starts
-	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
+	var log bytes.Buffer
+	if err := f.run(context.Background(), key, 4242, &log); err != nil {
 		t.Fatal(err)
 	}
 	got := f.store.recs[key]
@@ -376,6 +384,88 @@ func TestReviewBeforePRStopAnswerFailsWithoutAPR(t *testing.T) {
 	}
 	if len(f.claude.resumed)+f.claude.starts != turns || len(got.Undelivered()) != 0 {
 		t.Fatalf("the stop ran an agent turn or left the answer undelivered")
+	}
+	checkStopHandoff(t, dir, log.String(), rec.Delegation.Worktree, rec.Delegation.Branch,
+		"commit2", "retry.go:40", "4xx retried", "https://example.test/plan/plan")
+}
+
+func TestStopAtFixLimitWithOpenPR(t *testing.T) {
+	for _, writable := range []bool{true, false} {
+		name := "write handoff"
+		if !writable {
+			name = "log write failure and stop"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newFixture()
+			f.app.FixRounds = 1
+			key := started(t, f, startReq(t))
+			f.claude.turn = prTurn("sid-1")
+			f.codex.reviews = []agent.ReviewOutcome{findings("blocking"), findings("blocking")}
+			if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if !writable {
+				// Pending questions from earlier versions keep their original wording.
+				f.store.recs[key].Pending().Question.Options[1].Description = "Stop the task. The pull request and branch stay as they are, and the task is not handed over."
+			}
+			f.accts.err = errors.New("GitHub account unavailable")
+			if _, err := f.app.Respond(context.Background(), key, "B"); err != nil {
+				t.Fatal(err)
+			}
+			rec := f.store.recs[key]
+			dir := t.TempDir()
+			if !writable {
+				dir = filepath.Join(dir, "task.log")
+				if err := os.WriteFile(dir, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rec.Delegation.RunnerLog = filepath.Join(dir, "task.log")
+			turns, requests := f.claude.starts+len(f.claude.resumed), f.gh.prCommentReads
+			var log bytes.Buffer
+			if err := f.run(context.Background(), key, 4243, &log); err != nil {
+				t.Fatal(err)
+			}
+			got := f.store.recs[key]
+			if got.State != task.Failed || got.Delegation.PR != 912 || len(got.Undelivered()) != 0 {
+				t.Fatalf("state %s PR %d, undelivered answers %d", got.State, got.Delegation.PR, len(got.Undelivered()))
+			}
+			if turns != f.claude.starts+len(f.claude.resumed) || requests != f.gh.prCommentReads {
+				t.Fatal("the stop ran an agent turn or read PR feedback")
+			}
+			if writable {
+				checkStopHandoff(t, dir, log.String(), got.Delegation.PRURL, got.Delegation.PRHead, "retry.go", "4xx retried", "go test ./...")
+			} else if !strings.Contains(log.String(), "could not write manual handoff") {
+				t.Fatalf("write failure missing from task log: %s", &log)
+			}
+		})
+	}
+}
+
+func checkStopHandoff(t *testing.T, dir, log string, want ...string) {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(dir, "*-handoff-*.md"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("handoff paths = %v, %v; log: %s", paths, err, log)
+	}
+	if !strings.Contains(log, paths[0]) {
+		t.Fatalf("handoff path missing from task log: %s", log)
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range want {
+		if !strings.Contains(string(data), part) {
+			t.Errorf("handoff missing %q:\n%s", part, data)
+		}
+	}
+	info, err := os.Stat(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("handoff permissions = %o, want 600", info.Mode().Perm())
 	}
 }
 
