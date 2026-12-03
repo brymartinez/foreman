@@ -445,6 +445,27 @@ func TestAnInitialTurnResumedWithAnAnswerIsToldToRunTheFullSuite(t *testing.T) {
 	}
 }
 
+func TestFullSuiteRetryPreservesFailureAndStopsBeforeReview(t *testing.T) {
+	f := newFixture()
+	key := gatedLocalTask(t, f)
+	f.wt.checkpointHeads = []string{"commit1"}
+	const reason = "The required test fails on the unchanged base with the same fixture. See validation.log."
+	f.claude.turns = []agent.Turn{
+		focusedOnly(readyTurn()),
+		{Session: task.Session{Agent: task.Claude, ID: "sid-1"}, Outcome: agent.Outcome{Status: agent.FailedRun, Summary: reason}},
+	}
+	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	got := f.store.recs[key]
+	if got.State != task.Failed || got.LastOutcome == nil || got.LastOutcome.Summary != reason {
+		t.Fatalf("state %s, outcome %+v", got.State, got.LastOutcome)
+	}
+	if len(f.codex.reviewed) != 0 || got.FullResult.Covers("commit1") {
+		t.Fatal("a failed retry advanced an unvalidated commit")
+	}
+}
+
 // gatedReviewed is a gated PR task in REVIEWED after a clean review and CI, whose stored
 // full result covers an earlier head.
 func gatedReviewed(t *testing.T, f fixture) task.Key {

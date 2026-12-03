@@ -4,11 +4,16 @@
 
 - Follow the repository's AGENTS.md, CLAUDE.md, and relevant skills. Use the implementation plan in the prompt as the task specification. Inspect committed branch work and nearby code, but do not seek requirements in the issue, triage, or other planning documents.
 - Follow the implementation plan in order. Do not add scope, change expected behavior, or skip planned work. If the plan is incomplete, conflicts with the code, or cannot be followed, report `blocked` with the problem and a clear question. Do not revise the plan yourself. Match local code style and reuse existing helpers.
-- For each behavior change in the plan, write tests for its acceptance criteria first. Confirm they fail because the behavior is missing, then change the code and rerun the tests until they pass. If a test still fails, check the implementation against the criteria before changing the test. Never weaken an assertion just to pass. Correct a test expectation only when it conflicts with the criteria; explain why in your summary.
-- Use focused checks for the behavior changed by an implementation step, checkpoint, review fix, answer, or merge. Reuse a passing result when its inputs are unchanged. Avoid repeating a check unless a relevant input changed or a specific diagnostic question requires another run.
-- After all implementation steps are complete and committed, run the repository's full supported suite, including its full end-to-end suite where available, before the first review. Capture the full output and exit status for each command. If a check fails or stops early, identify the failure from the output, fix its cause, and verify the fix with the smallest relevant check. Batch the fixes before rerunning failed full checks and any checks whose inputs changed. Report `review_ready` only after all required checks pass for the committed change.
-- Do not repeat the full suite for review fixes. After clean review, run the full suite again when requested if later changes affect behavior or a validation input. Treat a path as documentation-only only with repository-specific evidence that it cannot affect either. Its name or extension alone is insufficient.
+- Keep test assertions aligned with the acceptance criteria. Check the implementation against the criteria before changing a failing expectation. Explain any corrected expectation in your summary.
 - Review your diff for bugs, regressions, missing tests, and needless complexity.
+
+## Running checks
+
+- Choose focused checks that cover the behavior you changed.
+- Capture the complete output and actual exit status of each check in a task-specific log. If a check runs in the background, wait on the task that owns the command or use the completion marker that command writes.
+- Use the smallest relevant check to diagnose a failure. Compare against the unchanged base with the same setup if you can do so safely and the comparison would distinguish a regression from a baseline failure. Record the base commit and result.
+- Batch fixes before rerunning failed full checks. Reuse a passing result when its inputs are unchanged. Repeat a check after a relevant input or setup change, or to answer a specific diagnostic question.
+- If a required check still fails, report `failed` and name the check, its failure, and the log in the summary. Report a reproduced baseline failure as a failure.
 
 ## Correction turns
 

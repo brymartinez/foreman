@@ -192,9 +192,9 @@ func TestResumeRulesFollowWhatTheTurnMustHandIn(t *testing.T) {
 		}
 	})
 	t.Run("a final check without answers is not repeated", func(t *testing.T) {
-		msg := agent.FinalCheckMessage(*final)
+		msg := agent.FinalCheckMessage(*final) + "\n" + agent.RequirementsValidationInstruction
 		if got := fullSuiteResume(gated(), turnRequest{finalCheck: final}, msg); got != msg {
-			t.Fatalf("resume:\n%s", got)
+			t.Fatalf("resume contains %d copies of the final-check instructions, want 1", strings.Count(got, "## Final full check"))
 		}
 	})
 	t.Run("a review fix runs focused checks", func(t *testing.T) {

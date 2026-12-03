@@ -16,4 +16,6 @@ For each behavior change, name the first check to write. Give the starting state
 
 For risky changes, identify the relevant ways the operation can fail. Cover cases such as a partial write and retry, stale input, or existing data when they apply. Say what must hold after the failure and after recovery. For example, after a failed copy and retry, reload the destination and check that each ID appears once and that the copied fields match the source.
 
-Before reporting, check that the Requirements cover every confirmed triage rule and that the Implementation plan covers every requirement. For each risky case, ask whether its test could pass while the required behavior is broken. Tighten the expected result if it could. State which checks must pass before the work is ready for review. Fix gaps within the confirmed scope. If a missing product decision prevents planning, report `blocked` with a clear question.
+State which checks must pass before the work is ready for review. Refer to the validation recipe in `.foreman/implement.md` for commands it already lists. Describe checks specific to this task that the recipe does not cover.
+
+Before reporting, check that the Requirements cover every confirmed triage rule and that the Implementation plan covers every requirement. For each risky case, ask whether its test could pass while the required behavior is broken. Tighten the expected result if it could. Fix gaps within the confirmed scope. If a missing product decision prevents planning, report `blocked` with a clear question.

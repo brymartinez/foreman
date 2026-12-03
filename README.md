@@ -384,6 +384,17 @@ Foreman never reads or changes those files.
 - Repo files are optional.
 - When both files exist, the agent gets both: global first, then the repo's more
   specific rules.
+- Use `.foreman/implement.md` for the repo's validation recipe. Give the relevant
+  working directories, focused and full checks, and any local prerequisites.
+  The implementer uses documented checks where the recipe leaves a gap.
+  Foreman decides when the full suite is due. A required check that fails on
+  the unchanged base still leaves the handoff gate unsatisfied.
+- If you customized the installed `implement.md`, merge the new running-checks
+  guidance from `defaults/stages/implement.md` into your copy. Remove
+  test-first and full-suite scheduling text repeated by the generated prompt.
+  Keep your repo-specific commands and setup. If you customized `plan.md`, merge
+  the instruction to refer to the validation recipe. The installer preserves
+  existing stage files.
 - The repository's `AGENTS.md` and PR template take precedence over the global
   `pr.md` defaults when they give different title or body rules.
 - The checked Requirements and Implementation plan are the implementer's task specification. Answers

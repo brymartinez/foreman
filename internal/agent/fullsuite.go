@@ -8,13 +8,13 @@ import (
 // fullSuiteRules tell the implementer how to tag its checks and report the full suite.
 // Foreman cannot judge evidence. It checks that the report names every path changed
 // since the full run, so the judgment of each path stays with the implementer.
-const fullSuiteRules = `- Use the checks the repository documents: its AGENTS.md, README, contributing guide, Makefile, scripts, and CI configuration. The full supported suite is the set those sources name for a complete check of the repository.
+const fullSuiteRules = `- Use the validation recipe in .foreman/implement.md when it applies to the change. For checks the recipe does not cover, use the repository's documented checks. The full suite includes the end-to-end checks the repository requires for local validation.
 - Tag every check in "validation" with "scope": "focused" for a check of the paths you changed, "full" for a part of the full supported suite.
 - With "pr_opened" or "review_ready", report the full suite in "fullSuite":
   - When you ran it: status "run", revision the SHA of the commit it ran on (not a branch or HEAD), explanation null. If revision is the commit you hand in, docOnly is [].
   - When you reuse an earlier run because every path changed since is verified documentation-only: status "run", revision that run's commit SHA, and docOnly listing every path changed since it (` + "`git diff --name-only <revision> HEAD`" + `), each with its evidence. Do not copy that run's checks into "validation": it lists only the checks this turn ran. Foreman takes the run's full checks from the result it recorded for that revision.
   - When the repository has no identifiable full suite: status "unavailable", revision and docOnly null, and an explanation of what could not be verified. Still run and report the relevant checks.
-  - Null when this turn has no full result to report. Foreman then asks for one in a final check after the review is clean.
+  - Null when this turn requires only focused checks and has no reusable full result.
 - A path is documentation-only only when repository-specific evidence shows it cannot affect behavior or the supported suite, such as the test, build, or generation configuration that shows nothing reads it. Cite that evidence. A name, extension, or directory alone is not evidence: README, Markdown, reStructuredText, and .txt files can be test, build, or generated inputs, and a documentation-only file can live outside a docs directory.
 - Source, tests, configuration, build scripts, generated code, and any other input to the supported checks are not documentation-only. If the evidence is absent or you are unsure, treat the path as an input: the earlier full run no longer covers the change.
 - Judge the paths a merge of the base branch brings in the same way. A merge that brings in a behavior or validation input, or a path of uncertain effect, makes the earlier run stale. A merge that brings in only paths verified documentation-only leaves the earlier run valid.
@@ -33,7 +33,7 @@ func fullSuiteSection(s *strings.Builder, focusedOnly bool) {
 }
 
 // firstRunRule is when a fresh implementation turn runs the full suite.
-const firstRunRule = "- Run focused checks while you edit and at checkpoints. Run the full suite once before you hand the change to its first review.\n"
+const firstRunRule = "- Run focused checks while you edit and at checkpoints. Commit the completed change before running the full suite. Run the full suite once before you hand the change to its first review.\n"
 
 // fixRunRule keeps review fixes, answers, and merges to focused checks. The one full
 // rerun a change needs after them belongs to the final check after a clean review.
@@ -50,7 +50,7 @@ const FirstRunMessage = "\nTag each check with its scope and report the full sui
 // MissingFullCheckMessage resumes a turn that finished a change without a full-suite
 // result that covers it.
 func MissingFullCheckMessage(status Status, head, reason string) string {
-	return fmt.Sprintf("Your %q outcome for %s has no full-suite result that covers it: %s. Foreman needs one before it hands the change on. Run the repository's full supported suite on the commit, or give documentation-only evidence for every path changed since your last full run. If a check fails, fix it and commit; a new commit is reviewed again. End with %q, the same other fields, and the report in \"fullSuite\":\n\n%s", status, short(head), reason, status, fullSuiteRules)
+	return fmt.Sprintf("Your %q outcome for %s has no full-suite result that covers it: %s. Foreman needs one before it hands the change on. Run the repository's full supported suite on the commit, or give documentation-only evidence for every path changed since your last full run. Diagnose failures using the implementation stage instructions. Commit any code fixes before rerunning the required checks. Report \"failed\" with the cause and log if a required check still fails. On success, end with %q, the same other fields, and the report in \"fullSuite\".\n\n%s", status, short(head), reason, status, fullSuiteRules)
 }
 
 // FinalCheck is a change whose full-suite result does not cover it at handoff.
@@ -77,7 +77,7 @@ func FinalCheckMessage(c FinalCheck) string {
 		s.WriteString("\n")
 	}
 	s.WriteString("1. Judge each changed path under the rules below. If every one is verified documentation-only, do not rerun the suite. Report the earlier revision with evidence for every path, and list only the checks this turn ran in \"validation\"; Foreman reuses the full checks it recorded for that revision.\n")
-	s.WriteString("2. Otherwise run the repository's full supported suite on the head. If a check fails, fix the cause, commit, then rerun the focused checks and the full suite on the new commit. A new commit is reviewed again before handoff.\n")
+	s.WriteString("2. Otherwise run the repository's full supported suite on the head. Diagnose failures using the implementation stage instructions. Commit any code fixes before rerunning the required checks. A new commit is reviewed again before handoff.\n")
 	s.WriteString("3. If the repository has no identifiable full suite, report it as unavailable with what could not be verified.\n\n")
 	if c.Local {
 		s.WriteString("Do not push or open a pull request. End with \"review_ready\", the same prTitle and prBody unless a fix changed what the change does, the validation, and \"fullSuite\". ")
@@ -85,7 +85,7 @@ func FinalCheckMessage(c FinalCheck) string {
 	} else {
 		fmt.Fprintf(&s, "Push any fix to PR #%d. End with \"pr_opened\" for PR #%d, the validation, and \"fullSuite\". ", c.PR, c.PR)
 	}
-	s.WriteString("Report \"failed\" if you cannot make the full suite pass.\n\n")
+	s.WriteString("Report \"failed\" with the cause and log if a required check still fails.\n\n")
 	s.WriteString(fullSuiteRules)
 	return s.String()
 }

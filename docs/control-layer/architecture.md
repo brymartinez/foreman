@@ -852,8 +852,11 @@ the same commit. The commit message records why it changed.
 - **Validation is self-reported.** Foreman records what the agent ran and doesn't re-run
   it, because that would run untrusted commands outside the sandbox. CI is the
   independent check. Each check carries a scope, `focused` or `full` (absent reads as
-  focused). The repository's own documentation decides which checks form its full
-  supported suite; Foreman never chooses them.
+  focused). The implementer uses the repository's validation recipe in
+  `.foreman/implement.md` where applicable and documented checks where the recipe
+  leaves a gap. The recipe gives commands and setup. Foreman decides which
+  turn requires the full suite. A required check that fails on the unchanged
+  base still leaves the result uncovered.
 - **Handoff needs a full-suite result that covers the change.** `full_suite_gate` is
   copied onto every task when it starts (the CLI always enables it); a restart keeps
   it, and a task file without it keeps the workflow it started with. A `pr_opened` or
@@ -880,7 +883,8 @@ the same commit. The commit message records why it changed.
   only paths verified documentation-only keeps it reusable.
 - **The first change sent to review needs a covering result; fixes do not.** An
   initial `review_ready` or `pr_opened` without one is resumed once in the same
-  session to supply it, and a second miss fails the task. Review fixes, answers,
+  session to supply it, and a second miss fails the task. A retry that reports
+  `failed` stops with the implementer's diagnostic. Review fixes, answers,
   merges, and conflict repairs run focused checks only, and their prompt, resumed or
   rebuilt after a lost session, says not to rerun the full suite; a report they send
   is recorded. The one rerun a changed input needs belongs to the final check after

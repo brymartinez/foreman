@@ -266,6 +266,9 @@ func (a App) requireFullCheck(ctx context.Context, rec *task.Record, req turnReq
 		return turnResult{turn: turn, err: err}
 	}
 	turn.Outcome = next.Outcome
+	if turn.Outcome.Status == agent.FailedRun {
+		return turnResult{turn: turn}
+	}
 	if turn.Outcome.Status != status {
 		return turnResult{turn: turn, err: fmt.Errorf("the implementer answered the request for a full-suite result with %s, not %s", turn.Outcome.Status, status)}
 	}

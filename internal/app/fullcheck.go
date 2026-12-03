@@ -214,7 +214,7 @@ func fullSuiteResume(rec *task.Record, req turnRequest, resume string) string {
 	case !rec.Delegation.FullSuiteGate:
 		return resume
 	case req.finalCheck != nil:
-		if msg := agent.FinalCheckMessage(*req.finalCheck); resume != msg {
+		if msg := agent.FinalCheckMessage(*req.finalCheck); !strings.HasPrefix(resume, msg) {
 			return resume + "\n\n" + msg
 		}
 		return resume
