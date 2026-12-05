@@ -1053,7 +1053,7 @@ func (a App) update(ctx context.Context, key task.Key, fn func(cur *task.Record)
 		a.publish(ctx, rec.Key)
 	}
 	if err == nil && rec != nil && rec.State != before {
-		a.notify(key, rec)
+		a.notify(key, before, rec)
 		// Finished work closes its local issue, which keeps it out of the inbox.
 		if rec.State == task.Done && key.Source == task.Local && a.LocalIssues != nil {
 			_ = a.LocalIssues.Complete(ctx, key)
@@ -1062,7 +1062,7 @@ func (a App) update(ctx context.Context, key task.Key, fn func(cur *task.Record)
 	return rec, err
 }
 
-func (a App) notify(key task.Key, rec *task.Record) {
+func (a App) notify(key task.Key, before task.State, rec *task.Record) {
 	if a.Notifier == nil {
 		return
 	}
@@ -1072,7 +1072,13 @@ func (a App) notify(key task.Key, rec *task.Record) {
 		return
 	}
 	alert := Alert{State: rec.State, Key: key, URL: rec.URL}
-	alert.Cancelled = rec.State == task.Failed && rec.LastOutcome != nil && rec.LastOutcome.Status == Cancelled
+	if rec.State == task.Failed {
+		alert.PreviousState = before
+		if o := rec.LastOutcome; o != nil {
+			alert.Cancelled = o.Status == Cancelled
+			alert.FailureReason = o.FailureReason
+		}
+	}
 	if rec.Delegation != nil && rec.Delegation.PRURL != "" {
 		alert.URL = rec.Delegation.PRURL
 	}
@@ -1209,6 +1215,7 @@ func applyTurn(rec *task.Record, turn agent.Turn, pr *PullRequest, runErr error,
 		}
 	case agent.FailedRun:
 		rec.State = task.Failed
+		rec.LastOutcome.FailureReason = task.FailureAgentReported
 	}
 }
 

@@ -512,6 +512,7 @@ func (a App) launch(ctx context.Context, key task.Key, token string) (*task.Reco
 		}
 		if spawnErr != nil {
 			failTask(cur, "could not launch runner: "+spawnErr.Error(), a.Now())
+			cur.LastOutcome.FailureReason = task.FailureRunnerLaunch
 			return cur, nil
 		}
 		if cur.State.Runnable() {

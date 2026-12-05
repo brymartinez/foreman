@@ -183,6 +183,7 @@ func (r *taskRun) finalCheck() (step, error) {
 	if d.FinalChecks >= maxFinalChecks {
 		rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
 			failTask(cur, fmt.Sprintf("%d final checks left %s without a full-suite result that covers it: %s", maxFinalChecks, short(head), cur.FullResult.Gap(head)), a.Now())
+			cur.LastOutcome.FailureReason = task.FailureFinalChecks
 		}))
 		r.rec = rec
 		return stepDone, err

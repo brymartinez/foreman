@@ -171,7 +171,9 @@ func (a App) reap(ctx context.Context, recs []*task.Record, dead []deadRunner) e
 				return cur, nil
 			}
 			summary := fmt.Sprintf("runner (pid %d) exited without recording an outcome; see %s", d.RunnerPID, d.RunnerLog)
+			reason := task.FailureRunnerExit
 			if token != "" {
+				reason = task.FailureLaunchLost
 				summary = fmt.Sprintf("the foreman process launching the runner (pid %d) exited before the runner started; see %s", dr.launch.PID, d.RunnerLog)
 				d.Launch = nil
 			}
@@ -181,6 +183,7 @@ func (a App) reap(ctx context.Context, recs []*task.Record, dead []deadRunner) e
 				return cur, nil
 			}
 			failTask(cur, summary, a.Now())
+			cur.LastOutcome.FailureReason = reason
 			return cur, nil
 		})
 		if err != nil {

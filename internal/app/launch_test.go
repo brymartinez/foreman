@@ -160,6 +160,7 @@ func TestAFailedSpawnReleasesTheClaimSoTheTaskCanStartAgain(t *testing.T) {
 	if rec.State != task.Failed || rec.Delegation.Launch != nil {
 		t.Fatalf("state %s, claim %+v", rec.State, rec.Delegation.Launch)
 	}
+	assertFailureAlert(t, f, task.Planning, task.FailureRunnerLaunch)
 	f.runners.spawnErr = nil
 	if _, err := f.app.Start(context.Background(), startReq(t)); err != nil {
 		t.Fatalf("restart: %v", err)
@@ -502,9 +503,7 @@ func TestATaskWhoseLauncherDiedIsFailedAndCanStartAgain(t *testing.T) {
 			if got.LastOutcome == nil || !strings.Contains(got.LastOutcome.Summary, "exited before the runner started") {
 				t.Fatalf("outcome = %+v", got.LastOutcome)
 			}
-			if len(f.notes.sent) != 1 {
-				t.Fatalf("notifications = %v", f.notes.sent)
-			}
+			assertFailureAlert(t, f, task.Planning, task.FailureLaunchLost)
 			if _, err := f.app.Start(context.Background(), startReq(t)); err != nil {
 				t.Fatalf("start after the failure: %v", err)
 			}

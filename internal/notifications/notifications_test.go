@@ -1,12 +1,10 @@
 package notifications
 
 import (
-	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
-	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,36 +22,46 @@ type post struct {
 	} `json:"allowed_mentions"`
 }
 
-// listener records each webhook body and answers with status.
-func listener(t *testing.T, status int) (*httptest.Server, *[]post) {
-	t.Helper()
-	var posts []post
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		var p post
-		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" || json.Unmarshal(raw, &p) != nil {
-			t.Errorf("request %s %q %q", r.Method, r.Header.Get("Content-Type"), raw)
-		}
-		posts = append(posts, p)
-		w.WriteHeader(status)
-	}))
-	t.Cleanup(srv.Close)
-	return srv, &posts
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }
 
-func discord(t *testing.T, url string) Discord {
+const webhookURL = "https://discord.example/api/webhooks/1/secret-token"
+
+func discord(t *testing.T, transport transportFunc) Discord {
+	t.Helper()
 	return Discord{
-		WebhookURL: url,
+		WebhookURL: webhookURL,
 		LogPath:    filepath.Join(t.TempDir(), "logs", "notifications.log"),
+		Client:     &http.Client{Transport: transport},
 		Now:        func() time.Time { return time.Date(2026, 10, 3, 9, 0, 0, 0, time.UTC) },
 	}
+}
+
+// webhook records each request's JSON and returns the given status.
+func webhook(t *testing.T, status int) (Discord, *[]post) {
+	t.Helper()
+	var posts []post
+	d := discord(t, func(req *http.Request) (*http.Response, error) {
+		defer req.Body.Close()
+		raw, err := io.ReadAll(req.Body)
+		var p post
+		if err != nil || req.Method != http.MethodPost || req.URL.String() != webhookURL ||
+			req.Header.Get("Content-Type") != "application/json" || json.Unmarshal(raw, &p) != nil {
+			t.Errorf("unexpected webhook request with method %s and body %q", req.Method, raw)
+		}
+		posts = append(posts, p)
+		return &http.Response{StatusCode: status, Body: http.NoBody}, nil
+	})
+	return d, &posts
 }
 
 var key = task.Key{Repo: "acme/widgets", Number: 42}
 
 func TestDiscordPostsStateRepoAndLink(t *testing.T) {
-	srv, posts := listener(t, http.StatusNoContent)
-	d := discord(t, srv.URL+"/hook")
+	d, posts := webhook(t, http.StatusNoContent)
 	if err := d.Notify(app.Alert{State: task.ReadyForHuman, Key: key, URL: "https://github.com/acme/widgets/pull/7"}); err != nil {
 		t.Fatal(err)
 	}
@@ -67,19 +75,19 @@ func TestDiscordPostsStateRepoAndLink(t *testing.T) {
 }
 
 func TestDiscordOmitsLinkWhenNone(t *testing.T) {
-	srv, posts := listener(t, http.StatusNoContent)
-	if err := discord(t, srv.URL).Notify(app.Alert{State: task.Failed, Cancelled: true, Key: key}); err != nil {
+	d, posts := webhook(t, http.StatusNoContent)
+	if err := d.Notify(app.Alert{State: task.Failed, Cancelled: true, Key: key}); err != nil {
 		t.Fatal(err)
 	}
-	want := "**Run cancelled** · acme/widgets#42 (FAILED)"
+	want := "**Run cancelled** · acme/widgets#42 (FAILED)\nOpen the task in Foreman for details and the local run log."
 	if len(*posts) != 1 || (*posts)[0].Content != want {
 		t.Errorf("posts = %+v, want one with %q", *posts, want)
 	}
 }
 
 func TestDiscordDisablesMentions(t *testing.T) {
-	srv, posts := listener(t, http.StatusNoContent)
-	if err := discord(t, srv.URL).Notify(app.Alert{State: task.NeedsDecision, Key: key}); err != nil {
+	d, posts := webhook(t, http.StatusNoContent)
+	if err := d.Notify(app.Alert{State: task.NeedsDecision, Key: key}); err != nil {
 		t.Fatal(err)
 	}
 	if len(*posts) != 1 || (*posts)[0].AllowedMentions.Parse == nil || len((*posts)[0].AllowedMentions.Parse) != 0 {
@@ -88,8 +96,7 @@ func TestDiscordDisablesMentions(t *testing.T) {
 }
 
 func TestDiscordNon2xxIsLoggedWithoutURL(t *testing.T) {
-	srv, _ := listener(t, http.StatusInternalServerError)
-	d := discord(t, srv.URL+"/api/webhooks/1/secret-token")
+	d, _ := webhook(t, http.StatusInternalServerError)
 	err := d.Notify(app.Alert{State: task.Reviewed, Key: key})
 	if err == nil || strings.Contains(err.Error(), "secret-token") {
 		t.Fatalf("err = %v, want an error without the URL", err)
@@ -102,40 +109,30 @@ func TestDiscordNon2xxIsLoggedWithoutURL(t *testing.T) {
 }
 
 func TestDiscordNetworkErrorIsLoggedWithoutURL(t *testing.T) {
-	srv, _ := listener(t, http.StatusNoContent)
-	url := srv.URL + "/api/webhooks/1/secret-token"
-	srv.Close()
-	d := discord(t, url)
+	d := discord(t, func(req *http.Request) (*http.Response, error) {
+		return nil, errors.New("connection failed for " + req.URL.String())
+	})
 	err := d.Notify(app.Alert{State: task.Failed, Key: key})
-	if err == nil || strings.Contains(err.Error(), "secret-token") || strings.Contains(err.Error(), srv.URL) {
+	if err == nil || strings.Contains(err.Error(), "secret-token") || strings.Contains(err.Error(), webhookURL) {
 		t.Fatalf("err = %v, want an error without the URL", err)
 	}
 	logged, _ := os.ReadFile(d.LogPath)
 	if !strings.HasPrefix(string(logged), "2026-10-03T09:00:00Z acme/widgets#42 Run failed: ") ||
-		strings.Contains(string(logged), "secret-token") || strings.Contains(string(logged), srv.URL) {
+		strings.Contains(string(logged), "secret-token") || strings.Contains(string(logged), webhookURL) {
 		t.Errorf("log = %q, want the failure without the URL", logged)
 	}
 }
 
 func TestDiscordStatusReasonIsNotLogged(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	url := "http://" + ln.Addr().String() + "/api/webhooks/1/secret-token"
-	go func() {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		// The reason phrase is the server's own text, so it can echo the request URL.
-		http.ReadRequest(bufio.NewReader(conn))
-		io.WriteString(conn, "HTTP/1.1 502 bad gateway for "+url+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-	}()
-	d := discord(t, url)
-	err = d.Notify(app.Alert{State: task.Failed, Key: key})
+	d := discord(t, func(req *http.Request) (*http.Response, error) {
+		// The server can echo the request URL in its own reason phrase.
+		return &http.Response{
+			StatusCode: http.StatusBadGateway,
+			Status:     "502 bad gateway for " + req.URL.String(),
+			Body:       http.NoBody,
+		}, nil
+	})
+	err := d.Notify(app.Alert{State: task.Failed, Key: key})
 	if err == nil || strings.Contains(err.Error(), "secret-token") {
 		t.Fatalf("err = %v, want an error without the URL", err)
 	}
@@ -143,5 +140,39 @@ func TestDiscordStatusReasonIsNotLogged(t *testing.T) {
 	want := "2026-10-03T09:00:00Z acme/widgets#42 Run failed: Discord returned 502 Bad Gateway\n"
 	if string(logged) != want {
 		t.Errorf("log = %q, want %q", logged, want)
+	}
+}
+
+func TestDiscordPostsFailureDetails(t *testing.T) {
+	d, posts := webhook(t, http.StatusNoContent)
+	const link = "https://github.com/acme/widgets/issues/42"
+	if err := d.Notify(app.Alert{
+		State: task.Failed, Key: key, URL: link,
+		PreviousState: task.Implementing, FailureReason: task.FailureRunnerExit,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := "**Run failed** · acme/widgets#42 (FAILED)\n" + link +
+		"\nPhase: Implementation\nReason: The runner exited before recording an outcome." +
+		"\nOpen the task in Foreman for details and the local run log."
+	if len(*posts) != 1 || (*posts)[0].Content != want {
+		t.Fatalf("posts = %+v, want one with %q", *posts, want)
+	}
+	if parse := (*posts)[0].AllowedMentions.Parse; parse == nil || len(parse) != 0 {
+		t.Errorf("allowed_mentions.parse = %v, want an empty array", parse)
+	}
+}
+
+func TestDiscordOmitsUnknownFailureDetails(t *testing.T) {
+	d, posts := webhook(t, http.StatusNoContent)
+	if err := d.Notify(app.Alert{
+		State: task.Failed, Key: key,
+		PreviousState: task.NeedsDecision, FailureReason: "synthetic-secret /private/agent.log",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := "**Run failed** · acme/widgets#42 (FAILED)\nOpen the task in Foreman for details and the local run log."
+	if len(*posts) != 1 || (*posts)[0].Content != want {
+		t.Errorf("posts = %+v, want one with %q", *posts, want)
 	}
 }

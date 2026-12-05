@@ -436,9 +436,12 @@ product choice or conflicting requirements, the agent stops and returns one or m
 questions. The task becomes `NEEDS_DECISION`, and the agent process ends. Nothing waits in
 a terminal.
 
-Foreman posts to a Discord webhook when a task needs a decision, fails or is cancelled,
-becomes ready for review. Each post names the alert, the task
+Foreman posts to a Discord webhook when a task needs a decision, fails, is cancelled,
+or becomes ready for review. Each post names the alert, the task
 (`owner/repo#N`) and its state, and links the PR, or the issue when there is no PR yet.
+Failure and cancellation alerts include the workflow phase when known and point to
+the local task details and run log. When Foreman knows the failure reason, the alert
+includes a short description. Full outcome summaries stay in Foreman.
 Set the webhook URL in `notifications.webhook_url` (see Configuration). The URL is a
 secret: keep the config file `chmod 600`. Foreman warns when the URL is missing or the
 file is readable by other users, and never prints the URL. Delivery is best effort. A

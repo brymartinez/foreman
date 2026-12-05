@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/brymartinez/foreman/internal/app"
+	"github.com/brymartinez/foreman/internal/task"
 )
 
 // Discord posts each alert to a webhook. The webhook URL is a secret, so it never
@@ -38,6 +39,15 @@ func (d Discord) post(a app.Alert) error {
 	if a.URL != "" {
 		content += "\n" + a.URL
 	}
+	if a.State == task.Failed {
+		if phase := failurePhase(a.PreviousState); phase != "" {
+			content += "\nPhase: " + phase
+		}
+		if reason := failureMessage(a.FailureReason); reason != "" && !a.Cancelled {
+			content += "\nReason: " + reason
+		}
+		content += "\nOpen the task in Foreman for details and the local run log."
+	}
 	// An empty parse list stops task text from pinging anyone.
 	body, err := json.Marshal(map[string]any{
 		"content":          content,
@@ -60,6 +70,42 @@ func (d Discord) post(a app.Alert) error {
 		return fmt.Errorf("Discord returned %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	return nil
+}
+
+func failurePhase(state task.State) string {
+	switch state {
+	case task.Planning:
+		return "Planning"
+	case task.Implementing:
+		return "Implementation"
+	case task.SelfReviewing:
+		return "Self-review"
+	case task.AdversarialReviewing:
+		return "Adversarial review"
+	case task.OpeningPR:
+		return "Opening the PR"
+	case task.WaitingForCI:
+		return "Waiting for CI"
+	default:
+		return ""
+	}
+}
+
+func failureMessage(reason task.FailureReason) string {
+	switch reason {
+	case task.FailureRunnerLaunch:
+		return "Foreman could not start the runner."
+	case task.FailureLaunchLost:
+		return "The runner never took over its launch."
+	case task.FailureRunnerExit:
+		return "The runner exited before recording an outcome."
+	case task.FailureFinalChecks:
+		return "The final check limit was reached without a full-suite result for the current revision."
+	case task.FailureAgentReported:
+		return "The agent reported a failure."
+	default:
+		return ""
+	}
 }
 
 // redact drops the webhook URL from a client error: *url.Error names it, so use
