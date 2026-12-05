@@ -60,17 +60,19 @@ type FullSuiteStatus string
 
 const (
 	// FullSuiteRun is a full run on Revision, with evidence for every path changed since.
-	FullSuiteRun FullSuiteStatus = "run"
+	FullSuiteRun             FullSuiteStatus = "run"
+	FullSuiteBaselineFailure FullSuiteStatus = "baseline_failure"
 	// FullSuiteUnavailable is a repository with no identifiable full suite.
 	FullSuiteUnavailable FullSuiteStatus = "unavailable"
 )
 
 // FullSuite is the implementer's report of the repository's full supported suite.
 type FullSuite struct {
-	Status      FullSuiteStatus    `json:"status"`
-	Revision    string             `json:"revision"`
-	DocOnly     []task.DocOnlyPath `json:"docOnly"`
-	Explanation string             `json:"explanation"`
+	Status       FullSuiteStatus    `json:"status"`
+	Revision     string             `json:"revision"`
+	DocOnly      []task.DocOnlyPath `json:"docOnly"`
+	Explanation  string             `json:"explanation"`
+	BaseRevision string             `json:"baseRevision,omitempty"`
 }
 
 // CheckpointValidationError keeps the failed commands available for a repair turn.
@@ -104,10 +106,11 @@ type wireOutcome struct {
 }
 
 type wireFullSuite struct {
-	Status      FullSuiteStatus    `json:"status"`
-	Revision    *string            `json:"revision"`
-	DocOnly     []task.DocOnlyPath `json:"docOnly"`
-	Explanation *string            `json:"explanation"`
+	Status       FullSuiteStatus    `json:"status"`
+	Revision     *string            `json:"revision"`
+	DocOnly      []task.DocOnlyPath `json:"docOnly"`
+	Explanation  *string            `json:"explanation"`
+	BaseRevision *string            `json:"baseRevision"`
 }
 
 func ParseOutcome(raw []byte) (Outcome, error) {
@@ -166,6 +169,9 @@ func ParseOutcome(raw []byte) (Outcome, error) {
 		if out.FullSuite, err = parseFullSuite(w.FullSuite); err != nil {
 			return Outcome{}, err
 		}
+		if out.FullSuite != nil && out.FullSuite.Status == FullSuiteBaselineFailure {
+			return Outcome{}, errors.New("baseline_failure is only allowed before the pull request opens")
+		}
 	case ReviewReady:
 		if w.PRNumber != nil || w.PRURL != nil || len(w.Questions) > 0 || w.Documents != nil {
 			return Outcome{}, errors.New("review_ready outcome includes unrelated fields")
@@ -176,16 +182,16 @@ func ParseOutcome(raw []byte) (Outcome, error) {
 		if len(w.Validation) == 0 {
 			return Outcome{}, errors.New("review_ready outcome needs the validation that was run")
 		}
-		for _, check := range w.Validation {
-			if !check.Passed {
-				return Outcome{}, fmt.Errorf("review_ready validation must pass: %s failed", check.Command)
-			}
-		}
 		out.PRTitle, out.PRBody = strings.TrimSpace(*w.PRTitle), strings.TrimSpace(*w.PRBody)
 		out.ScreenshotsRequested = w.ScreenshotsRequested
 		out.Validation = w.Validation
 		if out.FullSuite, err = parseFullSuite(w.FullSuite); err != nil {
 			return Outcome{}, err
+		}
+		for _, check := range w.Validation {
+			if !check.Passed && (check.Scope != task.FullCheck || out.FullSuite == nil || out.FullSuite.Status != FullSuiteBaselineFailure) {
+				return Outcome{}, fmt.Errorf("review_ready validation must pass: %s failed", check.Command)
+			}
 		}
 	case Checkpoint:
 		if w.PRNumber != nil || w.PRURL != nil || len(w.Questions) > 0 || w.Documents != nil {
@@ -244,13 +250,22 @@ func parseFullSuite(w *wireFullSuite) (*FullSuite, error) {
 				return nil, fmt.Errorf("full suite report, documentation-only path %d has no path", i+1)
 			}
 		}
+	case FullSuiteBaselineFailure:
+		if w.Revision == nil || strings.TrimSpace(*w.Revision) == "" ||
+			w.BaseRevision == nil || strings.TrimSpace(*w.BaseRevision) == "" ||
+			w.Explanation == nil || strings.TrimSpace(*w.Explanation) == "" || len(w.DocOnly) != 0 {
+			return nil, errors.New("baseline failure needs the tested revision, unchanged base revision and failure evidence")
+		}
+		out.Revision = strings.TrimSpace(*w.Revision)
+		out.BaseRevision = strings.TrimSpace(*w.BaseRevision)
+		out.Explanation = strings.TrimSpace(*w.Explanation)
 	case FullSuiteUnavailable:
 		if w.Explanation == nil || strings.TrimSpace(*w.Explanation) == "" {
 			return nil, errors.New("full suite report of an unavailable suite needs an explanation of what could not be verified")
 		}
 		out.Explanation, out.DocOnly = strings.TrimSpace(*w.Explanation), nil
 	default:
-		return nil, fmt.Errorf("full suite report has unknown status %q (want run or unavailable)", w.Status)
+		return nil, fmt.Errorf("full suite report has unknown status %q (want run, baseline_failure or unavailable)", w.Status)
 	}
 	return out, nil
 }

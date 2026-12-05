@@ -254,6 +254,7 @@ func (r *taskRun) loop(next step) error {
 func (r *taskRun) scopeBoundary(next step) (step, bool, error) {
 	// Adversarial review and metadata-only handover have their own prerequisites.
 	needsImplementer := next != stepHandover && next != stepPickUpReview && next != stepOpenPR &&
+		!(next == stepFinalCheck && r.rec.LocalReview() && r.rec.FullResult.BaselineFor(r.rec.Delegation.LocalHead)) &&
 		!(next == stepReview && r.rec.NextReview() == task.CompetingReview)
 	if needsImplementer {
 		models := r.a.modelPolicy(r.rec.Delegation)

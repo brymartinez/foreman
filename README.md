@@ -307,7 +307,7 @@ confirmed triage decisions before delegation.
    when it still matches the current revisions. Code changes need review.
    The implementer runs the repository's full documented suite before the first
    review and focused checks for each fix. Before handoff, Foreman needs a full-suite
-   result that covers the final commit. If a fix changed behavior or a validation
+   result that covers the final commit or maintainer approval for a reproduced baseline failure. If a fix changed behavior or a validation
    input since the last full run, the implementer runs the suite once more, and a fix
    it commits then is reviewed again. A repository with no identifiable full suite is
    handed off with the agent's explanation of what it could not verify.
@@ -387,8 +387,9 @@ Foreman never reads or changes those files.
 - Use `.foreman/implement.md` for the repo's validation recipe. Give the relevant
   working directories, focused and full checks, and any local prerequisites.
   The implementer uses documented checks where the recipe leaves a gap.
-  Foreman decides when the full suite is due. A required check that fails on
-  the unchanged base still leaves the handoff gate unsatisfied.
+  Foreman decides when the full suite is due. When every failed full check also fails on the unchanged base and focused checks
+  pass, the task can enter local review. After a clean review, Foreman asks whether
+  to rerun validation or open the reviewed PR with the failure disclosed.
 - If you customized the installed `implement.md`, merge the new running-checks
   guidance from `defaults/stages/implement.md` into your copy. Remove
   test-first and full-suite scheduling text repeated by the generated prompt.

@@ -94,7 +94,7 @@ func TestAFreshFixPromptKeepsToFocusedChecks(t *testing.T) {
 
 func TestFinalCheckMessageNamesTheGapAndTheChangedPaths(t *testing.T) {
 	p := FinalCheckMessage(FinalCheck{Head: "c0ffee22", Reason: "the full result covers c0ffee1", Revision: "c0ffee11", Changed: []string{"docs/a.md", "main.go"}, PR: 912})
-	for _, want := range []string{"## Final full check", "c0ffee2 has none: the full result covers c0ffee1", "since the full run on c0ffee1:\n\n- docs/a.md\n- main.go", "do not rerun the suite", "A new commit is reviewed again", `"pr_opened" for PR #912`, "unavailable"} {
+	for _, want := range []string{"## Final full check", "c0ffee2 has no full-suite result covering it: the full result covers c0ffee1", "since the full run on c0ffee1:\n\n- docs/a.md\n- main.go", "do not rerun the suite", "A new commit is reviewed again", `"pr_opened" for PR #912`, "unavailable"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("message lacks %q:\n%s", want, p)
 		}

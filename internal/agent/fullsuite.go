@@ -14,6 +14,8 @@ const fullSuiteRules = `- Use the validation recipe in .foreman/implement.md whe
   - When you ran it: status "run", revision the SHA of the commit it ran on (not a branch or HEAD), explanation null. If revision is the commit you hand in, docOnly is [].
   - When you reuse an earlier run because every path changed since is verified documentation-only: status "run", revision that run's commit SHA, and docOnly listing every path changed since it (` + "`git diff --name-only <revision> HEAD`" + `), each with its evidence. Do not copy that run's checks into "validation": it lists only the checks this turn ran. Foreman takes the run's full checks from the result it recorded for that revision.
   - When the repository has no identifiable full suite: status "unavailable", revision and docOnly null, and an explanation of what could not be verified. Still run and report the relevant checks.
+  - For a local "review_ready" outcome, if focused checks pass and every failed full check reproduces the same failure on the unchanged review base with the same setup, use status "baseline_failure". Set revision to the tested head SHA, baseRevision to the unchanged base SHA, docOnly to [], and explanation to the exact failed commands, matching errors on both revisions, and log locations. Keep failed full checks in validation. Stop rerunning the reproduced failures unless a relevant input changes. This permits review while leaving validation unresolved. This exception takes precedence over stage instructions to report a required check as "failed".
+  - Set baseRevision to null for every other fullSuite status.
   - Null when this turn requires only focused checks and has no reusable full result.
 - A path is documentation-only only when repository-specific evidence shows it cannot affect behavior or the supported suite, such as the test, build, or generation configuration that shows nothing reads it. Cite that evidence. A name, extension, or directory alone is not evidence: README, Markdown, reStructuredText, and .txt files can be test, build, or generated inputs, and a documentation-only file can live outside a docs directory.
 - Source, tests, configuration, build scripts, generated code, and any other input to the supported checks are not documentation-only. If the evidence is absent or you are unsure, treat the path as an input: the earlier full run no longer covers the change.
@@ -28,7 +30,7 @@ func fullSuiteSection(s *strings.Builder, focusedOnly bool) {
 	if focusedOnly {
 		rule = fixRunRule
 	}
-	s.WriteString("## Validation\n\nForeman hands off a change only when a full-suite result covers its final commit.\n\n")
+	s.WriteString("## Validation\n\nForeman needs full-suite coverage of the final commit or maintainer approval for a reproduced baseline failure.\n\n")
 	s.WriteString(rule + fullSuiteRules + "\n")
 }
 
@@ -50,7 +52,7 @@ const FirstRunMessage = "\nTag each check with its scope and report the full sui
 // MissingFullCheckMessage resumes a turn that finished a change without a full-suite
 // result that covers it.
 func MissingFullCheckMessage(status Status, head, reason string) string {
-	return fmt.Sprintf("Your %q outcome for %s has no full-suite result that covers it: %s. Foreman needs one before it hands the change on. Run the repository's full supported suite on the commit, or give documentation-only evidence for every path changed since your last full run. Diagnose failures using the implementation stage instructions. Commit any code fixes before rerunning the required checks. Report \"failed\" with the cause and log if a required check still fails. On success, end with %q, the same other fields, and the report in \"fullSuite\".\n\n%s", status, short(head), reason, status, fullSuiteRules)
+	return fmt.Sprintf("Your %q outcome for %s has no full-suite result that covers it: %s. Foreman needs one before it hands the change on. Run the repository's full supported suite on the commit, or give documentation-only evidence for every path changed since your last full run. Diagnose failures using the implementation stage instructions. Commit any code fixes before rerunning the required checks. End with %q and the same other fields when the suite passes or qualifies for the baseline-failure exception below. Report \"failed\" with the cause and log for other unresolved failures.\n\n%s", status, short(head), reason, status, fullSuiteRules)
 }
 
 // FinalCheck is a change whose full-suite result does not cover it at handoff.
@@ -68,7 +70,7 @@ type FinalCheck struct {
 // makes goes through review again.
 func FinalCheckMessage(c FinalCheck) string {
 	var s strings.Builder
-	fmt.Fprintf(&s, "## Final full check\n\nThe review is clean, but Foreman hands off a change only with a full-suite result that covers its head. The change at %s has none: %s.\n\n", short(c.Head), c.Reason)
+	fmt.Fprintf(&s, "## Final full check\n\nThe review is clean. The change at %s has no full-suite result covering it: %s. Foreman needs a covering result or a documented baseline failure for a maintainer decision.\n\n", short(c.Head), c.Reason)
 	if c.Revision != "" && len(c.Changed) > 0 {
 		fmt.Fprintf(&s, "Paths changed since the full run on %s:\n\n", short(c.Revision))
 		for _, p := range c.Changed {
@@ -85,7 +87,7 @@ func FinalCheckMessage(c FinalCheck) string {
 	} else {
 		fmt.Fprintf(&s, "Push any fix to PR #%d. End with \"pr_opened\" for PR #%d, the validation, and \"fullSuite\". ", c.PR, c.PR)
 	}
-	s.WriteString("Report \"failed\" with the cause and log if a required check still fails.\n\n")
+	s.WriteString("Report \"failed\" with the cause and log for unresolved failures outside the baseline-failure exception below.\n\n")
 	s.WriteString(fullSuiteRules)
 	return s.String()
 }

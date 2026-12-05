@@ -169,13 +169,15 @@
         "status",
         "revision",
         "docOnly",
-        "explanation"
+        "explanation",
+        "baseRevision"
       ],
       "properties": {
         "status": {
           "type": "string",
           "enum": [
             "run",
+            "baseline_failure",
             "unavailable"
           ]
         },
@@ -206,6 +208,9 @@
               }
             }
           }
+        },
+        "baseRevision": {
+          "type": ["string", "null"]
         },
         "explanation": {
           "type": [

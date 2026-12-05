@@ -230,10 +230,22 @@ func (a App) repairFailedCheckpoint(ctx context.Context, rec *task.Record, req t
 // turn. Fixes, answers, and merges need none; their report is recorded if they send one.
 func (a App) requireFullCheck(ctx context.Context, rec *task.Record, req turnRequest, res turnResult, check prCheck, log io.Writer) turnResult {
 	status := res.turn.Outcome.Status
-	if res.err != nil || !finishesChange(status) || req.openBodyFile != "" || !rec.Delegation.FullSuiteGate {
+	if res.err != nil || !finishesChange(status) || req.openBodyFile != "" {
 		return res
 	}
-	res.full = a.evaluateFull(ctx, rec, res.turn.Outcome, res.head())
+	if !rec.Delegation.FullSuiteGate {
+		for _, c := range res.turn.Outcome.Validation {
+			if status == agent.ReviewReady && !c.Passed {
+				res.err = fmt.Errorf("review_ready validation must pass: %s failed", c.Command)
+				break
+			}
+		}
+		return res
+	}
+	res = a.checkFullReport(ctx, rec, res)
+	if res.err != nil || res.full.BaselineFor(res.head()) {
+		return res
+	}
 	if !needsFullResult(rec, req) || res.full.Covers(res.head()) {
 		return res
 	}
@@ -276,9 +288,21 @@ func (a App) requireFullCheck(ctx context.Context, rec *task.Record, req turnReq
 	if res.err != nil {
 		return res
 	}
-	res.full = a.evaluateFull(ctx, rec, res.turn.Outcome, res.head())
+	res = a.checkFullReport(ctx, rec, res)
+	if res.err != nil || res.full.BaselineFor(res.head()) {
+		return res
+	}
 	if !res.full.Covers(res.head()) {
 		res.err = fmt.Errorf("the implementer returned %s for %s without a full-suite result that covers it, after one request for it: %s", status, short(res.head()), res.full.Gap(res.head()))
+	}
+	return res
+}
+
+func (a App) checkFullReport(ctx context.Context, rec *task.Record, res turnResult) turnResult {
+	out := res.turn.Outcome
+	res.full = a.evaluateFull(ctx, rec, out, res.head())
+	if out.FullSuite != nil && out.FullSuite.Status == agent.FullSuiteBaselineFailure && !res.full.BaselineFor(res.head()) {
+		res.err = fmt.Errorf("cannot accept the baseline failure for %s: %s", short(res.head()), res.full.Gap(res.head()))
 	}
 	return res
 }

@@ -40,7 +40,7 @@ func (r *Review) AllFindingsRejected() bool {
 func DecisionsDigest(decisions []Decision) string {
 	var s strings.Builder
 	for _, d := range decisions {
-		if d.Answer == "" {
+		if d.Answer == "" || d.BaselineValidation {
 			continue
 		}
 		fmt.Fprintf(&s, "%q %q %q\n", d.Question.Issue, d.Question.Context, d.Answer)

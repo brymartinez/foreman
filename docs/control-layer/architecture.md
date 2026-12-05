@@ -855,14 +855,21 @@ the same commit. The commit message records why it changed.
   focused). The implementer uses the repository's validation recipe in
   `.foreman/implement.md` where applicable and documented checks where the recipe
   leaves a gap. The recipe gives commands and setup. Foreman decides which
-  turn requires the full suite. A required check that fails on the unchanged
-  base still leaves the result uncovered.
-- **Handoff needs a full-suite result that covers the change.** `full_suite_gate` is
+  turn requires the full suite. For local review, a `baseline_failure` report names
+  the exact tested head, unchanged review base, and evidence for each failed full
+  check. Focused checks must pass. Foreman compares the reported commits with Git
+  and keeps the failed result uncovered.
+- **Handoff needs a covering full-suite result or an explicit baseline exception.** `full_suite_gate` is
   copied onto every task when it starts (the CLI always enables it); a restart keeps
   it, and a task file without it keeps the workflow it started with. A `pr_opened` or
   `review_ready` turn reports `fullSuite`: `run` with the revision the suite ran on and,
   for each path changed since, documentation-only evidence; `unavailable` with an
-  explanation; or null. Foreman verifies a `run` report against Git alone and stores
+  explanation; `baseline_failure` as described above; or null. A clean local review
+  with a current baseline failure pauses for a maintainer decision. The maintainer
+  can request another full check or approve publishing the reviewed head with the
+  failed check disclosed in the PR. Approval belongs to the saved result and is
+  invalid before publication if the head or base changes. The failure stays
+  visible and CI follows its usual gate. Foreman verifies a `run` report against Git alone and stores
   it as `full_result` with the head it was checked against. It covers that head when
   the revision is a commit SHA (a ref such as HEAD or a branch moves, so it is refused)
   and is the head or its ancestor, at least one `full` check ran and every one
@@ -881,8 +888,9 @@ the same commit. The commit message records why it changed.
   the paths it brings in. A merge that brings in a behavior or validation input, or a
   path of uncertain effect, leaves the earlier result stale; a merge that brings in
   only paths verified documentation-only keeps it reusable.
-- **The first change sent to review needs a covering result; fixes do not.** An
-  initial `review_ready` or `pr_opened` without one is resumed once in the same
+- **The first change sent to review needs a full-suite report; fixes do not.** An
+  initial `review_ready` can satisfy the review gate with a verified baseline failure.
+  An initial `review_ready` or `pr_opened` without a covering or eligible report is resumed once in the same
   session to supply it, and a second miss fails the task. A retry that reports
   `failed` stops with the implementer's diagnostic. Review fixes, answers,
   merges, and conflict repairs run focused checks only, and their prompt, resumed or
@@ -890,11 +898,12 @@ the same commit. The commit message records why it changed.
   is recorded. The one rerun a changed input needs belongs to the final check after
   the review is clean.
   Checkpoints need no full result.
-- **A final check runs before every handoff that lacks coverage.** Opening the
+- **Handoff checks validation for the current head.** Opening the
   reviewed PR, moving to WAITING_FOR_CI after a clean competing review, and every move
   to READY_FOR_HUMAN (the gate's, a reopened PR's, a REVIEWED task's whose comments are
-  cleared or answered, and an answer turn's that pushed nothing) each require a stored result that covers the head. Without
-  one, the task goes to IMPLEMENTING for a final-check implementer turn. The gate
+  cleared or answered, and an answer turn's that pushed nothing) each require a stored result that covers the head or a maintainer-approved baseline
+  failure for that head. A current baseline failure with clean local review first
+  asks for a decision. Without either result, the task goes to IMPLEMENTING for a final-check implementer turn. The gate
   launches the runner, claiming the launch in the write that changes the state. The
   gate also restarts, once, a task asking for this check that has no runner and no
   live launch. A clean adversarial review can reuse an earlier passing

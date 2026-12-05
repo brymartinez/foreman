@@ -63,8 +63,26 @@ func (a App) respond(ctx context.Context, key task.Key, raw, expect string) (*ta
 			action.ID = ""
 			action.Started = false
 		}
+		if d.BaselineValidation {
+			if answer != optionText(baselineRetry) && answer != optionText(baselinePublish) {
+				return nil, fmt.Errorf("choose A to rerun validation or B to open the reviewed pull request")
+			}
+			if !cur.FullResult.BaselineFor(cur.Delegation.LocalHead) || !cur.OpenPending() ||
+				d.Question.Context != baselineDecisionContext(cur.FullResult) {
+				return nil, fmt.Errorf("the reviewed commit or baseline failure changed")
+			}
+			d.DeliveredAt = now
+			if answer == optionText(baselinePublish) {
+				cur.FullResult.Baseline.Approved = true
+			} else {
+				cur.FullResult.Baseline = nil
+				cur.Delegation.FinalChecks = 0
+			}
+		}
 		d.Answer, d.AnsweredAt = answer, now
-		cur.Body = appendDecisionNote(cur.Body, *d)
+		if !d.BaselineValidation {
+			cur.Body = appendDecisionNote(cur.Body, *d)
+		}
 		if cur.Pending() == nil {
 			cur.State = cur.NextStage()
 			if token, err = a.claimLaunch(cur); err != nil {

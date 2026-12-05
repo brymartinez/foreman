@@ -13,7 +13,7 @@
 - Capture the complete output and actual exit status of each check in a task-specific log. If a check runs in the background, wait on the task that owns the command or use the completion marker that command writes.
 - Use the smallest relevant check to diagnose a failure. Compare against the unchanged base with the same setup if you can do so safely and the comparison would distinguish a regression from a baseline failure. Record the base commit and result.
 - Batch fixes before rerunning failed full checks. Reuse a passing result when its inputs are unchanged. Repeat a check after a relevant input or setup change, or to answer a specific diagnostic question.
-- If a required check still fails, report `failed` and name the check, its failure, and the log in the summary. Report a reproduced baseline failure as a failure.
+- When each failed full check reproduces on the unchanged base with the same setup, record the failure using the generated validation instructions and stop rerunning it unless a relevant input changes. Report other unresolved required checks as `failed` and name the check, its failure, and the log.
 
 ## Correction turns
 

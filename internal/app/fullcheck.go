@@ -32,12 +32,42 @@ func (a App) evaluateFull(ctx context.Context, rec *task.Record, o agent.Outcome
 		return res
 	}
 	res.Revision, res.DocOnly = report.Revision, report.DocOnly
+	if report.Status == agent.FullSuiteBaselineFailure {
+		res.Reason = "the reported baseline failure does not match the current head and base, or has incomplete validation"
+		d := rec.Delegation
+		if o.Status != agent.ReviewReady || !d.BeforePR() || report.Revision != head || len(report.DocOnly) != 0 ||
+			strings.TrimSpace(report.Explanation) == "" || !validBaselineChecks(o.Validation, report.Explanation) {
+			return res
+		}
+		base, err := a.baselineBase(ctx, rec)
+		if err != nil || base == "" || report.BaseRevision != base || base == head {
+			return res
+		}
+		res.Baseline = &task.BaselineFailure{BaseRevision: base, Evidence: report.Explanation}
+		res.Reason = "required full checks also failed on the unchanged base"
+		return res
+	}
 	if len(res.Checks) == 0 {
 		res.Checks = recordedChecks(rec.FullResult, report.Revision)
 	}
 	res.Reason = a.uncovered(ctx, rec, res)
 	res.Covered = res.Reason == ""
 	return res
+}
+
+func validBaselineChecks(checks []task.Check, evidence string) bool {
+	var focused, failed bool
+	for _, c := range checks {
+		if c.Passed {
+			focused = focused || c.Scope != task.FullCheck
+			continue
+		}
+		if c.Scope != task.FullCheck || strings.TrimSpace(c.Command) == "" || !strings.Contains(evidence, c.Command) {
+			return false
+		}
+		failed = true
+	}
+	return focused && failed
 }
 
 // recordedChecks are the full checks Foreman recorded for a run on revision, for a turn
@@ -143,6 +173,13 @@ func holdForFinalCheck(rec *task.Record) {
 func (r *taskRun) finalCheck() (step, error) {
 	a, d := r.a, r.rec.Delegation
 	head, _ := r.rec.CurrentChange()
+	if r.rec.LocalReview() && r.rec.FullResult.BaselineFor(head) && a.currentBaseline(r.ctx, r.rec) {
+		rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+			askBaselineDecision(cur, a.Now())
+		}))
+		r.rec = rec
+		return stepDone, err
+	}
 	if d.FinalChecks >= maxFinalChecks {
 		rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
 			failTask(cur, fmt.Sprintf("%d final checks left %s without a full-suite result that covers it: %s", maxFinalChecks, short(head), cur.FullResult.Gap(head)), a.Now())

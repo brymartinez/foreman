@@ -424,16 +424,34 @@ type FullResult struct {
 	// Head is the commit the result was checked against, and covers when Covered is set.
 	Head string `yaml:"head"`
 	// Revision is the commit the full suite ran on.
-	Revision string        `yaml:"revision,omitempty"`
-	Checks   []Check       `yaml:"checks,omitempty"`
-	DocOnly  []DocOnlyPath `yaml:"doc_only,omitempty"`
-	Covered  bool          `yaml:"covered,omitempty"`
+	Revision string           `yaml:"revision,omitempty"`
+	Checks   []Check          `yaml:"checks,omitempty"`
+	DocOnly  []DocOnlyPath    `yaml:"doc_only,omitempty"`
+	Covered  bool             `yaml:"covered,omitempty"`
+	Baseline *BaselineFailure `yaml:"baseline_failure,omitempty"`
 	// Reason says why a result does not cover Head.
 	Reason string `yaml:"reason,omitempty"`
 	// Unverified is the implementer's explanation for a repository with no
 	// identifiable full suite. It permits handoff with the explanation shown.
 	Unverified string    `yaml:"unverified,omitempty"`
 	At         time.Time `yaml:"at"`
+}
+
+// BaselineFailure records a reproduced failure and the maintainer's decision for this result.
+type BaselineFailure struct {
+	BaseRevision string `yaml:"base_revision"`
+	Evidence     string `yaml:"evidence"`
+	Approved     bool   `yaml:"approved,omitempty"`
+}
+
+// BaselineFor reports whether the failure was reproduced for this exact head.
+func (f *FullResult) BaselineFor(head string) bool {
+	return f != nil && f.Baseline != nil && head != "" && f.Head == head
+}
+
+// AllowsHandoff accepts passing validation or a maintainer-approved baseline failure.
+func (f *FullResult) AllowsHandoff(head string) bool {
+	return f.Covers(head) || f.BaselineFor(head) && f.Baseline.Approved
 }
 
 // Covers reports whether the result lets head be handed off: a verified run of head,
@@ -535,10 +553,12 @@ type Option struct {
 }
 
 type Decision struct {
-	AskedAt    time.Time
-	Question   Question
-	Answer     string
-	AnsweredAt time.Time
+	// BaselineValidation identifies a runner question about publication rather than code scope.
+	BaselineValidation bool
+	AskedAt            time.Time
+	Question           Question
+	Answer             string
+	AnsweredAt         time.Time
 	// DeliveredAt is set once a runner has handed the answer to the agent.
 	DeliveredAt time.Time
 	// Diagnosis is why the self-review loop stalled at the fix limit, kept so a restart
@@ -1048,7 +1068,7 @@ func (r *Record) FinalCheckPending() bool {
 	}
 	latest := r.LatestCompeting()
 	head, _ := r.CurrentChange()
-	return latest != nil && latest.Accepted() && r.competingCovers(latest) && !r.FullResult.Covers(head)
+	return latest != nil && latest.Accepted() && r.competingCovers(latest) && !r.FullResult.AllowsHandoff(head)
 }
 
 // coversLocal checks the stored local commit. PR text is checked when published.

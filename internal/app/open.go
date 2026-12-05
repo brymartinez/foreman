@@ -19,6 +19,23 @@ import (
 // against the review. Either way the run ends there and the gate takes over.
 func (r *taskRun) openPR() (step, error) {
 	a := r.a
+	if f := r.rec.FullResult; f.BaselineFor(r.rec.Delegation.LocalHead) && f.Baseline.Approved {
+		base, err := a.baselineBase(r.ctx, r.rec)
+		if err != nil {
+			return stepDone, fmt.Errorf("verify the base for the validation exception: %w", err)
+		}
+		if base != f.Baseline.BaseRevision {
+			rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+				cur.FullResult.Baseline = nil
+				cur.FullResult.Reason = "the base moved after baseline validation was approved"
+				cur.Delegation.FinalChecks = 0
+			}))
+			if err != nil {
+				return stepDone, err
+			}
+			r.rec = rec
+		}
+	}
 	if r.rec.FinalCheckPending() {
 		return stepFinalCheck, nil
 	}
@@ -51,7 +68,7 @@ func (r *taskRun) openPR() (step, error) {
 		}))
 		return stepDone, err
 	}
-	bodyFile, err := writeBodyFile(d.ProposedBody)
+	bodyFile, err := writeBodyFile(publicationBody(r.rec))
 	if err != nil {
 		return stepDone, err
 	}
@@ -135,7 +152,7 @@ func (a App) checkOpenedPR(ctx context.Context, rec *task.Record, o agent.Outcom
 		err = fmt.Errorf("its head is %s, not the reviewed commit %s", short(pr.HeadSHA), short(d.LocalHead))
 	case strings.TrimSpace(pr.Title) != strings.TrimSpace(d.ProposedTitle):
 		err = fmt.Errorf("its title %q is not the reviewed title %q", pr.Title, d.ProposedTitle)
-	case !matchesReviewedBody(pr.Body, d.ProposedBody):
+	case !matchesReviewedBody(pr.Body, publicationBody(rec)):
 		err = errors.New("its description is not the reviewed description")
 	}
 	if err != nil {

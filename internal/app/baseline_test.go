@@ -1,0 +1,104 @@
+package app
+
+import (
+	"context"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/brymartinez/foreman/internal/agent"
+	"github.com/brymartinez/foreman/internal/task"
+)
+
+func baselineTurn(head, base string) agent.Turn {
+	turn := withFullRun(readyTurn(), &agent.FullSuite{
+		Status: agent.FullSuiteBaselineFailure, Revision: head, BaseRevision: base,
+		Explanation: fullCheck(false).Command + " failed with the same database error on both revisions (branch.log and base.log).",
+	})
+	turn.Outcome.Validation[1].Passed = false
+	return turn
+}
+
+func TestBaselineFailurePausesAfterReviewAndRequiresApprovalToPublish(t *testing.T) {
+	for _, answer := range []string{"A", "B"} {
+		t.Run(answer, func(t *testing.T) {
+			ctx := context.Background()
+			f := newFixture()
+			key := gatedLocalTask(t, f)
+			f.wt.checkpointHeads = []string{"commit1", "commit1"}
+			f.wt.remoteHeads = map[string]string{"main": "basehead"}
+			f.claude.turns = []agent.Turn{baselineTurn("commit1", "basehead")}
+			if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			rec := f.store.recs[key]
+			if rec.State != task.NeedsDecision || rec.Pending() == nil || !rec.Pending().BaselineValidation ||
+				len(f.codex.reviewed) != 1 || rec.FullResult.Covers("commit1") || openTurns(f) != 0 {
+				t.Fatalf("state %s, outcome %+v, full result %+v, reviews %d, open turns %d",
+					rec.State, rec.LastOutcome, rec.FullResult, len(f.codex.reviewed), openTurns(f))
+			}
+			body := proposedBody
+			if answer == "A" {
+				f.claude.turns = []agent.Turn{withFullRun(readyTurn(), fullRun("commit1")), prTurn("sid-1")}
+			} else {
+				f.claude.turns = []agent.Turn{prTurn("sid-1")}
+				body += "\n\n## Local validation exception\n\n" + baselineDisclosure(rec.FullResult)
+			}
+			opensPR(t, f, "commit1", proposedTitle, body, 1)
+			if _, err := f.app.Respond(ctx, key, answer); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.run(ctx, key, 4243, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			rec = f.store.recs[key]
+			if rec.State != task.WaitingForCI || rec.Delegation.PR != 912 || openTurns(f) != 1 {
+				t.Fatalf("state %s, outcome %+v, open turns %d", rec.State, rec.LastOutcome, openTurns(f))
+			}
+			if rec.FullResult.Covers("commit1") != (answer == "A") {
+				t.Fatalf("validation result %+v", rec.FullResult)
+			}
+		})
+	}
+}
+
+func TestBaselineFailureMustMatchTheCurrentBase(t *testing.T) {
+	f := newFixture()
+	key := gatedLocalTask(t, f)
+	f.wt.remoteHeads = map[string]string{"main": "basehead"}
+	f.wt.checkpointHeads = []string{"commit1"}
+	f.claude.turns = []agent.Turn{baselineTurn("commit1", "oldbase")}
+	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.store.recs[key]
+	if rec.State != task.Failed || !strings.Contains(rec.LastOutcome.Summary, "baseline failure") || len(f.codex.reviewed) != 0 {
+		t.Fatalf("state %s, outcome %+v, reviews %d", rec.State, rec.LastOutcome, len(f.codex.reviewed))
+	}
+}
+
+func TestBaselineApprovalExpiresWhenRemoteBaseMoves(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	key := gatedLocalTask(t, f)
+	f.wt.remoteHeads = map[string]string{"main": "basehead"}
+	f.wt.checkpointHeads = []string{"commit1"}
+	f.claude.turns = []agent.Turn{baselineTurn("commit1", "basehead")}
+	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Respond(ctx, key, "B"); err != nil {
+		t.Fatal(err)
+	}
+	f.wt.remoteHeads = map[string]string{"main": "newbase"}
+	f.claude.turns = []agent.Turn{{Outcome: agent.Outcome{Status: agent.FailedRun, Summary: "fresh validation failed"}}}
+	if err := f.run(ctx, key, 4243, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.store.recs[key]
+	if rec.State != task.Failed || rec.FullResult.Baseline != nil ||
+		openTurns(f) != 0 || countResumed(f, "## Final full check") != 1 {
+		t.Fatalf("state %s, outcome %+v, full result %+v, open turns %d",
+			rec.State, rec.LastOutcome, rec.FullResult, openTurns(f))
+	}
+}
