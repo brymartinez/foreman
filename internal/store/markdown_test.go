@@ -87,6 +87,7 @@ func delegated() *task.Record {
 func TestRoundTrip(t *testing.T) {
 	s := Markdown{Dir: t.TempDir()}
 	want := delegated()
+	want.LastOutcome = &task.Outcome{Status: "failed", Summary: "local details", FailureReason: task.FailureRunnerExit}
 	want.Delegation.SkipSelfReview = true
 	want.Delegation.LocalDocuments = true
 	want.Delegation.LocalPlan = &task.LocalPlan{
@@ -977,5 +978,20 @@ func TestRoleSessionsAndPendingActionSurviveReload(t *testing.T) {
 	if reloaded.Planner != d.Planner || reloaded.Implementer != d.Implementer ||
 		reloaded.Action == nil || *reloaded.Action != *d.Action {
 		t.Fatalf("role sessions or pending action lost: %+v", reloaded)
+	}
+}
+
+func TestOldFailureOutcomeLoadsWithoutAReason(t *testing.T) {
+	s := Markdown{Dir: t.TempDir()}
+	old := "---\nrepo: a/b\nnumber: 3\nkind: issue\nstate: FAILED\nlast_outcome:\n  status: failed\n  summary: local details\n---\n"
+	if err := os.WriteFile(filepath.Join(s.Dir, "a-b-3.md"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := s.Get(ctx, task.Key{Repo: "a/b", Number: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := rec.LastOutcome; o == nil || o.Status != "failed" || o.Summary != "local details" || o.FailureReason != "" {
+		t.Fatalf("outcome = %+v, want the legacy outcome with no failure reason", o)
 	}
 }

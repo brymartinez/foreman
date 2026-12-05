@@ -39,10 +39,16 @@ func TestNotifiesEveryTransitionThatNeedsTheDeveloper(t *testing.T) {
 			}
 		}, []string{title + ": Needs your decision"}},
 		{"a dead runner is reaped", func(t *testing.T, f fixture) {
-			started(t, f, startReq(t))
-			if _, _, err := f.app.Status(context.Background()); err != nil {
-				t.Fatal(err)
+			key := started(t, f, startReq(t))
+			rec := f.store.recs[key]
+			rec.State = task.Implementing
+			rec.Delegation.Launch = nil
+			for range 2 {
+				if _, _, err := f.app.Status(context.Background()); err != nil {
+					t.Fatal(err)
+				}
 			}
+			assertFailureAlert(t, f, task.Implementing, task.FailureRunnerExit)
 		}, []string{title + ": Run failed"}},
 		{"the gate hands over a green PR once", func(t *testing.T, f fixture) {
 			reviewed(t, f)
@@ -105,7 +111,32 @@ func TestNotifyCarriesTheStateAndMarksCancelledRuns(t *testing.T) {
 		t.Fatalf("alerts = %+v, want one", f.notes.alerts)
 	}
 	got := f.notes.alerts[0]
-	if got.State != task.Failed || !got.Cancelled || got.Key != key || got.Label() != "Run cancelled" {
+	if got.State != task.Failed || !got.Cancelled || got.Key != key || got.Label() != "Run cancelled" || got.PreviousState != task.Planning {
 		t.Errorf("alert = %+v label %q, want a cancelled FAILED alert for %v", got, got.Label(), key)
+	}
+}
+
+func TestAgentReportedFailureKeepsTheSummaryLocal(t *testing.T) {
+	f := newFixture()
+	key := started(t, f, startReq(t))
+	const summary = "synthetic-secret found in /private/run/agent.log"
+	f.claude.turn = agent.Turn{Outcome: agent.Outcome{Status: agent.FailedRun, Summary: summary}}
+	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	assertFailureAlert(t, f, task.Planning, task.FailureAgentReported)
+	if got := f.store.recs[key].LastOutcome.Summary; got != summary {
+		t.Errorf("local summary = %q, want %q", got, summary)
+	}
+}
+
+func assertFailureAlert(t *testing.T, f fixture, before task.State, reason task.FailureReason) {
+	t.Helper()
+	if len(f.notes.alerts) != 1 {
+		t.Fatalf("alerts = %+v, want one", f.notes.alerts)
+	}
+	got := f.notes.alerts[0]
+	if got.State != task.Failed || got.Cancelled || got.PreviousState != before || got.FailureReason != reason {
+		t.Errorf("alert = %+v, want a failure during %s with reason %s", got, before, reason)
 	}
 }

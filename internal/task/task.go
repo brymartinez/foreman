@@ -481,11 +481,23 @@ func ShortSHA(sha string) string {
 	return sha
 }
 
+// FailureReason identifies a cause known to Foreman when a task stops.
+type FailureReason string
+
+const (
+	FailureRunnerLaunch  FailureReason = "runner_launch"
+	FailureLaunchLost    FailureReason = "launch_lost"
+	FailureRunnerExit    FailureReason = "runner_exit"
+	FailureFinalChecks   FailureReason = "final_checks"
+	FailureAgentReported FailureReason = "agent_reported"
+)
+
 // Outcome is the last thing an agent turn (or the runner) reported, kept for show.
 type Outcome struct {
-	Status  string
-	Summary string
-	At      time.Time
+	Status        string
+	Summary       string
+	At            time.Time
+	FailureReason FailureReason
 }
 
 // Question is the BLOCKED: Need decision payload. Agents return it as

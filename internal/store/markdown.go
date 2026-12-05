@@ -288,9 +288,10 @@ type reviewFM struct {
 }
 
 type outcomeFM struct {
-	Status  string    `yaml:"status"`
-	Summary string    `yaml:"summary"`
-	At      time.Time `yaml:"at"`
+	Status        string             `yaml:"status"`
+	Summary       string             `yaml:"summary"`
+	At            time.Time          `yaml:"at"`
+	FailureReason task.FailureReason `yaml:"failure_reason,omitempty"`
 }
 
 type usageFM struct {
@@ -535,7 +536,7 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 		rec.Reset = &task.ResetMark{At: r.At, PR: r.PR, PRURL: r.PRURL, Branch: r.Branch, PRState: r.PRState, Cleanup: r.Cleanup}
 	}
 	if o := fm.LastOutcome; o != nil {
-		rec.LastOutcome = &task.Outcome{Status: o.Status, Summary: o.Summary, At: o.At}
+		rec.LastOutcome = &task.Outcome{Status: o.Status, Summary: o.Summary, At: o.At, FailureReason: o.FailureReason}
 	}
 	rec.PlanningAdvice = fm.PlanningAdvice
 	rec.Calls = fm.Calls
@@ -647,7 +648,7 @@ func fromRecord(rec *task.Record) frontmatter {
 		fm.CI = &ciFM{State: c.State, Failing: c.Failing, CheckedAt: c.CheckedAt}
 	}
 	if o := rec.LastOutcome; o != nil {
-		fm.LastOutcome = &outcomeFM{Status: o.Status, Summary: o.Summary, At: o.At}
+		fm.LastOutcome = &outcomeFM{Status: o.Status, Summary: o.Summary, At: o.At, FailureReason: o.FailureReason}
 	}
 	fm.PlanningAdvice = rec.PlanningAdvice
 	fm.Calls = rec.Calls

@@ -338,10 +338,12 @@ type Runners interface {
 // Alert is one announcement to the developer: a task moved into a state that needs
 // them. URL is the PR when the task has one, else the issue, and may be empty.
 type Alert struct {
-	State     task.State
-	Cancelled bool // a FAILED run that was stopped rather than failing on its own
-	Key       task.Key
-	URL       string
+	State         task.State
+	Cancelled     bool // a FAILED run that was stopped rather than failing on its own
+	PreviousState task.State
+	FailureReason task.FailureReason
+	Key           task.Key
+	URL           string
 }
 
 // Label is the alert's human text.

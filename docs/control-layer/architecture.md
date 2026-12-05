@@ -1379,6 +1379,9 @@ the same commit. The commit message records why it changed.
 - **Alerts go to a Discord webhook** (`notifications.webhook_url`). The URL is a secret:
   foreman never prints it, and errors never contain it. Delivery
   errors go to `<log_dir>/notifications.log` and never change a task or an exit code.
+  An alert for a failed or cancelled run includes the previous workflow phase when
+  known and points to local details. Discord renders known failure reasons from
+  fixed text. The task record keeps the full outcome summary for local diagnosis.
   Native desktop notifications were dropped because they never reach a phone.
 
 ### Tooling

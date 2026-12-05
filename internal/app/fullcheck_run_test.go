@@ -271,6 +271,7 @@ func TestFinalChecksStopAfterTheBound(t *testing.T) {
 	if got.State != task.Failed || !strings.Contains(got.LastOutcome.Summary, "3 final checks") || len(f.claude.resumed) != 0 || openTurns(f) != 0 {
 		t.Fatalf("state %s outcome %+v resumed %d", got.State, got.LastOutcome, len(f.claude.resumed))
 	}
+	assertFailureAlert(t, f, rec.State, task.FailureFinalChecks)
 }
 
 func TestAPRReviewFixGetsAFinalCheckBeforeWaitingForCI(t *testing.T) {
