@@ -50,7 +50,7 @@ func (a App) respond(ctx context.Context, key task.Key, raw, expect string) (*ta
 			d.DeliveredAt = now
 			if answer == optionText(d.Question.Options[1]) {
 				d.Answer, d.AnsweredAt = answer, now
-				failTask(cur, "paused with the pending agent session and work saved", now)
+				failTask(cur, task.FailureSessionPaused, "paused with the pending agent session and work saved", now)
 				return cur, nil
 			}
 			action := cur.Delegation.Action

@@ -31,6 +31,8 @@ type meteredAgent struct {
 
 func planningCall(step string) bool { return step == agent.StepPlan || step == "plan_check" }
 
+var errTokenBudget = errors.New("token limit reached")
+
 func (a App) callContext(ctx context.Context, key task.Key, step string) (context.Context, context.CancelFunc, error) {
 	rec, err := a.Store.Get(ctx, key)
 	if err != nil {
@@ -40,7 +42,7 @@ func (a App) callContext(ctx context.Context, key task.Key, step string) (contex
 		return nil, nil, errors.New("task no longer exists")
 	}
 	if a.TaskTokenLimit > 0 && rec.Usage.Tokens() >= a.TaskTokenLimit {
-		return nil, nil, fmt.Errorf("task token limit reached (%d/%d); raise budgets.task_tokens to continue", rec.Usage.Tokens(), a.TaskTokenLimit)
+		return nil, nil, fmt.Errorf("task %w (%d/%d); raise budgets.task_tokens to continue", errTokenBudget, rec.Usage.Tokens(), a.TaskTokenLimit)
 	}
 	if planningCall(step) && a.PlanningTokenLimit > 0 {
 		var tokens int64
@@ -50,7 +52,7 @@ func (a App) callContext(ctx context.Context, key task.Key, step string) (contex
 			}
 		}
 		if tokens >= a.PlanningTokenLimit {
-			return nil, nil, fmt.Errorf("planning token limit reached (%d/%d); raise budgets.planning_tokens to continue", tokens, a.PlanningTokenLimit)
+			return nil, nil, fmt.Errorf("planning %w (%d/%d); raise budgets.planning_tokens to continue", errTokenBudget, tokens, a.PlanningTokenLimit)
 		}
 	}
 	if a.CallTimeout > 0 {

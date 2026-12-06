@@ -485,11 +485,27 @@ func ShortSHA(sha string) string {
 type FailureReason string
 
 const (
-	FailureRunnerLaunch  FailureReason = "runner_launch"
-	FailureLaunchLost    FailureReason = "launch_lost"
-	FailureRunnerExit    FailureReason = "runner_exit"
-	FailureFinalChecks   FailureReason = "final_checks"
-	FailureAgentReported FailureReason = "agent_reported"
+	FailureRunnerLaunch   FailureReason = "runner_launch"
+	FailureLaunchLost     FailureReason = "launch_lost"
+	FailureRunnerExit     FailureReason = "runner_exit"
+	FailureFinalChecks    FailureReason = "final_checks"
+	FailureAgentReported  FailureReason = "agent_reported"
+	FailureAgentTurn      FailureReason = "agent_turn"
+	FailureTimeout        FailureReason = "timeout"
+	FailureQuota          FailureReason = "quota"
+	FailureProviderSetup  FailureReason = "provider_setup"
+	FailureTokenBudget    FailureReason = "token_budget"
+	FailureValidation     FailureReason = "validation"
+	FailurePlanSources    FailureReason = "plan_sources"
+	FailurePlanDocuments  FailureReason = "plan_documents"
+	FailurePlanPost       FailureReason = "plan_post"
+	FailureConflictCheck  FailureReason = "conflict_check"
+	FailurePRDescription  FailureReason = "pr_description"
+	FailurePRLookup       FailureReason = "pr_lookup"
+	FailurePRVerification FailureReason = "pr_verification"
+	FailurePRPublication  FailureReason = "pr_publication"
+	FailureMaintainerStop FailureReason = "maintainer_stop"
+	FailureSessionPaused  FailureReason = "session_paused"
 )
 
 // Outcome is the last thing an agent turn (or the runner) reported, kept for show.

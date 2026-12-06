@@ -130,6 +130,36 @@ func TestAgentReportedFailureKeepsTheSummaryLocal(t *testing.T) {
 	}
 }
 
+func TestNotifyExplainsFailedTurns(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want task.FailureReason
+	}{
+		{"call timed out", fmt.Errorf("private provider output: %w", context.DeadlineExceeded), task.FailureTimeout},
+		{"quota exhausted", quotaUnavailable{Agent: task.Claude, Status: QuotaExhausted}, task.FailureQuota},
+		{"provider not set up", quotaUnavailable{Agent: task.Claude, Status: QuotaNotSetUp}, task.FailureProviderSetup},
+		{"failed validation", nil, task.FailureValidation},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture()
+			key := started(t, f, startReq(t))
+			f.claude.err = tt.err
+			if tt.err == nil {
+				f.claude.turn = agent.Turn{Outcome: agent.Outcome{
+					Status: agent.FailedRun, Summary: "A private command failed",
+					Validation: []agent.Check{{Command: "private command", Passed: false}},
+				}}
+			}
+			if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			assertFailureAlert(t, f, task.Planning, tt.want)
+		})
+	}
+}
+
 func assertFailureAlert(t *testing.T, f fixture, before task.State, reason task.FailureReason) {
 	t.Helper()
 	if len(f.notes.alerts) != 1 {

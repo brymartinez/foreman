@@ -359,8 +359,28 @@ func (a App) finishTurn(ctx, final context.Context, key task.Key, during string,
 	}))
 }
 
-// failTask ends a task as FAILED with the reason the developer sees.
-func failTask(rec *task.Record, summary string, now time.Time) {
+func turnFailureReason(err error) task.FailureReason {
+	var quota quotaUnavailable
+	var validation *agent.CheckpointValidationError
+	switch {
+	case errors.As(err, &quota):
+		if quota.Status == QuotaNotSetUp {
+			return task.FailureProviderSetup
+		}
+		return task.FailureQuota
+	case errors.Is(err, errTokenBudget):
+		return task.FailureTokenBudget
+	case errors.Is(err, context.DeadlineExceeded):
+		return task.FailureTimeout
+	case errors.As(err, &validation):
+		return task.FailureValidation
+	default:
+		return task.FailureAgentTurn
+	}
+}
+
+// failTask records a reason for Discord and a detailed summary for the local record.
+func failTask(rec *task.Record, reason task.FailureReason, summary string, now time.Time) {
 	rec.State = task.Failed
-	rec.LastOutcome = &task.Outcome{Status: "failed", Summary: summary, At: now}
+	rec.LastOutcome = &task.Outcome{Status: "failed", Summary: summary, At: now, FailureReason: reason}
 }

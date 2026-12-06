@@ -47,7 +47,7 @@ func (r *taskRun) restorePlanDraft() (bool, step, error) {
 	current, err := r.a.readIssuePlan(r.ctx, r.rec)
 	if err != nil {
 		rec, saveErr := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
-			failTask(cur, fmt.Sprintf("reading saved planning sources failed: %v", err), r.a.Now())
+			failTask(cur, task.FailurePlanSources, fmt.Sprintf("reading saved planning sources failed: %v", err), r.a.Now())
 		}))
 		r.rec = rec
 		return true, stepDone, saveErr
@@ -64,7 +64,7 @@ func (r *taskRun) restorePlanDraft() (bool, step, error) {
 			still, err := r.a.stillPlanComment(r.ctx, r.rec.Key, doc, id)
 			if err != nil {
 				r.rec, err = r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
-					failTask(cur, "reading saved plan comment: "+err.Error(), r.a.Now())
+					failTask(cur, task.FailurePlanSources, "reading saved plan comment: "+err.Error(), r.a.Now())
 				}))
 				return true, stepDone, err
 			}

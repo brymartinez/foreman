@@ -43,7 +43,9 @@ func (r *taskRun) openPR() (step, error) {
 		return stepDone, err
 	}
 	if _, _, textErr := a.reviewDescription(r.ctx, r.rec); textErr != nil {
-		rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) { failTask(cur, textErr.Error(), a.Now()) }))
+		rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+			failTask(cur, task.FailurePRDescription, textErr.Error(), a.Now())
+		}))
 		r.rec = rec
 		return stepDone, err
 	}
@@ -53,7 +55,7 @@ func (r *taskRun) openPR() (step, error) {
 		pr, checkErr := a.checkOpenedPR(r.ctx, r.rec, agent.Outcome{PRNumber: found.Key.Number})
 		r.rec, err = a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
 			if checkErr != nil {
-				failTask(cur, checkErr.Error(), a.Now())
+				failTask(cur, task.FailurePRVerification, checkErr.Error(), a.Now())
 				return
 			}
 			fmt.Fprintf(r.log, "foreman: PR #%d already has the reviewed commit and description; adopting it\n", pr.Key.Number)
@@ -64,7 +66,7 @@ func (r *taskRun) openPR() (step, error) {
 	}
 	if err != nil {
 		r.rec, err = a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
-			failTask(cur, fmt.Sprintf("look up an open PR for %s: %v", d.Branch, err), a.Now())
+			failTask(cur, task.FailurePRLookup, fmt.Sprintf("look up an open PR for %s: %v", d.Branch, err), a.Now())
 		}))
 		return stepDone, err
 	}
@@ -78,7 +80,7 @@ func (r *taskRun) openPR() (step, error) {
 		pr, publishErr := r.publishReviewedPR(bodyFile)
 		r.rec, err = a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
 			if publishErr != nil {
-				failTask(cur, publishErr.Error(), a.Now())
+				failTask(cur, task.FailurePRPublication, publishErr.Error(), a.Now())
 				return
 			}
 			adoptOpenedPR(cur, pr, a.Now())
