@@ -995,3 +995,22 @@ func TestOldFailureOutcomeLoadsWithoutAReason(t *testing.T) {
 		t.Fatalf("outcome = %+v, want the legacy outcome with no failure reason", o)
 	}
 }
+
+func TestQuotaPauseSurvivesReload(t *testing.T) {
+	s := Markdown{Dir: t.TempDir()}
+	want := delegated()
+	want.State = task.Paused
+	want.LastOutcome = &task.Outcome{Status: "quota_paused", QuotaPause: &task.QuotaPause{
+		Stage: task.AdversarialReviewing, RetryAt: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC),
+	}}
+	if err := s.Save(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(ctx, want.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != task.Paused || !reflect.DeepEqual(got.LastOutcome.QuotaPause, want.LastOutcome.QuotaPause) {
+		t.Fatalf("quota pause changed after reload: %s %+v", got.State, got.LastOutcome)
+	}
+}

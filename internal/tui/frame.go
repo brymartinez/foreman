@@ -368,6 +368,9 @@ func taskPane(m Model, width, body int) pane {
 			lines = append(lines, "  branch "+rec.Delegation.Branch)
 		}
 		q := pendingQuestion(rec)
+		if rec.State == task.Paused && rec.LastOutcome != nil && rec.LastOutcome.QuotaPause != nil {
+			q = "retry after " + rec.LastOutcome.QuotaPause.RetryAt.Local().Format("Jan 2, 15:04 MST")
+		}
 		if len(rows) > 2 {
 			left := body - len(lines)
 			if q != "" {
@@ -892,7 +895,7 @@ func highlight(line, word, color string) string {
 
 func taskColor(state task.State) string {
 	switch state {
-	case task.NeedsDecision, task.ReadyForHuman, task.Reviewed:
+	case task.NeedsDecision, task.ReadyForHuman, task.Reviewed, task.Paused:
 		return yellow
 	case task.Failed:
 		return red

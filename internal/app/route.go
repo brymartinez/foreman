@@ -41,9 +41,6 @@ func (a App) Route(ctx context.Context, _ RouteRequest) (Decision, error) {
 			ReasoningEffort:     a.Models.Implementation.ReasoningEffort,
 			PlanReasoningEffort: a.Models.Planning.ReasoningEffort,
 		}
-		if err := a.checkQuota(ctx, p.Agent, nil); err != nil {
-			return Decision{Wait: err.Error(), Reason: "configured implementation provider unavailable"}, nil
-		}
 		return Decision{Profile: &p, Reason: "configured stage models"}, nil
 	}
 	if a.RoutingErr != nil {
@@ -54,8 +51,5 @@ func (a App) Route(ctx context.Context, _ RouteRequest) (Decision, error) {
 		return Decision{}, ErrRoutingOff
 	}
 	p := cfg.Resolve(cfg.Default, a.RoutingDefaults)
-	if err := a.checkQuota(ctx, p.Agent, nil); err != nil {
-		return Decision{Wait: err.Error(), Reason: "default profile unavailable"}, nil
-	}
 	return Decision{Profile: &p, Reason: "configured default profile"}, nil
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/brymartinez/foreman/internal/task"
 )
@@ -195,6 +196,9 @@ func (c Codex) exec(ctx context.Context, in StartInput, schema []byte, baseArgs 
 	<-done
 
 	session := task.Session{Agent: task.Codex, ID: events.threadID}
+	if events.quota != nil {
+		return session, nil, events.usage, events.quota
+	}
 	if events.threadID == "" {
 		return task.Session{}, nil, events.usage, fmt.Errorf("codex never started a thread (%v): %w", runErr, ErrNoSession)
 	}
@@ -210,6 +214,7 @@ type codexEvents struct {
 	onSession func(string)
 	threadID  string
 	lastError string
+	quota     *QuotaError
 	usage     task.Usage
 }
 
@@ -247,7 +252,7 @@ func (e *codexEvents) consume(r io.Reader) {
 				e.onSession(ev.ThreadID)
 			}
 		case "error":
-			e.lastError = ev.Message
+			e.recordError(ev.Message)
 		case "item.completed":
 			if ev.Item != nil && ev.Item.Type != "" && !codexNonToolItems[ev.Item.Type] {
 				if e.usage.ToolCalls == nil {
@@ -257,9 +262,10 @@ func (e *codexEvents) consume(r io.Reader) {
 			}
 		case "turn.failed":
 			if ev.Error != nil {
-				e.lastError = ev.Error.Message
+				e.recordError(ev.Error.Message)
 			}
 		case "turn.completed":
+			e.quota = nil
 			var done struct {
 				Usage struct {
 					InputTokens           int64 `json:"input_tokens"`
@@ -279,4 +285,11 @@ func (e *codexEvents) consume(r io.Reader) {
 		}
 	}
 	_, _ = io.Copy(io.Discard, r)
+}
+
+func (e *codexEvents) recordError(message string) {
+	e.lastError = message
+	if quota := codexQuotaError(message, time.Now()); quota != nil && (e.quota == nil || !quota.ResetAt.IsZero()) {
+		e.quota = quota
+	}
 }

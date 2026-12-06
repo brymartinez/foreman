@@ -87,9 +87,6 @@ func (a App) callRole(ctx context.Context, rec *task.Record, adapter AgentAdapte
 	if rec.Delegation.Action.Started && session.ID == "" {
 		return agent.Turn{}, missingRoleSession{role}
 	}
-	if err := a.checkQuota(ctx, adapter.Name(), in.Log); err != nil {
-		return agent.Turn{}, err
-	}
 	if a.metered {
 		_, cancel, err := a.callContext(ctx, rec.Key, in.Step)
 		if err != nil {

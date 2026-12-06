@@ -153,7 +153,7 @@ type wait struct {
 }
 
 // autoWaiting marks an issue routing held back. It stays tried until the next
-// GitHub refresh, so quota-axi is asked at most once per refresh.
+// GitHub refresh.
 func (m *Model) autoWaiting(key task.Key, reason string, sel agent.Selection) {
 	if m.waiting == nil {
 		m.waiting = map[task.Key]wait{}

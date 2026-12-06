@@ -111,8 +111,6 @@ type App struct {
 	Diagnoser         Diagnoser
 	Learning          bool
 	LearningBudgetUSD float64
-	// Quota may be nil, which makes every agent's quota unknown.
-	Quota QuotaChecker
 	// Accounts and RemoteAuth pin each task to a GitHub account. A nil Accounts turns
 	// the pin and its checks off.
 	Accounts   AccountProvider

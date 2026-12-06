@@ -207,40 +207,22 @@ func TestManualStartReleasesReservationOnEarlyExit(t *testing.T) {
 }
 
 func TestQueuedReservationOwnedThroughRouteAndStart(t *testing.T) {
-	for _, wait := range []bool{true, false} {
-		t.Run(fmt.Sprintf("wait=%v", wait), func(t *testing.T) {
-			ctx := context.Background()
-			f, unbound, triage := queuedFixture(t)
-			if err := triage.Save(unbound, "Implement in https://github.com/testorg/example."); err != nil {
-				t.Fatal(err)
-			}
-			slots := &fixtureSlots{store: f.store}
-			f.app.Slots, f.app.MaxConcurrent = slots, 1
-			if wait {
-				f.app.Routing = starterRouting(t)
-				f.app.Quota = fakeQuota{q: map[task.Agent]Quota{task.Claude: {Status: QuotaExhausted}}}
-			}
-			ws := &fakeWorkspace{}
-			f.app.Workspace = ws
-			if warns := f.app.startQueued(ctx, []WorkspaceQueued{{Key: unbound}}); len(warns) != 0 {
-				t.Fatal(warns)
-			}
-			if slots.registrations != 1 || len(slots.held) != 0 {
-				t.Errorf("queued start: registered %d, still held %d", slots.registrations, len(slots.held))
-			}
-			if wait {
-				if len(ws.acks) != 0 || !strings.Contains(ws.blocked[unbound], "quota exhausted") || len(f.runners.spawned) != 0 {
-					t.Fatalf("route wait: acked %d, blocked %q, spawned %d", len(ws.acks), ws.blocked[unbound], len(f.runners.spawned))
-				}
-				slot, err := f.app.ReserveSlot(ctx, task.Key{Repo: f.gh.repo.Repo, Number: 9})
-				if err != nil {
-					t.Fatal(err)
-				}
-				slot.Release()
-			} else if len(ws.acks) != 1 || len(f.runners.spawned) != 1 {
-				t.Fatalf("queued start: acked %d, spawned %d", len(ws.acks), len(f.runners.spawned))
-			}
-		})
+	ctx := context.Background()
+	f, unbound, triage := queuedFixture(t)
+	if err := triage.Save(unbound, "Implement in https://github.com/testorg/example."); err != nil {
+		t.Fatal(err)
+	}
+	slots := &fixtureSlots{store: f.store}
+	f.app.Slots, f.app.MaxConcurrent = slots, 1
+	f.app.Routing = starterRouting(t)
+	ws := &fakeWorkspace{}
+	f.app.Workspace = ws
+	if warns := f.app.startQueued(ctx, []WorkspaceQueued{{Key: unbound}}); len(warns) != 0 {
+		t.Fatal(warns)
+	}
+	if slots.registrations != 1 || len(slots.held) != 0 || len(ws.acks) != 1 || len(f.runners.spawned) != 1 {
+		t.Fatalf("queued start: registered %d, still held %d, acked %d, spawned %d",
+			slots.registrations, len(slots.held), len(ws.acks), len(f.runners.spawned))
 	}
 }
 

@@ -22,7 +22,6 @@ import (
 	"github.com/brymartinez/foreman/internal/knowledge"
 	"github.com/brymartinez/foreman/internal/logs"
 	"github.com/brymartinez/foreman/internal/notifications"
-	"github.com/brymartinez/foreman/internal/quota"
 	"github.com/brymartinez/foreman/internal/runner"
 	"github.com/brymartinez/foreman/internal/stages"
 	"github.com/brymartinez/foreman/internal/startslots"
@@ -143,7 +142,6 @@ func run(argv []string) int {
 		Evaluator:            agent.Evaluators{Claude: claude, Codex: codex},
 		Learning:             cfg.Learning.Enabled,
 		LearningBudgetUSD:    cfg.Learning.BudgetUSD,
-		Quota:                quota.Axi{Command: "quota-axi", Exec: agent.RunCommand},
 		Runners:              runner.Processes{LogDir: cfg.LogDir},
 		Stages:               stages.Files{GlobalDir: cfg.StagesDir},
 		WorktreesDir:         cfg.WorktreesDir,

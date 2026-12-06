@@ -87,9 +87,6 @@ func (a App) Learn(ctx context.Context, key task.Key, log io.Writer) error {
 	if in.Agent == "" {
 		in.Agent = task.Claude
 	}
-	if err := a.checkQuota(ctx, in.Agent, log); err != nil {
-		return err
-	}
 	out, err := a.Evaluator.Evaluate(ctx, in)
 	if err != nil {
 		return fmt.Errorf("evaluate %s#%d: %w", rec.Repo, rec.Number, err)
@@ -288,7 +285,7 @@ func (a App) startLearners(recs []*task.Record) {
 	}
 	started := map[task.Repo]bool{}
 	for _, r := range recs {
-		if r.State.Active() || started[r.Repo] {
+		if r.State.Active() || r.State == task.Paused || started[r.Repo] {
 			continue
 		}
 		if due, err := a.LearningDue(r); err != nil || !due || a.holdLearning(r) || a.Knowledge.Busy(string(r.Repo)) {

@@ -26,8 +26,6 @@ an issue you started.
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`) and/or
   [Codex](https://github.com/openai/codex) (`codex`), both logged in. Each agent reviews
   the other's work, so install both for the review loop.
-- Optional: [`quota-axi`](https://github.com/kunchenguid/quota-axi) on `PATH`, so
-  Foreman can avoid providers that have run out of quota.
 
 ## Install
 
@@ -407,8 +405,7 @@ Foreman never reads or changes those files.
   branch counts.
 - A GitHub issue PR body includes `Closes #N`; a local issue PR carries its ID in the title and never its source link or notes.
   A review always ends in foreman's JSON format. Stage targets come from `models` in
-  `config.yaml`; no agent chooses a provider or model. Quota checks can pause work but
-  cannot skip a review. Automatic learning and diagnostic calls do not run in a task.
+  `config.yaml`; no agent chooses a provider or model. Provider quota exhaustion pauses work and keeps the pending review. Automatic learning and diagnostic calls do not run in a task.
   Otherwise the text is passed through as written.
 
 ## Cleaning up worktrees
@@ -444,7 +441,7 @@ or becomes ready for review. Each post names the alert, the task
 (`owner/repo#N`) and its state, and links the PR, or the issue when there is no PR yet.
 Failure and cancellation alerts include the workflow phase when known and point to
 the local task details and run log. The alert describes the known cause, such as a
-timeout, an exhausted quota, a failed validation check, or a problem publishing the PR.
+timeout, a failed validation check, or a problem publishing the PR.
 Raw errors and agent summaries stay in Foreman.
 Set the webhook URL in `notifications.webhook_url` (see Configuration). The URL is a
 secret: keep the config file `chmod 600`. Foreman warns when the URL is missing or the
@@ -460,10 +457,15 @@ and, once all are answered, resumes the current stage's session when one exists.
 If the session is unavailable, the replacement gets the checked plan, answered
 decisions, and outstanding findings. The answer also appears in the PR description.
 
-Foreman checks provider quota before each role call. Exhaustion pauses the role and
-preserves its session and work. Quota never skips a review. Set `skip_self_review: true`
-in `config.yaml` to send new tasks directly to adversarial review for their first
-review. Adversarial review remains required. A task keeps the setting it started
+When Claude or Codex reports that its usage limit is exhausted, Foreman saves the
+task as `PAUSED` with its pending action, session, and worktree. The dashboard or
+`foreman status` retries it on the next refresh after the reported reset time.
+If the reset time is missing, unrecognized, or already past, Foreman waits 30
+minutes before trying again. A paused task frees its concurrency slot and needs a
+free slot to resume. The task resumes with the same provider and model.
+
+Set `skip_self_review: true` in `config.yaml` to send new tasks directly to
+adversarial review for their first review. Adversarial review remains required. A task keeps the setting it started
 with, including on restart. Both reviewers inspect the verified fix range
 on follow-ups. Each new set of findings starts a fresh correction session with the
 checked plan and the findings for that round. If the correction is interrupted or
@@ -823,6 +825,5 @@ automatic starts until both sources refresh successfully.
 The configured stage targets choose the providers and models for new tasks. Foreman
 uses the implementation target for code changes and self-review, the planning target
 for planning, and the adversarial-review target for the independent review. Each
-stage defaults to `reasoning_effort: medium` for Claude and Codex. Quota
-checks can pause a role but cannot switch its provider or waive review. The resolved
+stage defaults to `reasoning_effort: medium` for Claude and Codex. A quota pause preserves the pending role and its provider. The resolved
 targets stay with the task across retries and config edits.

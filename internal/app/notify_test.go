@@ -137,8 +137,7 @@ func TestNotifyExplainsFailedTurns(t *testing.T) {
 		want task.FailureReason
 	}{
 		{"call timed out", fmt.Errorf("private provider output: %w", context.DeadlineExceeded), task.FailureTimeout},
-		{"quota exhausted", quotaUnavailable{Agent: task.Claude, Status: QuotaExhausted}, task.FailureQuota},
-		{"provider not set up", quotaUnavailable{Agent: task.Claude, Status: QuotaNotSetUp}, task.FailureProviderSetup},
+		{"provider not set up", agent.ErrUnavailable, task.FailureProviderSetup},
 		{"failed validation", nil, task.FailureValidation},
 	}
 	for _, tt := range tests {

@@ -333,6 +333,12 @@ func finishesChange(s agent.Status) bool { return s == agent.PROpened || s == ag
 // turn's usage always counts.
 func (a App) finishTurn(ctx, final context.Context, key task.Key, during string, res turnResult, apply func(cur *task.Record), log io.Writer) (*task.Record, error) {
 	return a.update(final, key, existing(func(cur *task.Record) {
+		if ctx.Err() == nil && pauseForQuota(cur, res.err, a.Now()) {
+			if !a.metered {
+				addUsage(&cur.Usage, res.turn.Usage)
+			}
+			return
+		}
 		completed := cur.Delegation.Action
 		apply(cur)
 		var missing missingRoleSession
@@ -360,14 +366,10 @@ func (a App) finishTurn(ctx, final context.Context, key task.Key, during string,
 }
 
 func turnFailureReason(err error) task.FailureReason {
-	var quota quotaUnavailable
 	var validation *agent.CheckpointValidationError
 	switch {
-	case errors.As(err, &quota):
-		if quota.Status == QuotaNotSetUp {
-			return task.FailureProviderSetup
-		}
-		return task.FailureQuota
+	case errors.Is(err, agent.ErrUnavailable):
+		return task.FailureProviderSetup
 	case errors.Is(err, errTokenBudget):
 		return task.FailureTokenBudget
 	case errors.Is(err, context.DeadlineExceeded):

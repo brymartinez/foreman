@@ -115,7 +115,7 @@ func TestActiveStatesAreTheStages(t *testing.T) {
 			t.Errorf("%s is not active", s)
 		}
 	}
-	for _, s := range []State{Discovered, NeedsDecision, ReadyForHuman, Reviewed, Done, Failed, PRClosed, LegacyWorking, LegacyReviewing} {
+	for _, s := range []State{Discovered, NeedsDecision, ReadyForHuman, Reviewed, Done, Failed, Paused, PRClosed, LegacyWorking, LegacyReviewing} {
 		if s.Active() {
 			t.Errorf("%s is active", s)
 		}

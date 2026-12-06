@@ -85,7 +85,7 @@ func (a App) applyAnswer(ctx context.Context, ans WorkspaceAnswer) error {
 }
 
 // startQueued starts queued tasks, oldest first, under the rules auto mode uses:
-// confirmed triage, one repository, routing and quota, the concurrency limit, and
+// confirmed triage, one repository, routing, the concurrency limit, and
 // the branch proposal. Auto mode itself need not be on. A task that cannot start
 // keeps its Queue box and shows why.
 func (a App) startQueued(ctx context.Context, queued []WorkspaceQueued) []error {

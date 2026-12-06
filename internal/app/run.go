@@ -84,11 +84,6 @@ func (a App) RunTask(ctx context.Context, key task.Key, pid int, token string, l
 	}
 
 	if rec.Delegation.ConflictPending {
-		err = a.checkQuota(ctx, rec.Delegation.Implementer.Agent, log)
-		if err != nil {
-			_, saveErr := a.update(final, key, existing(func(cur *task.Record) { deferConflictRepair(cur, err, a.Now()) }))
-			return saveErr
-		}
 		// The gate found the handed-over PR conflicting with its base. A repair
 		// that worked leaves a new head to review; anything else is the developer's.
 		if rec, err = a.repairConflict(ctx, final, rec, log); err != nil || !rec.State.Reviewing() {
@@ -126,6 +121,9 @@ func (a App) RunTask(ctx context.Context, key task.Key, pid int, token string, l
 		forcePlan: rec.Delegation.PR != 0 && !rec.PlanPosted()}
 	if err := r.loop(firstStep(rec, len(feedback))); err != nil {
 		return err
+	}
+	if r.rec.State == task.Paused {
+		return nil
 	}
 	a.recordOutcome(r.rec, log)
 	a.learnAfterRun(r.rec, log)
@@ -256,25 +254,6 @@ func (r *taskRun) loop(next step) error {
 // scopeBoundary re-reads triage before every stage. A changed scope invalidates
 // prior plan and code reviews. A missing or unreadable scope stops the run.
 func (r *taskRun) scopeBoundary(next step) (step, bool, error) {
-	// Adversarial review and metadata-only handover have their own prerequisites.
-	needsImplementer := next != stepHandover && next != stepPickUpReview && next != stepOpenPR &&
-		!(next == stepFinalCheck && r.rec.LocalReview() && r.rec.FullResult.BaselineFor(r.rec.Delegation.LocalHead)) &&
-		!(next == stepReview && r.rec.NextReview() == task.CompetingReview)
-	if needsImplementer {
-		models := r.a.modelPolicy(r.rec.Delegation)
-		agent := models.Implementation.Agent
-		if r.a.needsPlan(r.rec) || r.forcePlan && !r.rec.PlanPosted() {
-			agent = models.Planning.Agent
-		}
-		if quotaErr := r.a.checkQuota(r.ctx, agent, r.log); quotaErr != nil {
-			saved, err := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
-				failTask(cur, turnFailureReason(quotaErr), quotaErr.Error(), r.a.Now())
-			}))
-			r.rec = saved
-			return stepDone, true, err
-		}
-	}
-
 	scope, err := r.a.readRunScope(r.ctx, r.rec)
 	if err != nil {
 		rec, saveErr := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
@@ -586,6 +565,12 @@ func (r *taskRun) review() (step, error) {
 	if rec, err = a.update(r.final, rec.Key, existing(func(cur *task.Record) {
 		if kind == task.CompetingReview {
 			cur.Delegation.Reviewer = reviewer
+		}
+		if r.ctx.Err() == nil && pauseForQuota(cur, reviewErr, a.Now()) {
+			if !a.metered {
+				addUsage(&cur.Usage, review.Usage)
+			}
+			return
 		}
 		applyReview(cur, kind, reviewer, review, reviewErr, a.Now())
 		if reviewErr == nil {

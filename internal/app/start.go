@@ -139,8 +139,6 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 		if existing.Delegation.Implementer.Agent != "" && existing.Delegation.Implementer.Agent != req.Agent {
 			return nil, fmt.Errorf("this task retains its %s implementer", existing.Delegation.Implementer.Agent)
 		}
-	} else if err := quotaError(req.Agent, a.readQuotas(ctx, nil)); err != nil {
-		return nil, err
 	}
 	if req.ContextFile != "" {
 		if _, err := os.Stat(req.ContextFile); err != nil {
@@ -636,6 +634,8 @@ func (a App) startableBy(rec *task.Record, owner string) error {
 			return fmt.Errorf("%s is already starting", ref)
 		}
 		return nil
+	case task.Paused:
+		return fmt.Errorf("%s is paused for provider quota; refresh to resume when it is due", ref)
 	case task.NeedsDecision:
 		return fmt.Errorf("%s is waiting for your decision; answer it from the dashboard's delegated work", ref)
 	case task.Reviewed:
