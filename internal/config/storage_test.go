@@ -205,9 +205,8 @@ func TestObsidianVaultExpandsTheHomeDirectory(t *testing.T) {
 
 func TestBackendDefaultsToSQLiteForAMarkdownWorkspaceNotYetMigrated(t *testing.T) {
 	for name, file := range map[string][2]string{
-		"task":      {"tasks/o-r-1.md", "---\nrepo: o/r\n---\n"},
-		"triage":    {"triage/github/o/r/1.md", "decisions\n"},
-		"knowledge": {"knowledge/o/r/knowledge.md", "learned\n"},
+		"task":   {"tasks/o-r-1.md", "---\nrepo: o/r\n---\n"},
+		"triage": {"triage/github/o/r/1.md", "decisions\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := storageHome(t, "")
@@ -223,6 +222,21 @@ func TestBackendDefaultsToSQLiteForAMarkdownWorkspaceNotYetMigrated(t *testing.T
 				t.Fatalf("backend = %q, err = %v", cfg.Storage.Backend, err)
 			}
 		})
+	}
+}
+
+func TestLegacyKnowledgeAloneDoesNotForceSQLite(t *testing.T) {
+	home := storageHome(t, "")
+	path := filepath.Join(home, ".local/share/foreman/knowledge/o/r/knowledge.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("legacy knowledge\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load()
+	if err != nil || cfg.Storage.Backend != BackendNotion {
+		t.Fatalf("backend = %q, err = %v", cfg.Storage.Backend, err)
 	}
 }
 

@@ -12,20 +12,17 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
-
-	"github.com/brymartinez/foreman/internal/knowledge"
 )
 
 // Legacy names the directories earlier versions kept state in.
 type Legacy struct {
-	TasksDir     string
-	TriageDir    string
-	KnowledgeDir string
+	TasksDir  string
+	TriageDir string
 }
 
 // MigrationReport says what an upgrade did, for the one-line notice at startup.
 type MigrationReport struct {
-	Tasks, Triage, Repositories int
+	Tasks, Triage int
 	// LinearRemoved counts the Linear task and triage records deleted without import.
 	LinearRemoved int
 	// Ran is false when the database was already migrated.
@@ -40,11 +37,7 @@ func HasLegacy(l Legacy) bool {
 		return true
 	}
 	triage, err := readLegacyTriage(l.TriageDir)
-	if err != nil || len(triage) > 0 {
-		return true
-	}
-	repos, err := knowledge.LegacyRepos(l.KnowledgeDir)
-	return err != nil || len(repos) > 0
+	return err != nil || len(triage) > 0
 }
 
 const (
@@ -63,8 +56,8 @@ func (e ErrRunnersActive) Error() string {
 	return fmt.Sprintf("upgrading to the SQLite store needs every runner stopped, but %s still running; wait for them to finish or cancel them from the dashboard of the previous version, then start foreman again", strings.Join(e.Tasks, ", "))
 }
 
-// MigrateLegacy copies the Markdown task files, confirmed triage records, and
-// knowledge directories into db, then retires the originals. It is safe to run
+// MigrateLegacy copies the Markdown task files and confirmed triage records into
+// db, then retires the originals. Knowledge the files kept is not carried over. It is safe to run
 // again after any interruption and does nothing once an upgrade finished.
 //
 // The copy is one transaction. It is validated by reading every row back and
@@ -239,10 +232,6 @@ func importLegacy(db *sql.DB, l Legacy, rep *MigrationReport) error {
 	if err != nil {
 		return err
 	}
-	repos, err := knowledge.LegacyRepos(l.KnowledgeDir)
-	if err != nil {
-		return err
-	}
 
 	tx, err := db.Begin()
 	if err != nil {
@@ -288,19 +277,6 @@ func importLegacy(db *sql.DB, l Legacy, rep *MigrationReport) error {
 			rep.Triage++
 		}
 	}
-	snaps := map[string]knowledge.Snapshot{}
-	for _, repo := range repos {
-		snap, attempts, err := knowledge.ReadLegacy(l.KnowledgeDir, repo)
-		if err != nil {
-			return err
-		}
-		if err := knowledge.WriteSnapshot(tx, snap, attempts); err != nil {
-			return err
-		}
-		snaps[repo] = snap
-		rep.Repositories++
-	}
-
 	// Validate the copy against its source before committing it.
 	for id, want := range imported {
 		var got string
@@ -315,15 +291,6 @@ func importLegacy(db *sql.DB, l Legacy, rep *MigrationReport) error {
 		var got string
 		if err := tx.QueryRow(`SELECT decisions FROM triage WHERE id = ?`, t.id).Scan(&got); err != nil || got != t.text {
 			return fmt.Errorf("validate import: triage %s did not copy exactly", t.id)
-		}
-	}
-	for repo, want := range snaps {
-		got, err := knowledge.ReadSnapshot(tx, repo)
-		if err != nil {
-			return err
-		}
-		if !knowledge.SameSnapshot(got, want) {
-			return fmt.Errorf("validate import: knowledge of %s did not copy exactly", repo)
 		}
 	}
 	if _, err := tx.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, metaImport, time.Now().UTC().Format(time.RFC3339)); err != nil {

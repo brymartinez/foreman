@@ -249,6 +249,7 @@ func correctionPrompt(b TaskBrief) string {
 	}
 	if b.ReviewLimitReached {
 		s.WriteString(SelfReviewLimitInstruction)
+		knowledgeSection(&s, b.Knowledge)
 	}
 	s.WriteString("\n")
 	for _, d := range answeredDecisions(b.CorrectionAnswers) {

@@ -59,7 +59,7 @@ func TestGateRefusesAnUnmovedWorkspaceForEachKindOfWork(t *testing.T) {
 		"task":        `INSERT INTO tasks (id, source, repo, number, external_id, state, title, document, updated_at) VALUES ('a/b#1','github','a/b',1,'1','x','t','{}','x')`,
 		"local issue": `INSERT INTO local_issues (id, title, status, created_at, updated_at) VALUES ('L-1','t','open','x','x')`,
 		"triage":      `INSERT INTO triage (id, decisions, confirmed_at) VALUES ('a/b#1','x','x')`,
-		"learnings":   `INSERT INTO learnings (repo, data) VALUES ('a/b','{}')`,
+		"knowledge":   `INSERT INTO knowledge_events (repo, id, type, at, data) VALUES ('a/b','event','outcome','x','{}')`,
 	} {
 		d := openDB(t)
 		if _, err := d.Exec(stmt); err != nil {

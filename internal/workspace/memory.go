@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/brymartinez/foreman/internal/knowledge"
 )
 
 // Memory is an in-process Backend. Tests use it for the sync service, and it
@@ -16,7 +18,7 @@ type Memory struct {
 	mu      sync.Mutex
 	Now     func() time.Time
 	tasks   []*TaskEntry
-	know    map[string]*KnowledgeEntry
+	know    map[string]*memKnowledge
 	seq     int
 	Fail    error // returned by every write while set
 	Writes  int
@@ -262,14 +264,24 @@ func (m *Memory) ListKnowledge(context.Context) ([]KnowledgeEntry, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []KnowledgeEntry
-	for _, e := range m.know {
-		out = append(out, *e)
+	for _, k := range m.know {
+		e := KnowledgeEntry{Repo: k.repo, Ref: "know-" + k.repo, EditedAt: k.edited, Legacy: k.legacy}
+		e.Events, e.Bad = knowledge.ReadLog(k.log)
+		out = append(out, e)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Repo < out[j].Repo })
 	return out, nil
 }
 
-func (m *Memory) WriteKnowledge(_ context.Context, p KnowledgePublish) error {
+// memKnowledge is one repository's entry: the guidance shown and the log text, which
+// only ever grows, as a real store's does.
+type memKnowledge struct {
+	repo, guidance, log string
+	edited              time.Time
+	legacy              bool
+}
+
+func (m *Memory) AppendKnowledge(_ context.Context, p KnowledgePublish) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Fail != nil {
@@ -280,19 +292,57 @@ func (m *Memory) WriteKnowledge(_ context.Context, p KnowledgePublish) error {
 		return errors.New("store dropped the connection")
 	}
 	if m.know == nil {
-		m.know = map[string]*KnowledgeEntry{}
+		m.know = map[string]*memKnowledge{}
 	}
-	snap := p.Snapshot
-	m.know[p.Repo] = &KnowledgeEntry{Repo: p.Repo, Ref: "know-" + p.Repo, EditedAt: m.now(), Snapshot: &snap, Digest: SnapshotDigest(snap)}
+	k := m.know[p.Repo]
+	if k == nil || k.legacy {
+		k = &memKnowledge{repo: p.Repo}
+		m.know[p.Repo] = k
+	}
+	lines, err := knowledge.EncodeLog(p.Append)
+	if err != nil {
+		return err
+	}
+	k.guidance, k.edited = p.Guidance, m.now()
+	if len(p.Append) > 0 {
+		k.log += lines
+	}
 	return nil
 }
 
-// UserCorruptKnowledge replaces a repository's entry with one that does not parse.
-func (m *Memory) UserCorruptKnowledge(repo string, err error) {
+// UserEditKnowledgeLog appends text to a repository's log as a person editing the
+// store would, for example a line that does not parse.
+func (m *Memory) UserEditKnowledgeLog(repo, text string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.know == nil {
-		m.know = map[string]*KnowledgeEntry{}
+		m.know = map[string]*memKnowledge{}
 	}
-	m.know[repo] = &KnowledgeEntry{Repo: repo, Ref: "know-" + repo, EditedAt: m.now(), ParseErr: err}
+	k := m.know[repo]
+	if k == nil {
+		k = &memKnowledge{repo: repo}
+		m.know[repo] = k
+	}
+	k.log += text
+	k.edited = m.now()
+}
+
+// UserLegacyKnowledge gives a repository an entry in an earlier format.
+func (m *Memory) UserLegacyKnowledge(repo string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.know == nil {
+		m.know = map[string]*memKnowledge{}
+	}
+	m.know[repo] = &memKnowledge{repo: repo, legacy: true, edited: m.now()}
+}
+
+// KnowledgeLog is the raw log text a repository's entry holds.
+func (m *Memory) KnowledgeLog(repo string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if k := m.know[repo]; k != nil {
+		return k.log
+	}
+	return ""
 }

@@ -23,9 +23,14 @@ func TestOpenCreatesTheVersionedSchema(t *testing.T) {
 	if err := d.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil || version != SchemaVersion() {
 		t.Fatalf("schema version = %d, %v; want %d", version, err, SchemaVersion())
 	}
-	for _, table := range []string{"tasks", "triage", "start_locks", "local_issues", "learnings", "evaluations", "attempts", "locks", "meta", "workspace", "workspace_entries"} {
+	for _, table := range []string{"tasks", "triage", "start_locks", "local_issues", "knowledge_events", "attempts", "locks", "meta", "workspace", "workspace_entries"} {
 		if _, err := d.Exec(`SELECT 1 FROM ` + table + ` LIMIT 1`); err != nil {
 			t.Errorf("table %s: %v", table, err)
+		}
+	}
+	for _, table := range []string{"learnings", "evaluations"} {
+		if _, err := d.Exec(`SELECT 1 FROM ` + table + ` LIMIT 1`); err == nil {
+			t.Errorf("table %s survived the knowledge log migration", table)
 		}
 	}
 	var mode string
@@ -152,7 +157,7 @@ func TestReservationMigrationFromSix(t *testing.T) {
 		}
 		defer d.Close()
 		var n, version int
-		if err := d.QueryRow("SELECT count(*), max(version) FROM schema_migrations").Scan(&n, &version); err != nil || n != 7 || version != 7 {
+		if err := d.QueryRow("SELECT count(*), max(version) FROM schema_migrations").Scan(&n, &version); err != nil || n != len(migrations) || version != migrations[len(migrations)-1].version {
 			t.Fatalf("migrations=%d version=%d err=%v", n, version, err)
 		}
 		if err := d.QueryRow("SELECT count(*) FROM start_reservations").Scan(&n); err != nil || n != 0 {
@@ -169,5 +174,40 @@ func TestReservationMigrationFromSix(t *testing.T) {
 	// An already-open connection can still use the old tables after the upgrade.
 	if _, err := legacyConn.ExecContext(context.Background(), "INSERT INTO meta (key,value) VALUES ('legacy-write','allowed')"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The knowledge log only grows: the schema itself refuses an update or a delete,
+// whatever code path tries one.
+func TestKnowledgeEventsRefuseUpdateDeleteAndReplace(t *testing.T) {
+	d, err := Open(filepath.Join(t.TempDir(), "foreman.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Exec(`INSERT INTO knowledge_events (repo, id, at, type, data) VALUES ('o/r', 'e1', '2026-01-01T00:00:00Z', 'used', '{}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE knowledge_events SET data = 'x' WHERE id = 'e1'`); err == nil {
+		t.Error("an update of a knowledge event succeeded")
+	}
+	if _, err := d.Exec(`DELETE FROM knowledge_events WHERE id = 'e1'`); err == nil {
+		t.Error("a delete of a knowledge event succeeded")
+	}
+	if _, err := d.Exec(`INSERT OR REPLACE INTO knowledge_events (repo, id, at, type, data)
+        VALUES ('o/r', 'e1', '2026-01-01T00:00:00Z', 'used', 'changed')`); err == nil {
+		t.Error("a replacement of a knowledge event succeeded")
+	}
+	res, err := d.Exec(`INSERT OR REPLACE INTO knowledge_events (repo, id, at, type, data)
+        VALUES ('o/r', 'e1', '2026-01-01T00:00:00Z', 'used', '{}')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 0 {
+		t.Fatalf("duplicate replay affected %d rows: %v", n, err)
+	}
+	var n int
+	if err := d.QueryRow(`SELECT COUNT(*) FROM knowledge_events WHERE data = '{}'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("events = %d, %v; want the original one", n, err)
 	}
 }

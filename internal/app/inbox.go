@@ -108,9 +108,7 @@ type App struct {
 	Knowledge KnowledgeStore
 	Evaluator Evaluator
 	// Diagnoser explains a self-review loop that reached the fix limit.
-	Diagnoser Diagnoser
-	// Merger groups learnings when an ingest meets a repository with knowledge.
-	Merger            Merger
+	Diagnoser         Diagnoser
 	Learning          bool
 	LearningBudgetUSD float64
 	// Quota may be nil, which makes every agent's quota unknown.

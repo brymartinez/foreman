@@ -499,7 +499,7 @@ func TestConfirmedTriageLongerThan2000CharactersIsStoredWhole(t *testing.T) {
 	}
 }
 
-func TestAKnowledgePageWithNoPayloadIsReportedAsNoPayloadNotAsBroken(t *testing.T) {
+func TestAKnowledgePageWithNoLogReadsAsEmpty(t *testing.T) {
 	b, f, _ := newBackend(t)
 	ctx := context.Background()
 	if err := b.Ensure(ctx); err != nil {
@@ -511,7 +511,7 @@ func TestAKnowledgePageWithNoPayloadIsReportedAsNoPayloadNotAsBroken(t *testing.
 		t.Fatal(err)
 	}
 	es, err := b.ListKnowledge(ctx)
-	if err != nil || len(es) != 1 || !errors.Is(es[0].ParseErr, workspace.ErrNoPayload) {
+	if err != nil || len(es) != 1 || (len(es[0].Events) != 0 || es[0].Bad != 0) {
 		t.Fatalf("entries = %+v, err = %v", es, err)
 	}
 	_ = f
@@ -564,26 +564,37 @@ func TestADescriptionThatFailedMidAppendIsCompletedByTheNextPublish(t *testing.T
 	}
 }
 
-func TestAnInterruptedFirstKnowledgePublishIsNoPayloadNotBroken(t *testing.T) {
+func TestAnInterruptedKnowledgePublishKeepsEventsForTheRetry(t *testing.T) {
 	b, f, _ := newBackend(t)
 	ctx := context.Background()
-	f.Fail = func(m, p string) (int, string) {
-		if m == "PATCH" && strings.HasPrefix(p, "/v1/blocks/b") { // continuation of the new section
+	event := knowledge.NewOutcome("1", knowledge.Clean, time.Unix(1, 0))
+	// Fail the continuation of the guidance section, after the log has landed.
+	f.Fail = func(method, path string) (int, string) {
+		if method == "PATCH" && strings.HasPrefix(path, "/v1/blocks/b") {
 			return http.StatusServiceUnavailable, ""
 		}
 		return 0, ""
 	}
-	snap := snapshotForTest("o/r")
-	err := b.WriteKnowledge(ctx, workspace.KnowledgePublish{Repo: "o/r", Snapshot: snap, Guidance: strings.Repeat("guidance line\n", 150)})
+	p := workspace.KnowledgePublish{Repo: "o/r", Append: []knowledge.Event{event}, Guidance: strings.Repeat("guidance line\n", 250)}
+	err := b.AppendKnowledge(ctx, p)
 	f.Fail = nil
 	if err == nil {
 		t.Fatal("the dropped append must fail the publish")
 	}
 	b.forget()
-	es, lerr := b.ListKnowledge(ctx)
-	if lerr != nil || len(es) != 1 || !errors.Is(es[0].ParseErr, workspace.ErrNoPayload) {
-		t.Fatalf("entries = %+v, err = %v", es, lerr)
+	check := func() {
+		t.Helper()
+		entries, err := b.ListKnowledge(ctx)
+		if err != nil || len(entries) != 1 || entries[0].Bad != 0 || len(entries[0].Events) != 1 || entries[0].Events[0].ID != event.ID {
+			t.Fatalf("entries = %+v, %v", entries, err)
+		}
 	}
+	check()
+	p.Append = nil // The next sync sees the event already in the log.
+	if err := b.AppendKnowledge(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	check()
 }
 
 func TestReseedReplacesTheConfirmedTriageOfAnExistingPage(t *testing.T) {
@@ -608,10 +619,6 @@ func TestReseedReplacesTheConfirmedTriageOfAnExistingPage(t *testing.T) {
 	if es[0].ConfirmedTriage != "Scope B" || es[0].Description != "keep me" {
 		t.Fatalf("triage %q, description %q", es[0].ConfirmedTriage, es[0].Description)
 	}
-}
-
-func snapshotForTest(repo string) knowledge.Snapshot {
-	return knowledge.Snapshot{Format: knowledge.FormatVersion, Repo: repo, NextID: 1, Learnings: []knowledge.Learning{}, Evaluations: []knowledge.Evaluation{}}
 }
 
 func TestASectionWrittenBeforeTheEndMarkerExistedStillReads(t *testing.T) {

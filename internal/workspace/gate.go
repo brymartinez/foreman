@@ -83,7 +83,7 @@ ON CONFLICT(id) DO UPDATE SET backend = excluded.backend, target = excluded.targ
 func HasWork(q Queryer) (bool, error) {
 	var n int
 	err := q.QueryRow(`SELECT (SELECT COUNT(*) FROM tasks) + (SELECT COUNT(*) FROM local_issues) +
-		(SELECT COUNT(*) FROM triage) + (SELECT COUNT(*) FROM learnings) + (SELECT COUNT(*) FROM evaluations)`).Scan(&n)
+		(SELECT COUNT(*) FROM triage) + (SELECT COUNT(*) FROM knowledge_events)`).Scan(&n)
 	return n > 0, err
 }
 

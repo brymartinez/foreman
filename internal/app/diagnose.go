@@ -118,7 +118,7 @@ func (a App) limitContext(ctx context.Context, rec *task.Record, title, body str
 	if text := stage.Content(); text != "" {
 		sources = append(sources, agent.DiagnosisSource{Name: "implement stage instructions", Text: text})
 	}
-	if k := a.repoKnowledge(rec.Repo, issue, log); strings.TrimSpace(k) != "" {
+	if k := a.repoKnowledge(rec, issue, log); strings.TrimSpace(k) != "" {
 		sources = append(sources, agent.DiagnosisSource{Name: "repository knowledge", Text: k})
 	}
 	return sources, nil

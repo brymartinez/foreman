@@ -510,19 +510,64 @@ func unknowledgeName(s string) string {
 	return s
 }
 
-func (b *Backend) WriteKnowledge(ctx context.Context, p workspace.KnowledgePublish) error {
-	if err := b.Ensure(ctx); err != nil {
-		return err
+// logMarker opens a knowledge note's log: the guidance Foreman renders sits above
+// it, and below it a fenced block whose lines only ever grow.
+const logMarker = "<!-- foreman:knowledge-log -->"
+
+// splitKnowledge returns a knowledge note's log text and whether the note has one.
+// A note without the marker was written in an earlier format.
+func splitKnowledge(raw string) (log string, ok bool) {
+	lines := strings.SplitAfter(raw, "\n")
+	for i, line := range lines {
+		if strings.TrimRight(line, "\r\n") != logMarker {
+			continue
+		}
+		if i+1 >= len(lines) || strings.TrimRight(lines[i+1], "\r\n") != "```jsonl" {
+			return "", false
+		}
+		var b strings.Builder
+		for _, l := range lines[i+2:] {
+			if strings.TrimRight(l, "\r\n") == "```" {
+				break
+			}
+			b.WriteString(l)
+		}
+		return b.String(), true
 	}
-	raw, err := knowledge.Format(p.Snapshot)
-	if err != nil {
+	return "", false
+}
+
+// AppendKnowledge rewrites the note's guidance and appends the new events after the
+// log lines it already holds, which it copies as they are, including any that do
+// not parse. A note in an earlier format is replaced.
+func (b *Backend) AppendKnowledge(ctx context.Context, p workspace.KnowledgePublish) error {
+	if err := b.Ensure(ctx); err != nil {
 		return err
 	}
 	path := b.knowledgePath(p.Repo)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp, err := writeTemp(filepath.Dir(path), raw)
+	var log string
+	switch raw, err := os.ReadFile(path); {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return err
+	default:
+		log, _ = splitKnowledge(string(raw))
+	}
+	if log != "" && !strings.HasSuffix(log, "\n") {
+		log += "\n"
+	}
+	added, err := knowledge.EncodeLog(p.Append)
+	if err != nil {
+		return err
+	}
+	if len(p.Append) > 0 {
+		log += added
+	}
+	note := strings.TrimRight(p.Guidance, "\n") + "\n\n" + logMarker + "\n```jsonl\n" + log + "```\n"
+	tmp, err := writeTemp(filepath.Dir(path), []byte(note))
 	if err != nil {
 		return err
 	}
@@ -585,11 +630,9 @@ func (b *Backend) readKnowledge(ctx context.Context, strict bool) ([]workspace.K
 		if err != nil {
 			return err
 		}
-		if snap, perr := knowledge.Parse(raw); perr != nil {
-			e.ParseErr = perr
-		} else {
-			e.Snapshot, e.Digest = &snap, workspace.SnapshotDigest(snap)
-		}
+		log, ok := splitKnowledge(string(raw))
+		e.Legacy = !ok
+		e.Events, e.Bad = knowledge.ReadLog(log)
 		out = append(out, e)
 		return nil
 	})

@@ -193,7 +193,7 @@ func Load() (Config, error) {
 	_, statErr := os.Stat(cfg.Database)
 	// An earlier version kept its work in Markdown, and the upgrade that moves it
 	// into the database has yet to run.
-	existing := statErr == nil || store.HasLegacy(store.Legacy{TasksDir: cfg.TasksDir, TriageDir: cfg.TriageDir, KnowledgeDir: cfg.KnowledgeDir})
+	existing := statErr == nil || store.HasLegacy(store.Legacy{TasksDir: cfg.TasksDir, TriageDir: cfg.TriageDir})
 	if err := resolveStorage(&cfg.Storage, existing); err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
 	}

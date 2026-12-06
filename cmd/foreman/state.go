@@ -73,14 +73,14 @@ func openStateWithMode(cfg config.Config, w io.Writer, moving bool) (_ state, op
 	if err != nil {
 		return state{}, err
 	}
-	rep, err := store.MigrateLegacy(d, store.Legacy{TasksDir: cfg.TasksDir, TriageDir: cfg.TriageDir, KnowledgeDir: cfg.KnowledgeDir})
+	rep, err := store.MigrateLegacy(d, store.Legacy{TasksDir: cfg.TasksDir, TriageDir: cfg.TriageDir})
 	if err != nil {
 		d.Close()
 		return state{}, fmt.Errorf("upgrade stored work into %s: %w", cfg.Database, err)
 	}
-	if rep.Tasks+rep.Triage+rep.Repositories+rep.LinearRemoved > 0 {
-		fmt.Fprintf(w, "foreman: moved %d tasks, %d triage records, and %d repositories' learnings into %s; deleted %d Linear records.",
-			rep.Tasks, rep.Triage, rep.Repositories, cfg.Database, rep.LinearRemoved)
+	if rep.Tasks+rep.Triage+rep.LinearRemoved > 0 {
+		fmt.Fprintf(w, "foreman: moved %d tasks and %d triage records into %s; deleted %d Linear records.",
+			rep.Tasks, rep.Triage, cfg.Database, rep.LinearRemoved)
 		if rep.Tasks > 0 {
 			fmt.Fprintf(w, " Your original task files are in %s/.pre-sqlite.", cfg.TasksDir)
 		}

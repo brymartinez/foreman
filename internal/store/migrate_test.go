@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/brymartinez/foreman/internal/db"
 	"github.com/brymartinez/foreman/internal/knowledge"
@@ -18,14 +17,13 @@ type legacyDirs struct {
 	Legacy
 	md Markdown
 	tr Triage
-	kn knowledge.Store
 }
 
 func newLegacy(t *testing.T) legacyDirs {
 	t.Helper()
 	root := t.TempDir()
-	l := Legacy{TasksDir: filepath.Join(root, "tasks"), TriageDir: filepath.Join(root, "triage"), KnowledgeDir: filepath.Join(root, "knowledge")}
-	return legacyDirs{Legacy: l, md: Markdown{Dir: l.TasksDir}, tr: Triage{Dir: l.TriageDir}, kn: knowledge.Store{Dir: l.KnowledgeDir}}
+	l := Legacy{TasksDir: filepath.Join(root, "tasks"), TriageDir: filepath.Join(root, "triage")}
+	return legacyDirs{Legacy: l, md: Markdown{Dir: l.TasksDir}, tr: Triage{Dir: l.TriageDir}}
 }
 
 const linearTaskFile = `---
@@ -69,12 +67,11 @@ func seed(t *testing.T, l legacyDirs) (userDoc string) {
 	if err := os.WriteFile(filepath.Join(l.TriageDir, "linear", "123e4567-e89b-12d3-a456-426614174000.md"), []byte("<!-- foreman:confirmed-triage linear/123e4567-e89b-12d3-a456-426614174000 -->\n# Triage decisions\n\nx\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	at := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
-	if err := l.kn.Apply("acme/web", knowledge.Evaluation{Task: "7", TaskAt: at, At: at, Fingerprint: "fp", Assessment: "ok", MaintainerRefs: []string{"D1"},
-		Proposals: []knowledge.Proposal{{Kind: knowledge.Convention, Text: "Wrap errors with the operation name.", Scope: knowledge.Reusable, Source: knowledge.Maintainer, Cites: []string{"D1"}}}}); err != nil {
+	path = filepath.Join(filepath.Dir(l.TasksDir), "knowledge", "acme", "web", "learnings.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.kn.RecordAttempt("acme/web", "7", knowledge.Attempt{Fingerprint: "fp", At: at}); err != nil {
+	if err := os.WriteFile(path, []byte("legacy knowledge"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return userDoc
@@ -92,7 +89,7 @@ func TestMigrationMovesGitHubWorkAndDeletesLinearRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !rep.Ran || rep.Tasks != 1 || rep.Triage != 1 || rep.Repositories != 1 || rep.LinearRemoved != 2 {
+	if !rep.Ran || rep.Tasks != 1 || rep.Triage != 1 || rep.LinearRemoved != 2 {
 		t.Fatalf("report = %+v", rep)
 	}
 	s := SQLite{DB: d}
@@ -103,12 +100,13 @@ func TestMigrationMovesGitHubWorkAndDeletesLinearRecords(t *testing.T) {
 	if text, err := (SQLiteTriage{DB: d}).Read(task.Key{Repo: "acme/web", Number: 7}); err != nil || text != "Keep the API." {
 		t.Fatalf("triage = %q, %v", text, err)
 	}
-	ls, err := (knowledge.SQLStore{DB: d}).Learnings("acme/web")
-	if err != nil || len(ls) != 1 || ls[0].Status != knowledge.Active {
-		t.Fatalf("learnings = %+v, %v", ls, err)
+	events, err := (knowledge.SQLStore{DB: d}).Events("acme/web")
+	if err != nil || len(events) != 0 {
+		t.Fatalf("knowledge events = %+v, %v", events, err)
 	}
-	if at, _ := (knowledge.SQLStore{DB: d}).Attempt("acme/web", "7"); at == nil || at.Fingerprint != "fp" {
-		t.Fatalf("attempt = %+v", at)
+	legacyPath := filepath.Join(filepath.Dir(l.TasksDir), "knowledge", "acme", "web", "learnings.yaml")
+	if raw, err := os.ReadFile(legacyPath); err != nil || string(raw) != "legacy knowledge" {
+		t.Fatalf("legacy knowledge = %q, %v", raw, err)
 	}
 	recs, _ := s.List(ctx)
 	if len(recs) != 1 {
@@ -226,7 +224,7 @@ func TestAnInvalidLegacyFileLeavesTheDatabaseAndFilesUntouched(t *testing.T) {
 func TestMigrationOfEmptyDirectoriesJustMarksTheUpgradeDone(t *testing.T) {
 	d, _ := db.Open(filepath.Join(t.TempDir(), "foreman.db"))
 	defer d.Close()
-	l := Legacy{TasksDir: filepath.Join(t.TempDir(), "none"), TriageDir: filepath.Join(t.TempDir(), "none2"), KnowledgeDir: filepath.Join(t.TempDir(), "none3")}
+	l := Legacy{TasksDir: filepath.Join(t.TempDir(), "none"), TriageDir: filepath.Join(t.TempDir(), "none2")}
 	rep, err := MigrateLegacy(d, l)
 	if err != nil || !rep.Ran || rep.Tasks != 0 {
 		t.Fatalf("report = %+v, %v", rep, err)
