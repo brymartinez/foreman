@@ -42,7 +42,7 @@ func (a App) postPlan(ctx, final context.Context, rec *task.Record, docs map[tas
 			}
 		}
 		return a.update(final, rec.Key, existing(func(cur *task.Record) {
-			failTask(cur, reason, a.Now())
+			failTask(cur, task.FailurePlanDocuments, reason, a.Now())
 			applyStop(ctx, cur, "planning", log, a.Now())
 		}))
 	}
@@ -51,7 +51,9 @@ func (a App) postPlan(ctx, final context.Context, rec *task.Record, docs map[tas
 		scopeErr = errors.New("confirmed triage changed during planning; restart to revise the documents")
 	}
 	if scopeErr != nil {
-		return a.update(final, rec.Key, existing(func(cur *task.Record) { failTask(cur, scopeErr.Error(), a.Now()) }))
+		return a.update(final, rec.Key, existing(func(cur *task.Record) {
+			failTask(cur, task.FailurePlanSources, scopeErr.Error(), a.Now())
+		}))
 	}
 	texts := onIssue.texts()
 	if texts == nil {
@@ -67,7 +69,9 @@ func (a App) postPlan(ctx, final context.Context, rec *task.Record, docs map[tas
 		if err == nil {
 			err = errors.New("confirmed triage changed during planning; restart to revise the documents")
 		}
-		return a.update(final, rec.Key, existing(func(cur *task.Record) { failTask(cur, err.Error(), a.Now()) }))
+		return a.update(final, rec.Key, existing(func(cur *task.Record) {
+			failTask(cur, task.FailurePlanSources, err.Error(), a.Now())
+		}))
 	}
 
 	for _, doc := range task.PlanDocs {
@@ -106,7 +110,7 @@ func (a App) postPlan(ctx, final context.Context, rec *task.Record, docs map[tas
 		var updateErr error
 		if rec, updateErr = a.update(final, rec.Key, existing(func(cur *task.Record) {
 			if err != nil {
-				failTask(cur, fmt.Sprintf("posting the %s on the issue failed: %v", doc.Title(), err), a.Now())
+				failTask(cur, task.FailurePlanPost, fmt.Sprintf("posting the %s on the issue failed: %v", doc.Title(), err), a.Now())
 				applyStop(ctx, cur, "planning", log, a.Now())
 				return
 			}
@@ -170,16 +174,18 @@ func (r *taskRun) saveLocalPlan(draft *task.PlanDraft) (bool, step, error) {
 			err = errors.New("issue description changed during planning")
 		}
 	}
+	failure := task.FailurePlanSources
 	for _, doc := range task.PlanDocs {
 		if err == nil && strings.TrimSpace(draft.Documents[doc]) == "" {
 			err = fmt.Errorf("the planning turn wrote no %s", localPlanTitle(doc))
+			failure = task.FailurePlanDocuments
 		}
 	}
 	rec, saveErr := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
 		d := cur.Delegation
 		d.PlanDraft = nil
 		if err != nil {
-			failTask(cur, err.Error(), a.Now())
+			failTask(cur, failure, err.Error(), a.Now())
 			return
 		}
 		d.LocalPlan = &task.LocalPlan{Fingerprint: draft.Fingerprint, Documents: draft.Documents}

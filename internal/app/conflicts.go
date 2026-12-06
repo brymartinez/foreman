@@ -30,7 +30,7 @@ func (a App) resolveConflicts(ctx, final context.Context, rec *task.Record, log 
 		base, files, checkErr := a.mergeConflicts(ctx, rec)
 		if checkErr != nil {
 			rec, err = a.update(final, rec.Key, existing(func(cur *task.Record) {
-				failTask(cur, "conflict check failed: "+checkErr.Error(), a.Now())
+				failTask(cur, task.FailureConflictCheck, "conflict check failed: "+checkErr.Error(), a.Now())
 				applyStop(ctx, cur, "the conflict check", log, a.Now())
 			}))
 			return rec, false, err

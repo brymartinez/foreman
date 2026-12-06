@@ -8,8 +8,11 @@ import (
 
 func TestFailTaskRecordsAFailedOutcome(t *testing.T) {
 	rec := &task.Record{State: task.WaitingForCI, LastOutcome: &task.Outcome{Status: "review_clean"}}
-	failTask(rec, "conflict check failed: exit status 128", now)
-	want := task.Outcome{Status: "failed", Summary: "conflict check failed: exit status 128", At: now}
+	failTask(rec, task.FailureConflictCheck, "conflict check failed: exit status 128", now)
+	want := task.Outcome{
+		Status: "failed", Summary: "conflict check failed: exit status 128",
+		At: now, FailureReason: task.FailureConflictCheck,
+	}
 	if rec.State != task.Failed || rec.LastOutcome == nil || *rec.LastOutcome != want {
 		t.Fatalf("state %s outcome %+v, want FAILED %+v", rec.State, rec.LastOutcome, want)
 	}

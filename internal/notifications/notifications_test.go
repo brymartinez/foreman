@@ -176,3 +176,19 @@ func TestDiscordOmitsUnknownFailureDetails(t *testing.T) {
 		t.Errorf("posts = %+v, want one with %q", *posts, want)
 	}
 }
+
+func TestDiscordPostsTimeoutReason(t *testing.T) {
+	d, posts := webhook(t, http.StatusNoContent)
+	if err := d.Notify(app.Alert{
+		State: task.Failed, Key: key,
+		PreviousState: task.Planning, FailureReason: task.FailureTimeout,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := "**Run failed** · acme/widgets#42 (FAILED)\n" +
+		"Phase: Planning\nReason: The agent turn timed out.\n" +
+		"Open the task in Foreman for details and the local run log."
+	if len(*posts) != 1 || (*posts)[0].Content != want {
+		t.Fatalf("posts = %+v, want one with %q", *posts, want)
+	}
+}

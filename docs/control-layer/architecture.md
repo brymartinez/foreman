@@ -1250,8 +1250,9 @@ the same commit. The commit message records why it changed.
   foreman never prints it, and errors never contain it. Delivery
   errors go to `<log_dir>/notifications.log` and never change a task or an exit code.
   An alert for a failed or cancelled run includes the previous workflow phase when
-  known and points to local details. Discord renders known failure reasons from
-  fixed text. The task record keeps the full outcome summary for local diagnosis.
+  known and points to local details. Each failure path records a reason with its
+  local outcome. Discord renders fixed text for that reason. Raw errors, validation
+  commands, and agent summaries stay in the local record and run logs.
   Native desktop notifications were dropped because they never reach a phone.
 
 ### Tooling

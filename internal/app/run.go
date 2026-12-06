@@ -68,7 +68,7 @@ func (a App) RunTask(ctx context.Context, key task.Key, pid int, token string, l
 		}
 		_, err = a.update(final, rec.Key, existing(func(cur *task.Record) {
 			now := a.Now()
-			failTask(cur, stopSummary(cur), now)
+			failTask(cur, task.FailureMaintainerStop, stopSummary(cur), now)
 			markDelivered(cur, now)
 		}))
 		return err
@@ -77,7 +77,9 @@ func (a App) RunTask(ctx context.Context, key task.Key, pid int, token string, l
 		return err
 	}
 	if _, err := a.readRunScope(ctx, rec); err != nil {
-		_, saveErr := a.update(final, rec.Key, existing(func(cur *task.Record) { failTask(cur, err.Error(), a.Now()) }))
+		_, saveErr := a.update(final, rec.Key, existing(func(cur *task.Record) {
+			failTask(cur, task.FailurePlanSources, err.Error(), a.Now())
+		}))
 		return saveErr
 	}
 
@@ -265,7 +267,9 @@ func (r *taskRun) scopeBoundary(next step) (step, bool, error) {
 			agent = models.Planning.Agent
 		}
 		if quotaErr := r.a.checkQuota(r.ctx, agent, r.log); quotaErr != nil {
-			saved, err := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) { failTask(cur, quotaErr.Error(), r.a.Now()) }))
+			saved, err := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+				failTask(cur, turnFailureReason(quotaErr), quotaErr.Error(), r.a.Now())
+			}))
 			r.rec = saved
 			return stepDone, true, err
 		}
@@ -273,7 +277,9 @@ func (r *taskRun) scopeBoundary(next step) (step, bool, error) {
 
 	scope, err := r.a.readRunScope(r.ctx, r.rec)
 	if err != nil {
-		rec, saveErr := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) { failTask(cur, err.Error(), r.a.Now()) }))
+		rec, saveErr := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+			failTask(cur, task.FailurePlanSources, err.Error(), r.a.Now())
+		}))
 		r.rec = rec
 		return stepDone, true, saveErr
 	}
@@ -298,7 +304,7 @@ func (r *taskRun) scopeBoundary(next step) (step, bool, error) {
 		plan, err := r.a.readIssuePlan(r.ctx, r.rec)
 		if err != nil {
 			rec, saveErr := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
-				failTask(cur, fmt.Sprintf("reading checked planning documents failed: %v", err), r.a.Now())
+				failTask(cur, task.FailurePlanSources, fmt.Sprintf("reading checked planning documents failed: %v", err), r.a.Now())
 			}))
 			r.rec = rec
 			return stepDone, true, saveErr
@@ -948,7 +954,7 @@ func applyFeedbackTurn(rec *task.Record, turn agent.Turn, pr *PullRequest, runEr
 	}
 	rec.CI = ci
 	if strings.TrimSpace(pr.Body) == "" {
-		failTask(rec, "the pull request description is empty; restore it before handoff", now)
+		failTask(rec, task.FailurePRDescription, "the pull request description is empty; restore it before handoff", now)
 		return
 	}
 	d := rec.Delegation
@@ -1232,13 +1238,21 @@ func applyTurn(rec *task.Record, turn agent.Turn, pr *PullRequest, runErr error,
 		}
 	}
 	if runErr != nil {
-		failTask(rec, runErr.Error(), now)
+		failTask(rec, turnFailureReason(runErr), runErr.Error(), now)
 		return
 	}
 	// The agent acted on the branch, so the gate's last CI result no longer applies.
 	rec.CI = nil
 	markDelivered(rec, now)
 	o := turn.Outcome
+	if o.Status == agent.FailedRun {
+		reason := task.FailureAgentReported
+		if slices.ContainsFunc(o.Validation, func(check task.Check) bool { return !check.Passed }) {
+			reason = task.FailureValidation
+		}
+		failTask(rec, reason, o.Summary, now)
+		return
+	}
 	rec.LastOutcome = &task.Outcome{Status: string(o.Status), Summary: o.Summary, At: now}
 	switch o.Status {
 	case agent.PROpened:
@@ -1257,9 +1271,6 @@ func applyTurn(rec *task.Record, turn agent.Turn, pr *PullRequest, runErr error,
 		for _, q := range o.Questions {
 			rec.Decisions = append(rec.Decisions, task.Decision{AskedAt: now, Question: q})
 		}
-	case agent.FailedRun:
-		rec.State = task.Failed
-		rec.LastOutcome.FailureReason = task.FailureAgentReported
 	}
 }
 
@@ -1326,7 +1337,7 @@ func applyReview(rec *task.Record, kind task.ReviewKind, reviewer task.Agent, r 
 		name = "self-review"
 	}
 	if reviewErr != nil {
-		failTask(rec, fmt.Sprintf("%s %s failed: %v", reviewer, name, reviewErr), now)
+		failTask(rec, turnFailureReason(reviewErr), fmt.Sprintf("%s %s failed: %v", reviewer, name, reviewErr), now)
 		return
 	}
 	head, proposal := rec.CurrentChange()

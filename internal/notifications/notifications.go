@@ -103,6 +103,38 @@ func failureMessage(reason task.FailureReason) string {
 		return "The final check limit was reached without a full-suite result for the current revision."
 	case task.FailureAgentReported:
 		return "The agent reported a failure."
+	case task.FailureAgentTurn:
+		return "Foreman could not complete or verify the agent turn."
+	case task.FailureTimeout:
+		return "The agent turn timed out."
+	case task.FailureQuota:
+		return "The agent provider's usage limit was reached. Retry after it resets."
+	case task.FailureProviderSetup:
+		return "The agent provider is not set up."
+	case task.FailureTokenBudget:
+		return "The run reached a Foreman token budget and could not start another agent turn."
+	case task.FailureValidation:
+		return "The agent reported one or more failed validation checks."
+	case task.FailurePlanSources:
+		return "Foreman could not read or confirm the triage or planning documents."
+	case task.FailurePlanDocuments:
+		return "A required planning document was missing or could not be read."
+	case task.FailurePlanPost:
+		return "Foreman could not post or update a planning document on the issue."
+	case task.FailureConflictCheck:
+		return "Foreman could not check the pull request for merge conflicts."
+	case task.FailurePRDescription:
+		return "The pull request description was missing or could not be read."
+	case task.FailurePRLookup:
+		return "Foreman could not look up an open pull request for the task branch."
+	case task.FailurePRVerification:
+		return "Foreman could not verify the open pull request against the reviewed change."
+	case task.FailurePRPublication:
+		return "Foreman could not publish or verify the reviewed pull request."
+	case task.FailureMaintainerStop:
+		return "The maintainer chose to stop the run when it reached the review fix limit."
+	case task.FailureSessionPaused:
+		return "The maintainer chose to pause the run after the agent session became unavailable."
 	default:
 		return ""
 	}

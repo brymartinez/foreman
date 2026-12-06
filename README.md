@@ -443,8 +443,9 @@ Foreman posts to a Discord webhook when a task needs a decision, fails, is cance
 or becomes ready for review. Each post names the alert, the task
 (`owner/repo#N`) and its state, and links the PR, or the issue when there is no PR yet.
 Failure and cancellation alerts include the workflow phase when known and point to
-the local task details and run log. When Foreman knows the failure reason, the alert
-includes a short description. Full outcome summaries stay in Foreman.
+the local task details and run log. The alert describes the known cause, such as a
+timeout, an exhausted quota, a failed validation check, or a problem publishing the PR.
+Raw errors and agent summaries stay in Foreman.
 Set the webhook URL in `notifications.webhook_url` (see Configuration). The URL is a
 secret: keep the config file `chmod 600`. Foreman warns when the URL is missing or the
 file is readable by other users, and never prints the URL. Delivery is best effort. A

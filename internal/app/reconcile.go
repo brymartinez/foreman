@@ -190,7 +190,7 @@ func (r *taskRun) reconcilePlan() (bool, error) {
 	p, err := a.readIssuePlan(r.ctx, r.rec)
 	if err != nil {
 		r.rec, err = a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
-			failTask(cur, fmt.Sprintf("reading the issue to reconcile its plan failed: %v", err), a.Now())
+			failTask(cur, task.FailurePlanSources, fmt.Sprintf("reading the issue to reconcile its plan failed: %v", err), a.Now())
 			applyStop(r.ctx, cur, "planning", r.log, a.Now())
 		}))
 		return false, err

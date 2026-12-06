@@ -303,7 +303,7 @@ func (a App) recheckHandoffPlan(ctx context.Context, rec *task.Record, pr PullRe
 		}
 		if readErr != nil {
 			note = fmt.Sprintf("confirmed scope or plan could not be read: %v", readErr)
-			failTask(cur, note, a.Now())
+			failTask(cur, task.FailurePlanSources, note, a.Now())
 			return cur, nil
 		}
 		latest := cur.LatestCompeting()
@@ -358,7 +358,7 @@ func reopen(rec *task.Record, pr PullRequest, ci task.CIStatus, now time.Time) s
 	rec.CI = &ci
 	reviewed := reviewCovers(rec, pr.HeadSHA)
 	if reviewed && strings.TrimSpace(pr.Body) == "" {
-		failTask(rec, "the pull request description is empty; restore it before handoff", now)
+		failTask(rec, task.FailurePRDescription, "the pull request description is empty; restore it before handoff", now)
 		return rec.LastOutcome.Summary
 	}
 	// The stage follows the PR as GitHub reports it now: a clean review of its head
@@ -475,7 +475,7 @@ func advance(rec *task.Record, pr PullRequest, ci task.CIStatus, now time.Time) 
 		return outcome("re_review", fmt.Sprintf("PR #%d targets a different base since its clean review", d.PR))
 	}
 	if rec.State == task.WaitingForCI && d.PRDigest != "" && strings.TrimSpace(pr.Body) == "" {
-		failTask(rec, "the pull request description is empty; restore it before handoff", now)
+		failTask(rec, task.FailurePRDescription, "the pull request description is empty; restore it before handoff", now)
 		return rec.LastOutcome.Summary
 	}
 	d.PRDigest = task.ProposalDigest(pr.Title, pr.Body)
