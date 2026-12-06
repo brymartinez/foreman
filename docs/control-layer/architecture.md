@@ -22,7 +22,6 @@ internal/app          orchestration + ports.go (the interfaces below)
   │                   evaluator
   ├── knowledge       KnowledgeStore: per-repository event logs in SQLite, ranked
   │                   learnings, rendered guidance, and transfer
-  ├── quota           QuotaChecker over the optional `quota-axi`
   ├── runner          spawns and checks the detached `foreman __run` process, and
   │                   spawns the detached `foreman __learn` process
   └── stages          resolves ~/.config/foreman/stages/<stage>.md + <repo>/.foreman/<stage>.md
@@ -397,7 +396,7 @@ the same commit. The commit message records why it changed.
   checkout.
 - **Auto mode uses the same resolver.** It starts only a triaged local issue with one
   allowed repository in the issue or triage links. Otherwise the issue waits for a
-  manual choice. Existing quota and branch rules still apply.
+  manual choice. Existing branch rules still apply.
 - **Delegations keep their repository.** A start rejects a local ID already delegated
   to another repository. Task keys, branches, and runner arguments stay unchanged for
   existing delegations. A task that reaches DONE closes its local issue.
@@ -545,7 +544,7 @@ the same commit. The commit message records why it changed.
   case-sensitive. A reset task waits for a start from the dashboard, so
   queueing it holds the request and says so.
   Auto mode's rules apply (confirmed triage, one allowed repository, filters,
-  quota, `auto.max_concurrent`, branch proposal) whether or
+  `auto.max_concurrent`, branch proposal) whether or
   not auto mode is on. A start that cannot happen leaves `Queue` ticked and publishes the
   reason through `Blocked`.
 - **Automatic starts reserve a slot.** `App.ReserveSlot` reserves before a dashboard auto
@@ -815,9 +814,12 @@ the same commit. The commit message records why it changed.
   for each role. No model call selects a provider or routes in prose. A task keeps its
   saved targets across retries. A retry with the same saved route keeps its original
   route log entry.
-- **Check provider quota before each role call.** Confirmed exhaustion or absent setup
-  pauses the role with its session and progress preserved. Unknown quota does not
-  change the task's saved model policy. Quota never skips review or transfers a role silently.
+- **The agent CLI reports quota exhaustion.** The adapter converts a usage-limit
+  rejection to an error with the provider and reset time when available. The runner
+  saves `PAUSED` with the prior stage and retry time and keeps the pending action,
+  role session, and worktree. The inbox and status gates resume due tasks using a
+  launch claim and a concurrency slot. Foreman waits 30 minutes when the reset time
+  is missing, unrecognized, or in the past.
 - **Dollar budgets cap Claude only.** Codex reports no cost and its tokens arrive only
   when a turn ends, so foreman records Codex tokens and never invents a price. The
   Codex log states that the per-call dollar setting is unsupported. Each runner call
@@ -989,9 +991,8 @@ the same commit. The commit message records why it changed.
   path. The handoff records the worktree, revision, plan, and unresolved findings for
   manual continuation. A write error is logged and the stop still takes effect.
   There are no automatic learning or diagnostic model calls during a task.
-- **Quota and model choice are deterministic.** Foreman reads the saved task policy
-  for each role. It does not ask an agent to choose a provider or model. Quota checks
-  may pause a role; they never waive review.
+- **Model choice is deterministic.** Foreman reads the saved task policy for
+  each role. A quota pause keeps that role and its pending review.
 - **Both reviewers are read-only.** Claude gets `Read, Grep, Glob` and read-only git.
   Codex uses its read-only permission profile. Reviewers report concrete defects and
   explicit limitations. A review that cannot inspect its assigned diff cannot advance.
@@ -1027,10 +1028,9 @@ the same commit. The commit message records why it changed.
   WAITING_FOR_CI until CI finishes, without an agent turn. Reviews still read PR comments
   as history.
 - **A handed-over PR that conflicts is repaired once per (PR head, base head) pair.**
-  If quota blocks the model call, the task stays ready for human review and the pair
-  remains eligible for repair. A repair is accepted only if the head moved, contains
-  the base head, and every reported check passed. Other repair failures ask the
-  developer.
+  If quota interrupts the repair, the task pauses with that pair still pending.
+  Foreman accepts a repair once the head moves, contains the base head, and every
+  reported check passes. Other repair failures ask the developer.
 - **Cleanup never loses work.** `git worktree remove` without `--force`, so a dirty
   worktree stays. The local branch is deleted (`-D`, for squash merges) only when its PR
   merged. If branch deletion fails after worktree removal, cleanup keeps the task pending
@@ -1275,12 +1275,6 @@ the same commit. The commit message records why it changed.
   darwin and linux on arm64 and amd64, no Windows (the runner needs `setsid`), not
   signed. Local builds report `0.1.0-dev (<revision>)`, with `-dirty`
   when the tree had changes.
-- **`quota-axi` is optional** (https://github.com/kunchenguid/quota-axi), found on
-  `PATH`. Foreman runs `quota-axi --provider claude,codex --json` with a 10 second
-  limit before routing and each model call and reads `providers[].notSetUp` and
-  `providers[].quotaSemantics.effectiveAvailability`.
-  A report printed with exit code 1 (one provider failed) is still read; a missing
-  binary, a timeout, or no report makes quota unknown.
 - **`FOREMAN_CONFIG`** points at another config file; `scripts/e2e.sh` uses it to run
   the built binary against a local origin, a stand-in `gh`, and stub agents.
   `scripts/tui-drive.py` (python3, standard library) runs the dashboard in a

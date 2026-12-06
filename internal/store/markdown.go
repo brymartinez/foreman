@@ -292,6 +292,7 @@ type outcomeFM struct {
 	Summary       string             `yaml:"summary"`
 	At            time.Time          `yaml:"at"`
 	FailureReason task.FailureReason `yaml:"failure_reason,omitempty"`
+	QuotaPause    *task.QuotaPause   `yaml:"quota_pause,omitempty"`
 }
 
 type usageFM struct {
@@ -536,7 +537,7 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 		rec.Reset = &task.ResetMark{At: r.At, PR: r.PR, PRURL: r.PRURL, Branch: r.Branch, PRState: r.PRState, Cleanup: r.Cleanup}
 	}
 	if o := fm.LastOutcome; o != nil {
-		rec.LastOutcome = &task.Outcome{Status: o.Status, Summary: o.Summary, At: o.At, FailureReason: o.FailureReason}
+		rec.LastOutcome = &task.Outcome{Status: o.Status, Summary: o.Summary, At: o.At, FailureReason: o.FailureReason, QuotaPause: o.QuotaPause}
 	}
 	rec.PlanningAdvice = fm.PlanningAdvice
 	rec.Calls = fm.Calls
@@ -557,7 +558,7 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 
 func validState(s task.State) bool {
 	switch s {
-	case task.Discovered, task.NeedsDecision, task.ReadyForHuman, task.Reviewed, task.Done, task.Failed, task.PRClosed, task.LegacyWorking, task.LegacyReviewing:
+	case task.Discovered, task.NeedsDecision, task.ReadyForHuman, task.Reviewed, task.Done, task.Failed, task.Paused, task.PRClosed, task.LegacyWorking, task.LegacyReviewing:
 		return true
 	}
 	return s.Active()
@@ -648,7 +649,7 @@ func fromRecord(rec *task.Record) frontmatter {
 		fm.CI = &ciFM{State: c.State, Failing: c.Failing, CheckedAt: c.CheckedAt}
 	}
 	if o := rec.LastOutcome; o != nil {
-		fm.LastOutcome = &outcomeFM{Status: o.Status, Summary: o.Summary, At: o.At, FailureReason: o.FailureReason}
+		fm.LastOutcome = &outcomeFM{Status: o.Status, Summary: o.Summary, At: o.At, FailureReason: o.FailureReason, QuotaPause: o.QuotaPause}
 	}
 	fm.PlanningAdvice = rec.PlanningAdvice
 	fm.Calls = rec.Calls

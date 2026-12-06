@@ -104,15 +104,12 @@ Headless mode is `codex exec <prompt>`.
   `error` item. Subagent tools stayed listed, so the evaluator also rejects any turn
   that completes a tool item.
 
-## quota-axi
+## Provider usage limits
 
-Optional. `quota-axi --provider claude,codex --json` was run on 2026-10-03. It prints
-`{"schemaVersion":5,"providers":[...]}`. Each provider has `provider`, `state.stale`,
-and `quotaSemantics.effectiveAvailability[]` rows with `scope` (`all_models` or a
-model), `status` (`known` or not), and `effectivePercentRemaining`. Its help says
-`--json` keeps every provider and marks absent ones `notSetUp`. The documented exit
-codes are 0, 1 when every provider fails (the report is still printed), and 2 for a
-usage error. An exhausted provider was not observed live.
+Claude Code can report a rejected `rate_limit_event` with a Unix reset time in
+`rate_limit_info.resetsAt`. Codex reports exhausted usage in a JSON error event.
+The Codex message can include a local date and time after `try again at`.
+Adapter tests exercise both CLI formats. [Claude Code example](https://github.com/anthropics/claude-code/issues/57096) and [Codex CLI example](https://github.com/openai/codex/issues/43892).
 
 ## Notion API (2025-09-03)
 

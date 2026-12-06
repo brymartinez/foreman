@@ -21,6 +21,7 @@ func TestPhaseOfFollowsTheStage(t *testing.T) {
 		"opening the PR is opening PR":                  {Record{State: OpeningPR, Delegation: &Delegation{}}, PhaseOpeningPR},
 		"waiting for CI is CI wait":                     {Record{State: WaitingForCI, Delegation: &Delegation{PR: 7}}, PhaseCI},
 		"a decision is paused":                          {Record{State: NeedsDecision, Delegation: &Delegation{}}, PhasePaused},
+		"waiting for quota is paused":                   {Record{State: Paused, Delegation: &Delegation{}}, PhasePaused},
 		"a failure is paused":                           {Record{State: Failed, Delegation: &Delegation{}}, PhasePaused},
 		"PR feedback is paused":                         {Record{State: Reviewed, Delegation: &Delegation{PR: 7}}, PhasePaused},
 		"handoff ends the measurement":                  {Record{State: ReadyForHuman, Delegation: &Delegation{PR: 7}}, PhaseEnded},

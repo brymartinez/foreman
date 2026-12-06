@@ -207,21 +207,6 @@ func TestCodexImplementationIsReviewedByClaude(t *testing.T) {
 	}
 }
 
-func TestUnconfiguredQuotaDoesNotReplaceOrSkipTheAdversarialAgent(t *testing.T) {
-	f := newFixture()
-	f.app.Quota = fakeQuota{q: map[task.Agent]Quota{task.Claude: {Status: QuotaNotSetUp}}}
-	req := startReq(t)
-	req.Agent = task.Codex
-	key := started(t, f, req)
-	f.codex.turn = agent.Turn{Session: task.Session{Agent: task.Codex, ID: "th-1"}, Outcome: prTurn("").Outcome}
-	f.run(context.Background(), key, 4242, io.Discard)
-	got := f.store.recs[key]
-	// Quota status must not substitute Codex for the independent Claude review.
-	if got.State != task.Failed || len(f.codex.reviewed) != 1 || len(f.claude.reviewed) != 0 || got.LatestCompeting() != nil || got.Delegation.Reviewer != task.Claude {
-		t.Fatalf("state %s reviewer %s reviews %+v; codex %d claude %d", got.State, got.Delegation.Reviewer, got.Reviews, len(f.codex.reviewed), len(f.claude.reviewed))
-	}
-}
-
 func TestUnavailableAdversarialAgentFailsTheTask(t *testing.T) {
 	f := newFixture()
 	req := startReq(t)

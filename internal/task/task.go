@@ -56,6 +56,7 @@ const (
 	Reviewed State = "REVIEWED"
 	Done     State = "DONE"
 	Failed   State = "FAILED"
+	Paused   State = "PAUSED"
 	// PRClosed means the task's PR was closed without merging. The agent did not
 	// fail, so the task keeps its file and branch. Cleanup may remove its worktree.
 	PRClosed State = "PR_CLOSED"
@@ -514,6 +515,12 @@ type Outcome struct {
 	Summary       string
 	At            time.Time
 	FailureReason FailureReason
+	QuotaPause    *QuotaPause
+}
+
+type QuotaPause struct {
+	Stage   State     `yaml:"stage"`
+	RetryAt time.Time `yaml:"retry_at"`
 }
 
 // Question is the BLOCKED: Need decision payload. Agents return it as

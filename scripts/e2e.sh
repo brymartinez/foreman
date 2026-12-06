@@ -149,14 +149,6 @@ EOF
 	cp "$root"/defaults/stages/*.md "$sandbox/stages/"
 	export FOREMAN_CONFIG="$sandbox/config.yaml" E2E_STATE="$state" E2E_ORIGIN="$sandbox/origin.git"
 	export PATH="$sandbox/bin:$PATH"
- # Provider quota is deterministic; e2e must never consult real subscriptions.
- cat >"$sandbox/bin/quota-axi" <<'EOF'
-#!/usr/bin/env bash
-claude=100; codex=100
-[ ! -f "$E2E_STATE/claude-exhausted" ] || claude=0
-[ ! -f "$E2E_STATE/codex-exhausted" ] || codex=0
-printf '{"providers":[{"provider":"claude","state":{"stale":false},"quotaSemantics":{"effectiveAvailability":[{"scope":"all_models","status":"known","effectivePercentRemaining":%s}]}},{"provider":"codex","state":{"stale":false},"quotaSemantics":{"effectiveAvailability":[{"scope":"all_models","status":"known","effectivePercentRemaining":%s}]}}]}' "$claude" "$codex"
-EOF
 
 	unset FOREMAN_TASKS_DIR
 
@@ -486,6 +478,10 @@ review_role=
 [[ "$prompt" == *"You are the adversarial reviewer"* || "$prompt" == *"You are the competing reviewer"* || "$prompt" == *"You are reviewing this change"* ]] && review_role=adversarial-review
 if [ -n "$review_role" ]; then
   echo "codex review" >>"$E2E_STATE/agents.log"
+  if [ -f "$E2E_STATE/codex-exhausted" ]; then
+    echo '{"type":"turn.failed","error":{"message":"Usage limit reached."}}'
+    exit 1
+  fi
   if [ "$review_role" = self-review ] && [ -f "$E2E_STATE/self-review-prompt.txt" ] && [ ! -f "$E2E_STATE/first-self-review-prompt.txt" ]; then cp "$E2E_STATE/self-review-prompt.txt" "$E2E_STATE/first-self-review-prompt.txt"; fi
   printf '%s' "$prompt" >"$E2E_STATE/$review_role-prompt.txt"
   [ "$review_role" != adversarial-review ] || cp "$E2E_STATE/$review_role-prompt.txt" "$E2E_STATE/review-prompt.txt"
@@ -729,12 +725,13 @@ scenario_quota_pause() {
  touch "$state/codex-exhausted"
  check "the task starts with available Claude" start 42
  local file="$sandbox/tasks/acme-widgets-42.md"
- check "the role pauses for quota exhaustion" eventually 15 grep -Eq '^state: FAILED$' "$file"
+ check "the role pauses for quota exhaustion" eventually 15 grep -Eq '^state: PAUSED$' "$file"
  check "the pending adversarial action is retained" contains "$file" "kind: adversarial_review"
  check "quota does not create a skipped verdict" bash -c "! grep -q 'verdict: skipped' '$file'"
  check "the PR does not open before a clean adversarial review" bash -c "! grep -q '^claude open-pr$' '$state/agents.log'"
  check "self-review ran before the pause" contains "$state/agents.log" "claude self-review"
- check "the quota reason is recorded" contains "$file" "codex"
+ check "the quota reason is recorded" contains "$file" "codex quota exhausted"
+ check "the retry is saved" contains "$file" "retry_at:"
 }
 
 scenario_self_assessment() {

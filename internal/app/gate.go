@@ -23,6 +23,15 @@ func (a App) gate(ctx context.Context, recs []*task.Record) (map[task.Key][]stri
 	var warnings []error
 	for i, r := range recs {
 		if !watched(r) {
+			if r.State == task.Paused {
+				updated, err := a.resumeQuota(ctx, r)
+				if err != nil {
+					warnings = append(warnings, fmt.Errorf("resume %s#%d after quota pause: %w", r.Repo, r.Number, err))
+				}
+				if updated != nil {
+					recs[i] = updated
+				}
+			}
 			continue
 		}
 		pr, err := a.GitHub.GetPullRequest(ctx, task.Key{Repo: r.Repo, Number: r.Delegation.PR})
@@ -48,6 +57,16 @@ func (a App) gate(ctx context.Context, recs []*task.Record) (map[task.Key][]stri
 				notes[r.Key] = append(notes[r.Key], note)
 			}
 			recs[i] = updated
+			continue
+		}
+		if pr.State == "open" && r.State == task.Paused {
+			updated, err := a.resumeQuota(ctx, r)
+			if err != nil {
+				warnings = append(warnings, fmt.Errorf("resume %s#%d after quota pause: %w", r.Repo, r.Number, err))
+			}
+			if updated != nil {
+				recs[i] = updated
+			}
 			continue
 		}
 		if r.State != task.PRClosed && !(pr.State == "merged" && r.Delegation.RunnerPID == 0) && !gated(r) && !rereview(r) && !unclaimed(r) {

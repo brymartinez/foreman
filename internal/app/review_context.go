@@ -74,10 +74,7 @@ func (a App) codeReview(ctx context.Context, rec *task.Record, kind task.ReviewK
 	if err != nil {
 		return agent.ReviewOutcome{}, err
 	}
-	var out agent.ReviewOutcome
-	if err = a.checkQuota(ctx, chosen, log); err == nil {
-		out, err = reviewer.Review(ctx, in)
-	}
+	out, err := reviewer.Review(ctx, in)
 	if out.Skipped && err == nil {
 		err = errors.New("review must complete before the task can advance")
 	}

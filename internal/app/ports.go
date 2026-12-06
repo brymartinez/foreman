@@ -421,29 +421,6 @@ type KnowledgeStore interface {
 	RecordOutcome(repo, task string, result knowledge.Result) error
 }
 
-type QuotaStatus int
-
-const (
-	QuotaUnknown QuotaStatus = iota
-	QuotaAvailable
-	// QuotaExhausted means the agent is confirmed to have no quota left on any model.
-	QuotaExhausted
-	// QuotaNotSetUp means the provider explicitly reports that the agent is absent.
-	QuotaNotSetUp
-)
-
-// Quota is one agent's availability. Percent is the share left when Status is known.
-type Quota struct {
-	Status  QuotaStatus
-	Percent float64
-}
-
-// QuotaChecker reports each agent's availability. An agent missing from the map is
-// unknown. An error means every agent is unknown, and says why.
-type QuotaChecker interface {
-	Quota(ctx context.Context) (map[task.Agent]Quota, error)
-}
-
 // WorkspaceAnswer is an answer a person wrote in the workspace store for a task's
 // oldest unanswered question.
 type WorkspaceAnswer struct {

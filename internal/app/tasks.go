@@ -14,6 +14,7 @@ var attention = map[task.State]int{
 	task.ReadyForHuman: 1,
 	task.Reviewed:      2,
 	task.Failed:        3,
+	task.Paused:        4,
 	task.WaitingForCI:  4,
 	// The stages a runner is in.
 	task.AdversarialReviewing: 5,

@@ -13,7 +13,7 @@ const (
 	PhaseAdversarialReview Phase = "adversarial_review"
 	PhaseOpeningPR         Phase = "opening_pr"
 	PhaseCI                Phase = "ci"
-	PhasePaused            Phase = "paused" // waiting on the developer: a decision, a failure, PR feedback
+	PhasePaused            Phase = "paused" // waiting on the developer or the provider
 	// PhaseEnded is a handed-over, merged, or closed PR. It is not measured.
 	PhaseEnded Phase = "ended"
 	// PhaseReview is the review rounds and the fix turns between them together, as
@@ -85,7 +85,7 @@ func (r *Record) PhaseOf() Phase {
 		return PhaseOpeningPR
 	case WaitingForCI:
 		return PhaseCI
-	case NeedsDecision, Failed, Reviewed:
+	case NeedsDecision, Failed, Reviewed, Paused:
 		return PhasePaused
 	case ReadyForHuman, Done, PRClosed:
 		return PhaseEnded

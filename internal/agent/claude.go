@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/brymartinez/foreman/internal/task"
 )
@@ -134,21 +135,28 @@ func (c Claude) exec(ctx context.Context, in StartInput, args []string) (json.Ra
 	pr, pw := io.Pipe()
 	var result []byte
 	var tools map[string]int
+	var limit *QuotaError
 	done := make(chan struct{})
-	go func() { result, tools = consumeClaudeStream(pr, logOrDiscard(in.Log)); close(done) }()
+	go func() { result, tools, limit = consumeClaudeStream(pr, logOrDiscard(in.Log)); close(done) }()
 	runErr := c.Exec(ctx, Command{Name: c.Bin, Args: args, Dir: in.Worktree, Stdout: pw, Stderr: logOrDiscard(in.Log)})
 	pw.Close()
 	<-done
 	if result == nil {
+		if limit != nil {
+			return nil, task.Usage{Model: c.Model, ToolCalls: tools}, limit
+		}
 		return nil, task.Usage{Model: c.Model, ToolCalls: tools}, fmt.Errorf("claude printed no result (%v): %w", runErr, ErrNoSession)
 	}
 	var r claudeResult
 	_ = json.Unmarshal(result, &r)
+	usage := task.Usage{Model: c.Model, ClaudeInputTokens: r.Usage.InputTokens + r.Usage.CacheCreationInputTokens + r.Usage.CacheReadInputTokens, ClaudeCachedTokens: r.Usage.CacheReadInputTokens, ClaudeOutputTokens: r.Usage.OutputTokens, ClaudeCostUSD: r.TotalCostUSD, ClaudeTurns: 1, ToolCalls: tools}
+	if (r.IsError || len(r.StructuredOutput) == 0 || string(r.StructuredOutput) == "null") && (limit != nil || claudeQuotaMessage(r.Result)) {
+		return nil, usage, cmp.Or(limit, &QuotaError{Agent: task.Claude})
+	}
 	// A resume of a missing session reports error_during_execution without a turn.
 	if r.IsError && r.NumTurns == 0 && r.Subtype == "error_during_execution" {
 		return nil, task.Usage{}, fmt.Errorf("claude ran no turn (%v): %w", runErr, ErrNoSession)
 	}
-	usage := task.Usage{Model: c.Model, ClaudeInputTokens: r.Usage.InputTokens + r.Usage.CacheCreationInputTokens + r.Usage.CacheReadInputTokens, ClaudeCachedTokens: r.Usage.CacheReadInputTokens, ClaudeOutputTokens: r.Usage.OutputTokens, ClaudeCostUSD: r.TotalCostUSD, ClaudeTurns: 1, ToolCalls: tools}
 	raw, err := parseClaudeResult(result, in.Log)
 	if err != nil && runErr != nil {
 		return nil, usage, fmt.Errorf("claude exited: %w (%w)", runErr, err)
@@ -159,7 +167,8 @@ func (c Claude) exec(ctx context.Context, in StartInput, args []string) (json.Ra
 // consumeClaudeStream copies each event line to the log and returns the last result
 // event and the tool_use blocks counted by tool name. Other events can follow the
 // result, so it reads to the end.
-func consumeClaudeStream(r io.Reader, log io.Writer) ([]byte, map[string]int) {
+func consumeClaudeStream(r io.Reader, log io.Writer) ([]byte, map[string]int, *QuotaError) {
+	var limit *QuotaError
 	var result []byte
 	var tools map[string]int
 	sc := bufio.NewScanner(r)
@@ -171,7 +180,12 @@ func consumeClaudeStream(r io.Reader, log io.Writer) ([]byte, map[string]int) {
 		}
 		fmt.Fprintf(log, "%s\n", line)
 		var ev struct {
-			Type    string `json:"type"`
+			Type      string `json:"type"`
+			RateLimit struct {
+				Status         string `json:"status"`
+				ResetsAt       int64  `json:"resetsAt"`
+				IsUsingOverage bool   `json:"isUsingOverage"`
+			} `json:"rate_limit_info"`
 			Message struct {
 				Content []struct {
 					Type string `json:"type"`
@@ -185,6 +199,14 @@ func consumeClaudeStream(r io.Reader, log io.Writer) ([]byte, map[string]int) {
 		switch ev.Type {
 		case "result":
 			result = bytes.Clone(line)
+		case "rate_limit_event":
+			limit = nil
+			if ev.RateLimit.Status == "rejected" && !ev.RateLimit.IsUsingOverage {
+				limit = &QuotaError{Agent: task.Claude}
+				if ev.RateLimit.ResetsAt > 0 {
+					limit.ResetAt = time.Unix(ev.RateLimit.ResetsAt, 0)
+				}
+			}
 		case "assistant":
 			for _, c := range ev.Message.Content {
 				if c.Type == "tool_use" && c.Name != "" {
@@ -197,7 +219,7 @@ func consumeClaudeStream(r io.Reader, log io.Writer) ([]byte, map[string]int) {
 		}
 	}
 	_, _ = io.Copy(io.Discard, r)
-	return result, tools
+	return result, tools, limit
 }
 
 var transcriptUnsafe = regexp.MustCompile(`[^a-zA-Z0-9]`)

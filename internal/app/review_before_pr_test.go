@@ -753,7 +753,6 @@ func TestReviewBeforePRPublishesWithoutAnAgentWhenScreenshotsAreUnneeded(t *test
 	rec.Reviews = []task.Review{{Round: 1, Reviewer: task.Codex, Head: d.LocalHead,
 		Proposal: task.ProposalDigest(d.ProposedTitle, d.ProposedBody), Clean: true, At: now,
 		Scope: d.ScopeDigest, Plan: d.PlanDigest}}
-	f.app.Quota = fakeQuota{q: map[task.Agent]Quota{task.Claude: {Status: QuotaExhausted}}}
 	f.gh.onCreate = func(branch, base, title, body string) {
 		pr := fixturePR()
 		pr.HeadRefName, pr.BaseRefName, pr.HeadSHA = branch, base, f.wt.pushedHead
