@@ -1,13 +1,14 @@
 // Package portable moves local work between Foreman databases as one versioned
 // YAML file. An export carries local issues with their confirmed triage, notes,
 // tags, requirements, plans, decisions, review findings, checkpoints, and branch,
-// commit, and PR references, and optionally the curated learnings of repositories.
+// commit, and PR references, and optionally each repository's knowledge log.
 // It never carries credentials, provider session IDs, raw logs, live runner state,
 // or machine-specific paths. An import restores records only: it starts no agent
 // and writes to no tracker.
 package portable
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/brymartinez/foreman/internal/knowledge"
@@ -19,10 +20,30 @@ const Format = "foreman-work/1"
 
 // File is the whole export.
 type File struct {
-	Format     string               `yaml:"format"`
-	ExportedAt time.Time            `yaml:"exported_at"`
-	Issues     []Issue              `yaml:"issues"`
-	Learnings  []knowledge.Snapshot `yaml:"learnings,omitempty"`
+	Format     string      `yaml:"format"`
+	ExportedAt time.Time   `yaml:"exported_at"`
+	Issues     []Issue     `yaml:"issues"`
+	Knowledge  []Knowledge `yaml:"knowledge,omitempty"`
+}
+
+// Knowledge is one repository's knowledge log. Each event is kept as the one line
+// of JSON the log stores, so its id still matches its content after the trip.
+type Knowledge struct {
+	Repo   string   `yaml:"repo"`
+	Events []string `yaml:"events"`
+}
+
+// parsed reads the log's events, failing on any line that does not parse.
+func (k Knowledge) parsed() ([]knowledge.Event, error) {
+	out := make([]knowledge.Event, 0, len(k.Events))
+	for i, line := range k.Events {
+		e, err := knowledge.ParseEvent(line)
+		if err != nil {
+			return nil, fmt.Errorf("event %d: %w", i+1, err)
+		}
+		out = append(out, e)
+	}
+	return out, nil
 }
 
 // Issue is one local issue and, when work has started on it, that work.

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/brymartinez/foreman/internal/agent"
-	"github.com/brymartinez/foreman/internal/knowledge"
 	"github.com/brymartinez/foreman/internal/store"
 	"github.com/brymartinez/foreman/internal/task"
 )
@@ -266,23 +265,23 @@ func TestLearningPublishesTheRepositoryKnowledgeAfterApply(t *testing.T) {
 	}
 }
 
-func TestIngestPublishesTheRepositoryKnowledgeAfterReplace(t *testing.T) {
-	src := machine(t, kEval("1", 0, "Wrap errors with the operation name.", knowledge.Maintainer))
-	dst := machine(t)
+func TestIngestPublishesRepositoryKnowledgeAfterAppend(t *testing.T) {
+	src, store := knowledgeApp(t)
+	learn(t, store, kRepo, "1", "Wrap errors with the operation name.")
+	data, err := src.ExportKnowledge(kRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := knowledgeApp(t)
 	ws := &fakeWorkspace{}
-	a := knowledgeApp(dst, &stubMerger{})
 	a.Workspace = ws
-	res, err := a.IngestKnowledge(context.Background(), IngestInput{Data: exportOf(t, src)})
-	if err != nil || !res.Saved {
-		t.Fatalf("res = %+v, %v", res, err)
+	res, err := a.IngestKnowledge(context.Background(), IngestInput{Data: data, DryRun: true})
+	if err != nil || res.Saved || len(ws.knowledge) != 0 {
+		t.Fatalf("dry run = %+v, %v; published %+v", res, err, ws.knowledge)
 	}
-	if len(ws.knowledge) != 1 || ws.knowledge[0] != kRepo {
-		t.Fatalf("published knowledge = %v", ws.knowledge)
-	}
-	ws.knowledge = nil
-	a.IngestKnowledge(context.Background(), IngestInput{Data: exportOf(t, src), DryRun: true})
-	if len(ws.knowledge) != 0 {
-		t.Fatal("a dry run must not publish")
+	res, err = a.IngestKnowledge(context.Background(), IngestInput{Data: data})
+	if err != nil || !res.Saved || len(ws.knowledge) != 1 || ws.knowledge[0] != kRepo {
+		t.Fatalf("ingest = %+v, %v; published %+v", res, err, ws.knowledge)
 	}
 }
 

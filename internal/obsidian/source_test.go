@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/brymartinez/foreman/internal/knowledge"
 	"github.com/brymartinez/foreman/internal/workspace"
@@ -36,10 +37,10 @@ func TestReadSourceReadsNotesAndRejectsNonRegularFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	repository := workspace.KnowledgePublish{
-		Repo:     "o/r",
-		Snapshot: knowledge.Snapshot{Format: knowledge.FormatVersion, Repo: "o/r"},
+		Repo:   "o/r",
+		Append: []knowledge.Event{knowledge.NewOutcome("1", knowledge.Clean, time.Unix(1, 0))},
 	}
-	if err := b.WriteKnowledge(ctx, repository); err != nil {
+	if err := b.AppendKnowledge(ctx, repository); err != nil {
 		t.Fatal(err)
 	}
 	draft := writeNote(t, b, "Draft", "A draft issue.\n")
@@ -57,7 +58,7 @@ func TestReadSourceReadsNotesAndRejectsNonRegularFiles(t *testing.T) {
 	if e := byRef[draft]; e.ID != "" || e.Name != "Draft" || e.Description != "A draft issue." {
 		t.Fatalf("source draft = %+v", e)
 	}
-	if len(source.Knowledge) != 1 || source.Knowledge[0].Digest != workspace.SnapshotDigest(repository.Snapshot) {
+	if len(source.Knowledge) != 1 || source.Knowledge[0].Repo != repository.Repo || len(source.Knowledge[0].Events) != 1 || source.Knowledge[0].Events[0].ID != repository.Append[0].ID {
 		t.Fatalf("source knowledge = %+v", source.Knowledge)
 	}
 	link := filepath.Join(b.tasks(), "Link.md")

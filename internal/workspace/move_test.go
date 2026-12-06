@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/brymartinez/foreman/internal/config"
-	"github.com/brymartinez/foreman/internal/knowledge"
 	"github.com/brymartinez/foreman/internal/localissues"
 	"github.com/brymartinez/foreman/internal/task"
 )
@@ -35,9 +34,7 @@ func (h *harness) seedWorkspace() {
 	if _, err := h.s.DB.Exec(`INSERT INTO triage (id, decisions, confirmed_at) VALUES ('local/l-0b0b0b0b', 'Do the thing.', 'x')`); err != nil {
 		h.t.Fatal(err)
 	}
-	if err := h.know.Replace("o/r", snapshotOf("o/r", "Use tabs.")); err != nil {
-		h.t.Fatal(err)
-	}
+	h.appendKnowledge(knowledgeEvent("t1", "Use tabs."))
 }
 
 func (h *harness) marker() *Marker {
@@ -77,22 +74,13 @@ func TestMoveCopiesEveryEntryVerifiesItAndWritesTheMarker(t *testing.T) {
 	if got["o/r#5"].Record.Status != string(task.Implementing) {
 		t.Errorf("status = %q", got["o/r#5"].Record.Status)
 	}
-	if ks, _ := h.mem.ListKnowledge(h.ctx); len(ks) != 1 || ks[0].Digest != SnapshotDigest(mustSnapshot(t, h)) {
+	if ks, _ := h.mem.ListKnowledge(h.ctx); len(ks) != 1 || len(ks[0].Events) != 1 || ks[0].Events[0].ID != knowledgeEvent("t1", "Use tabs.").ID {
 		t.Errorf("knowledge = %+v", ks)
 	}
 	m := h.marker()
 	if m == nil || m.Backend != config.BackendNotion || m.Target != Target(notionCfg()) || m.Tasks != 2 || m.Issues != 1 || m.Repositories != 1 {
 		t.Fatalf("marker = %+v", m)
 	}
-}
-
-func mustSnapshot(t *testing.T, h *harness) (s knowledge.Snapshot) {
-	t.Helper()
-	s, err := h.know.Snapshot("o/r")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
 }
 
 func TestMoveRetryAfterAFailurePartwayMakesNoDuplicates(t *testing.T) {

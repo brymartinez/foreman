@@ -23,15 +23,13 @@ import (
 	"github.com/brymartinez/foreman/internal/task"
 )
 
-// KnowledgeStore is the host's knowledge, as the sync needs it.
+// KnowledgeStore is the host's knowledge log, as the sync needs it.
 type KnowledgeStore interface {
-	Snapshot(repo string) (knowledge.Snapshot, error)
-	Replace(repo string, x knowledge.Snapshot) error
+	Events(repo string) ([]knowledge.Event, error)
+	// Append adds the events the host's log lacks and returns how many it added.
+	Append(repo string, events ...knowledge.Event) (int, error)
+	Learnings(repo string) ([]knowledge.Learning, error)
 	Repos() ([]string, error)
-	Busy(repo string) bool
-	// Lock is the learner's lock: it fails with knowledge.ErrLocked while a learner
-	// holds it.
-	Lock(repo string) (func(), error)
 }
 
 // Sync keeps the host database and the workspace store in step. It implements
@@ -684,50 +682,3 @@ func (s *Sync) clearStaleAnswer(ctx context.Context, id string) error {
 func replyCode(id, question string) string {
 	return hash(id, question)[:12]
 }
-
-// PublishKnowledge writes one repository's knowledge to the store, unless the
-// store's entry for it does not parse: that entry is neither adopted nor
-// overwritten until someone fixes it.
-func (s *Sync) PublishKnowledge(ctx context.Context, repo string) error {
-	unlock, err := s.lock(ctx, "publish:knowledge:"+repo)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	prev, err := s.row("knowledge", repo)
-	if err != nil {
-		return err
-	}
-	if prev.AnswerDigest == pausedMark {
-		return nil
-	}
-	snap, err := s.Knowledge.Snapshot(repo)
-	if err != nil {
-		return err
-	}
-	if snap.Empty() {
-		return nil
-	}
-	digest := SnapshotDigest(snap)
-	if digest == prev.Digest {
-		return nil
-	}
-	if !s.Reseed {
-		// Leave a shared edit pending for approval, keeping the host snapshot.
-		entry, err := s.readKnowledgeEntry(ctx, repo)
-		if err != nil {
-			return fmt.Errorf("publish knowledge of %s: %w", repo, err)
-		}
-		if entry != nil && !errors.Is(entry.ParseErr, ErrNoPayload) &&
-			(entry.ParseErr != nil || entry.Digest != prev.Digest) {
-			return nil
-		}
-	}
-	if err := s.Backend.WriteKnowledge(ctx, KnowledgePublish{Repo: repo, Snapshot: snap, Guidance: snap.Guidance(), Active: 0}); err != nil {
-		return fmt.Errorf("publish knowledge of %s: %w", repo, err)
-	}
-	return s.saveRow("knowledge", repo, row{Ref: prev.Ref, Digest: digest})
-}
-
-// pausedMark in a knowledge row's answer_digest means the store's entry is broken.
-const pausedMark = "paused"

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/brymartinez/foreman/internal/agent"
+	"github.com/brymartinez/foreman/internal/db"
 	"github.com/brymartinez/foreman/internal/knowledge"
 	"github.com/brymartinez/foreman/internal/task"
 )
@@ -31,11 +33,22 @@ func proposal(text string) knowledge.Proposal {
 	return knowledge.Proposal{Kind: knowledge.Convention, Text: text, Scope: knowledge.Reusable, Why: "seen in review", Source: knowledge.Observed}
 }
 
+func newKnowledgeStore(t *testing.T) knowledge.SQLStore {
+	t.Helper()
+	dir := t.TempDir()
+	d, err := db.Open(filepath.Join(dir, "foreman.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	return knowledge.SQLStore{DB: d, Dir: dir, Now: func() time.Time { return t0 }}
+}
+
 // learnFixture is a task that finished with a clean review on its second round.
-func learnFixture(t *testing.T) (fixture, *fakeEvaluator, knowledge.Store) {
+func learnFixture(t *testing.T) (fixture, *fakeEvaluator, knowledge.SQLStore) {
 	t.Helper()
 	f := newFixture()
-	ks := knowledge.Store{Dir: t.TempDir()}
+	ks := newKnowledgeStore(t)
 	ev := &fakeEvaluator{out: agent.Evaluation{Assessment: "went fine", Proposals: []knowledge.Proposal{proposal("Run make lint before pushing.")}}}
 	f.app.Knowledge, f.app.Evaluator, f.app.LearningBudgetUSD, f.app.Learning = ks, ev, 0.75, true
 	f.store.recs[learnKey] = &task.Record{
@@ -145,12 +158,15 @@ func TestLearnFailedTurnLeavesStoreAndFingerprintUnchanged(t *testing.T) {
 	}
 }
 
-func TestLearnRerunReplacesTheTasksEvidence(t *testing.T) {
+func TestLearnRerunKeepsHistoryAndUsesTheNewestEvaluation(t *testing.T) {
 	f, ev, ks := learnFixture(t)
 	ctx := context.Background()
 	if err := f.app.Learn(ctx, learnKey, io.Discard); err != nil {
 		t.Fatal(err)
 	}
+	next := f.app.Now().Add(time.Hour)
+	ks.Now = func() time.Time { return next }
+	f.app.Now = ks.Now
 	ev.out.Proposals = []knowledge.Proposal{proposal("Keep old flags working.")}
 	if err := f.app.Learn(ctx, learnKey, io.Discard); err != nil {
 		t.Fatal(err)
@@ -160,21 +176,25 @@ func TestLearnRerunReplacesTheTasksEvidence(t *testing.T) {
 	for _, l := range ls {
 		status[l.Text] = l.Status
 	}
-	if status["Run make lint before pushing."] != knowledge.Retired || status["Keep old flags working."] != knowledge.Candidate {
+	events, err := ks.Events("acme/api")
+	if err != nil || len(events) != 2 {
+		t.Fatalf("evaluation history = %+v, %v", events, err)
+	}
+	if len(status) != 1 || status["Keep old flags working."] != knowledge.Candidate {
 		t.Errorf("statuses = %v", status)
 	}
 }
 
 func TestLearnGivesTheEvaluatorOnlyItsOwnRepositorysLearnings(t *testing.T) {
 	f, ev, ks := learnFixture(t)
-	other := knowledge.Evaluation{Task: "3", TaskAt: t0, At: t0, Assessment: "OTHER-REPO-ASSESSMENT", Proposals: []knowledge.Proposal{
-		{Kind: knowledge.Fact, Text: "Other repository fact.", Scope: knowledge.Reusable, Source: knowledge.Maintainer},
+	other := knowledge.Evaluation{Task: "3", TaskAt: t0, At: t0, Assessment: "OTHER-REPO-ASSESSMENT", MaintainerRefs: []string{"D1"}, Proposals: []knowledge.Proposal{
+		{Kind: knowledge.Fact, Text: "Other repository fact.", Scope: knowledge.Reusable, Source: knowledge.Maintainer, Cites: []string{"D1"}},
 	}}
 	if err := ks.Apply("acme/web", other); err != nil {
 		t.Fatal(err)
 	}
-	own := knowledge.Evaluation{Task: "40", TaskAt: t0.Add(-time.Hour), At: t0, Assessment: "earlier task in api", Proposals: []knowledge.Proposal{
-		{Kind: knowledge.Fact, Text: "The api uses sqlc.", Scope: knowledge.Reusable, Source: knowledge.Maintainer},
+	own := knowledge.Evaluation{Task: "40", TaskAt: t0.Add(-time.Hour), At: t0, Assessment: "earlier task in api", MaintainerRefs: []string{"D1"}, Proposals: []knowledge.Proposal{
+		{Kind: knowledge.Fact, Text: "The api uses sqlc.", Scope: knowledge.Reusable, Source: knowledge.Maintainer, Cites: []string{"D1"}},
 	}}
 	if err := ks.Apply("acme/api", own); err != nil {
 		t.Fatal(err)

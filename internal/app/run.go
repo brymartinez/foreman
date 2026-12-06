@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/brymartinez/foreman/internal/agent"
+	"github.com/brymartinez/foreman/internal/knowledge"
 	"github.com/brymartinez/foreman/internal/task"
 )
 
@@ -124,6 +125,7 @@ func (a App) RunTask(ctx context.Context, key task.Key, pid int, token string, l
 	if err := r.loop(firstStep(rec, len(feedback))); err != nil {
 		return err
 	}
+	a.recordOutcome(r.rec, log)
 	a.learnAfterRun(r.rec, log)
 	return nil
 }
@@ -779,7 +781,8 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 	} else if findings != nil {
 		resume = agent.FindingsMessage(*findings)
 	}
-	if findings != nil && findings.Kind == task.SelfReview && rec.ChangeRequestsSinceDecision() > a.fixRounds() {
+	atSelfReviewLimit := findings != nil && findings.Kind == task.SelfReview && rec.ChangeRequestsSinceDecision() > a.fixRounds()
+	if atSelfReviewLimit {
 		resume += agent.SelfReviewLimitInstruction
 	}
 	if resume != "" && !planning {
@@ -797,6 +800,11 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 				return agent.Turn{}, err
 			}
 			resume += "\nUse this newly checked plan for the task.\n\n" + plan
+		}
+		if atSelfReviewLimit && action.Kind == task.FixSelfAction {
+			if guidance := a.repoKnowledge(rec, Issue{Title: rec.Title, Body: resume}, log); guidance != "" {
+				resume += "\n" + agent.KnowledgeIntro + guidance
+			}
 		}
 		in.Prompt = resume
 		return a.callRole(ctx, rec, adapter, in, action)
@@ -858,6 +866,9 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 		}
 		brief.PRInstructions = pr.Content()
 		fmt.Fprintf(log, "foreman: starting %s in %s\n", adapter.Name(), d.Worktree)
+	}
+	if brief.ReviewLimitReached {
+		brief.Knowledge = a.repoKnowledge(rec, Issue{Title: brief.Title, Body: brief.PlanText}, log)
 	}
 	in.Prompt = agent.ImplementationPrompt(brief)
 	if planning {
@@ -1121,24 +1132,57 @@ const (
 	promptKnowledge = 2000
 )
 
-// repoKnowledge is the repository's learnings that best match the issue, as Markdown
-// bullets. Knowledge is advisory, so a read error only drops it from the prompt.
-func (a App) repoKnowledge(repo task.Repo, issue Issue, log io.Writer) string {
+// repoKnowledge is the repository's highest-ranked active learnings, as Markdown
+// bullets, and it records in the log that this task's prompt carried them, so how
+// the task ends counts toward their rank. Knowledge is advisory, so a read error
+// only drops it from the prompt, and a failed record only goes to the log.
+func (a App) repoKnowledge(rec *task.Record, issue Issue, log io.Writer) string {
 	if a.Knowledge == nil {
 		return ""
 	}
+	repo := string(rec.Repo)
 	query := strings.Join(append([]string{issue.Title, issue.Body}, issue.Labels...), "\n")
 	// knowledgeSection adds the intro and one trailing newline to the bullets.
-	ls, err := a.Knowledge.Select(string(repo), query, promptLearnings, promptKnowledge-len(agent.KnowledgeIntro)-1)
+	ls, err := a.Knowledge.Select(repo, query, promptLearnings, promptKnowledge-len(agent.KnowledgeIntro)-1)
 	if err != nil {
 		fmt.Fprintf(log, "foreman: starting without repository knowledge: %v\n", err)
 		return ""
 	}
 	var s strings.Builder
+	ids := make([]string, 0, len(ls))
 	for _, l := range ls {
 		s.WriteString("- " + l.Text + "\n")
+		ids = append(ids, l.ID)
+	}
+	if err := a.Knowledge.RecordUse(repo, learnTaskID(rec.Key), ids); err != nil {
+		fmt.Fprintf(log, "foreman: record the learnings this prompt carried: %v\n", err)
 	}
 	return s.String()
+}
+
+// recordOutcome appends how the task's run ended, for the learnings its prompts
+// carried: clean after a clean competing review, fix_limit while it waits on a
+// fix-limit decision, stopped when it failed or its PR closed. A run that ends any
+// other way, such as on an ordinary question, has no outcome yet.
+func (a App) recordOutcome(rec *task.Record, log io.Writer) {
+	if a.Knowledge == nil || rec == nil {
+		return
+	}
+	var result knowledge.Result
+	switch {
+	case rec.State == task.Failed || rec.State == task.PRClosed:
+		result = knowledge.Stopped
+	case rec.State == task.NeedsDecision && rec.Pending() != nil &&
+		(rec.Pending().Diagnosis != nil || rec.ChangeRequestsSinceDecision() > a.fixRounds()):
+		result = knowledge.FixLimit
+	case rec.LatestCompeting() != nil && rec.LatestCompeting().Clean:
+		result = knowledge.Clean
+	default:
+		return
+	}
+	if err := a.Knowledge.RecordOutcome(string(rec.Repo), learnTaskID(rec.Key), result); err != nil {
+		fmt.Fprintf(log, "foreman: record how the task ended for its learnings: %v\n", err)
+	}
 }
 
 // verifyPR checks the agent's pr_opened claim against GitHub: the PR must be open,

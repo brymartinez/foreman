@@ -9,13 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brymartinez/foreman/internal/knowledge"
 	"github.com/brymartinez/foreman/internal/task"
 )
 
 func TestRunnerStartsOneLearnerAfterACleanReview(t *testing.T) {
 	f := newFixture()
-	f.app.Knowledge, f.app.Learning = knowledge.Store{Dir: t.TempDir()}, true
+	f.app.Knowledge, f.app.Learning = newKnowledgeStore(t), true
 	key := started(t, f, startReq(t))
 	f.claude.turn = prTurn("sid-1")
 	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
@@ -28,7 +27,7 @@ func TestRunnerStartsOneLearnerAfterACleanReview(t *testing.T) {
 
 func TestRunnerStartsNoLearnerWhenLearningIsOff(t *testing.T) {
 	f := newFixture()
-	f.app.Knowledge = knowledge.Store{Dir: t.TempDir()}
+	f.app.Knowledge = newKnowledgeStore(t)
 	key := started(t, f, startReq(t))
 	f.claude.turn = prTurn("sid-1")
 	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
@@ -41,7 +40,7 @@ func TestRunnerStartsNoLearnerWhenLearningIsOff(t *testing.T) {
 
 func TestRunnerStartsNoLearnerWhenTheReviewFails(t *testing.T) {
 	f := newFixture()
-	f.app.Knowledge, f.app.Learning = knowledge.Store{Dir: t.TempDir()}, true
+	f.app.Knowledge, f.app.Learning = newKnowledgeStore(t), true
 	key := started(t, f, startReq(t))
 	f.claude.turn = prTurn("sid-1")
 	f.codex.reviewErr = errors.New("reviewer crashed")
@@ -53,7 +52,7 @@ func TestRunnerStartsNoLearnerWhenTheReviewFails(t *testing.T) {
 
 func TestALearnerThatFailsToStartLeavesTheRunAndTaskAlone(t *testing.T) {
 	f := newFixture()
-	f.app.Knowledge, f.app.Learning = knowledge.Store{Dir: t.TempDir()}, true
+	f.app.Knowledge, f.app.Learning = newKnowledgeStore(t), true
 	f.runners.learnErr = errors.New("no executable")
 	key := started(t, f, startReq(t))
 	f.claude.turn = prTurn("sid-1")

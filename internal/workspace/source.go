@@ -45,14 +45,9 @@ func NewSourceSnapshot(tasks []TaskEntry, repositories []KnowledgeEntry) (Source
 
 	repos := make(map[string]string, len(repositories))
 	for _, entry := range repositories {
-		if entry.ParseErr != nil {
-			return SourceSnapshot{}, fmt.Errorf("source knowledge %q: %w", entry.Ref, entry.ParseErr)
-		}
-		if !knowledge.ValidRepo(entry.Repo) || entry.Snapshot == nil {
-			return SourceSnapshot{}, fmt.Errorf("source knowledge %q has no valid repository and snapshot", entry.Ref)
-		}
-		if entry.Snapshot.Repo != entry.Repo {
-			return SourceSnapshot{}, fmt.Errorf("source knowledge for %s (%q) holds the snapshot for %s", entry.Repo, entry.Ref, entry.Snapshot.Repo)
+		// A log line that does not parse is skipped here as everywhere else.
+		if !knowledge.ValidRepo(entry.Repo) {
+			return SourceSnapshot{}, fmt.Errorf("source knowledge %q has no valid repository", entry.Ref)
 		}
 		if prev, ok := repos[entry.Repo]; ok {
 			return SourceSnapshot{}, fmt.Errorf("source knowledge for %s appears in %q and %q", entry.Repo, prev, entry.Ref)

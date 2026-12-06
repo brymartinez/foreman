@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/brymartinez/foreman/internal/knowledge"
 	"github.com/brymartinez/foreman/internal/workspace"
 )
 
@@ -17,6 +16,12 @@ const (
 	sectionTitle     = "Foreman record"
 	descriptionTitle = "Issue description"
 	descriptionEnd   = "End of imported issue description"
+	// A knowledge page holds two sections Foreman owns: the rendered guidance, which
+	// each publish replaces, and the log, which only ever grows by appended code
+	// blocks. The log's text is every code block's text joined in page order.
+	guidanceTitle = "Repository guidance"
+	guidanceEnd   = "End of repository guidance"
+	logTitle      = "Knowledge log"
 	// endMarker is the last block of a complete section. A heading with children
 	// but no marker is a publish that failed midway, and readers skip it.
 	endMarker = "End of Foreman record"
@@ -118,11 +123,15 @@ func paragraphs(s string) []any {
 
 // codeBlocks holds payload in code blocks, each within the rich-text item limit.
 func codeBlocks(payload string) []any {
+	return codeBlocksIn(payload, "yaml")
+}
+
+func codeBlocksIn(payload, language string) []any {
 	var out []any
 	r := []rune(payload)
 	for len(r) > 0 {
 		n := min(len(r), codeBlockSize)
-		out = append(out, block("code", map[string]any{"rich_text": richText(string(r[:n])), "language": "yaml"}))
+		out = append(out, block("code", map[string]any{"rich_text": richText(string(r[:n])), "language": language}))
 		r = r[n:]
 	}
 	return out
@@ -186,8 +195,13 @@ func (b blockObj) text() string {
 
 func sectionLink(page, title string) string {
 	kind := "record"
-	if title == descriptionTitle {
+	switch title {
+	case descriptionTitle:
 		kind = "description"
+	case guidanceTitle:
+		kind = "guidance"
+	case logTitle:
+		kind = "log"
 	}
 	return "https://github.com/brymartinez/foreman#notion-" + kind + "-" + strings.ReplaceAll(page, "-", "")
 }
@@ -296,6 +310,8 @@ type pageBody struct {
 	DescBlocks int
 	// Payloads is each Foreman record section's code blocks, in page order.
 	Payloads []sectionPayload
+	// Log is the knowledge log section's code blocks joined, in page order.
+	Log string
 }
 
 // readBody reads a page's blocks: the user's text outside Foreman's sections and
@@ -308,6 +324,23 @@ func (c *Client) readBody(ctx context.Context, page string) (pageBody, error) {
 	var body pageBody
 	var userBlocks, imported []blockObj
 	for _, b := range blocks {
+		if b.ownsSection(page, guidanceTitle) {
+			continue
+		}
+		if b.ownsSection(page, logTitle) {
+			kids, err := c.blocksOf(ctx, b.ID)
+			if err != nil {
+				return pageBody{}, err
+			}
+			var log strings.Builder
+			for _, k := range kids {
+				if k.Type == "code" {
+					log.WriteString(k.text())
+				}
+			}
+			body.Log += log.String()
+			continue
+		}
 		if b.ownsSection(page, descriptionTitle) {
 			kids, err := c.blocksOf(ctx, b.ID)
 			if err != nil {
@@ -360,8 +393,9 @@ func legacyPayload(payload string) bool {
 	if _, err := workspace.Parse([]byte(payload)); err == nil {
 		return true
 	}
-	_, err := knowledge.Parse([]byte(payload))
-	return err == nil
+	// Knowledge an earlier version wrote; only its format line is checked, because
+	// the format itself is no longer read.
+	return strings.Contains(payload, "format: foreman-knowledge/")
 }
 
 func endsWith(kids []blockObj, text string) bool {
@@ -396,6 +430,36 @@ func descriptionLines(blocks []blockObj) ([]string, int) {
 func (c *Client) replaceSection(ctx context.Context, page string, text, payload string) error {
 	kids := append(paragraphs(text), codeBlocks(payload)...)
 	return c.replaceOwnedSection(ctx, page, sectionTitle, endMarker, kids)
+}
+
+// appendLog appends text to the page's knowledge log section, creating the section
+// when the page has none. blocks are the page's top-level blocks as read before.
+func (c *Client) appendLog(ctx context.Context, page string, blocks []blockObj, text string) error {
+	kids := codeBlocksIn(text, "json")
+	for _, b := range blocks {
+		if b.ownsSection(page, logTitle) {
+			_, err := c.appendBlocks(ctx, b.ID, kids)
+			return err
+		}
+	}
+	first := kids[:takeBlocks(kids)]
+	label := []any{map[string]any{"type": "text", "text": map[string]any{
+		"content": logTitle, "link": map[string]string{"url": sectionLink(page, logTitle)},
+	}}}
+	heading := block("heading_2", map[string]any{"rich_text": label, "is_toggleable": true, "children": first})
+	ids, err := c.appendBlocks(ctx, page, []any{heading})
+	if err != nil {
+		return err
+	}
+	if len(kids) > len(first) {
+		if len(ids) == 0 {
+			return &Error{Status: 500, Code: "no_block", Message: "the log heading was not created"}
+		}
+		if _, err := c.appendBlocks(ctx, ids[0], kids[len(first):]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *Client) replaceOwnedSection(ctx context.Context, page, title, end string, kids []any) error {

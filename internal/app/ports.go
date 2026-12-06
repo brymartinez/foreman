@@ -386,39 +386,39 @@ type Diagnoser interface {
 	Diagnose(ctx context.Context, in agent.EvaluateInput, sources []agent.DiagnosisSource) (agent.DiagnosisResult, error)
 }
 
-// Merger groups two machines' learnings about one repository in one tool-less turn.
-type Merger interface {
-	Merge(ctx context.Context, in agent.EvaluateInput, refs []string) (agent.MergeResult, error)
-}
-
-// KnowledgeStore keeps each repository's evaluations and learnings. repo is
-// "owner/name"; the store rejects anything that could reach another repository.
+// KnowledgeStore keeps each repository's append-only knowledge log and folds it
+// into ranked learnings. repo is "owner/name"; the store rejects anything that
+// could reach another repository.
 type KnowledgeStore interface {
 	// Lock takes the repository's evaluation lock without waiting, or returns
 	// knowledge.ErrLocked.
 	Lock(repo string) (func(), error)
 	// Busy reports whether an evaluation of repo holds the lock now.
 	Busy(repo string) bool
+	// Learnings returns every learning, ranked, including candidates and retired ones.
 	Learnings(repo string) ([]knowledge.Learning, error)
-	// Evaluation returns one task's stored evaluation, or nil.
+	// Evaluation returns one task's newest evaluation, or nil.
 	Evaluation(repo, task string) (*knowledge.Evaluation, error)
 	// Evaluations returns up to limit evaluations, newest task first.
 	Evaluations(repo string, limit int) ([]knowledge.Evaluation, error)
 	// Attempt returns the task's last evaluation attempt, or nil.
 	Attempt(repo, task string) (*knowledge.Attempt, error)
 	RecordAttempt(repo, task string, at knowledge.Attempt) error
-	// Apply stores ev, replacing the task's earlier evaluation and evidence.
+	// Apply appends ev as the task's newest evaluation.
 	Apply(repo string, ev knowledge.Evaluation) error
-	// Select returns at most limit active learnings, totalling at most maxChars of
-	// text, ranked by relevance to query.
+	// Select returns at most limit active learnings in rank order, totalling at
+	// most maxChars of text; words shared with query break ties.
 	Select(repo, query string, limit, maxChars int) ([]knowledge.Learning, error)
-	// Snapshot returns repo's learnings and every evaluation.
-	Snapshot(repo string) (knowledge.Snapshot, error)
-	// Digest hashes the stored learnings and evaluations.
-	Digest(repo string) (string, error)
-	// Replace stores x as repo's learnings and evaluations and rewrites knowledge.md,
-	// all or nothing.
-	Replace(repo string, x knowledge.Snapshot) error
+	// Events returns repo's whole log.
+	Events(repo string) ([]knowledge.Event, error)
+	// Append adds the events the log lacks and returns how many it added.
+	Append(repo string, events ...knowledge.Event) (int, error)
+	// Decide appends a maintainer's decision about an existing learning.
+	Decide(repo string, a knowledge.Action) error
+	// RecordUse appends the learnings a task's prompt carried.
+	RecordUse(repo, task string, learnings []string) error
+	// RecordOutcome appends how a task ended, when its prompts carried learnings.
+	RecordOutcome(repo, task string, result knowledge.Result) error
 }
 
 type QuotaStatus int

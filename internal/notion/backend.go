@@ -318,6 +318,9 @@ func (b *Backend) ListTasks(ctx context.Context) ([]workspace.TaskEntry, error) 
 	return b.readTasks(ctx, b.tasks.source, b.body, false)
 }
 
+// errNoPayload means a page holds no Foreman record payload at all.
+var errNoPayload = errors.New("the entry has no record payload")
+
 // ReadSource inventories an existing workspace without provisioning databases
 // or using cached page bodies.
 func (b *Backend) ReadSource(ctx context.Context) (workspace.SourceSnapshot, error) {
@@ -546,7 +549,7 @@ func (b *Backend) reseedDescription(ctx context.Context, ref string, p workspace
 	if len(body.LegacyParagraphs) > 0 || body.LegacyDescription != "" {
 		previous, err := previousDescription(body.Payloads, p.Record.ID)
 		plain := len(body.LegacyParagraphs) == body.DescBlocks
-		if errors.Is(err, workspace.ErrNoPayload) && plain && body.Description == body.LegacyDescription &&
+		if errors.Is(err, errNoPayload) && plain && body.Description == body.LegacyDescription &&
 			strings.HasPrefix(strings.TrimRight(p.Create.Description, "\n"), strings.TrimRight(body.LegacyDescription, "\n")) {
 			// Older failed moves can leave only the first flat paragraphs. A known
 			// prefix of the current SQLite text can continue in its existing blocks.
@@ -586,7 +589,7 @@ func previousDescription(payloads []sectionPayload, id string) (string, error) {
 		return nil
 	})
 	if i < 0 && err == nil {
-		err = workspace.ErrNoPayload
+		err = errNoPayload
 	}
 	return desc, err
 }
@@ -733,38 +736,22 @@ func (b *Backend) readKnowledge(ctx context.Context, source string, filter map[s
 		if err != nil {
 			return nil, err
 		}
-		e.ParseErr = workspace.ErrNoPayload
-		var snap knowledge.Snapshot
-		if i, perr := selectPayload(body.Payloads, func(text string) error {
-			x, err := knowledge.Parse([]byte(text))
-			snap = x
-			return err
-		}); i >= 0 {
-			e.Snapshot, e.ParseErr, e.Digest = &snap, nil, workspace.SnapshotDigest(snap)
-		} else if perr != nil {
-			e.ParseErr = perr
-		}
+		e.Events, e.Bad = knowledge.ReadLog(body.Log)
+		e.Legacy = len(body.Payloads) > 0
 		out = append(out, e)
 	}
 	return out, nil
 }
 
-func (b *Backend) WriteKnowledge(ctx context.Context, p workspace.KnowledgePublish) error {
+// AppendKnowledge creates the repository's page if it has none, replaces its
+// guidance section, appends the new events to its log section, and removes a
+// record section an earlier version wrote. It never edits a log block.
+func (b *Backend) AppendKnowledge(ctx context.Context, p workspace.KnowledgePublish) error {
 	if err := b.ready(ctx); err != nil {
 		return err
 	}
-	raw, err := knowledge.Format(p.Snapshot)
-	if err != nil {
-		return err
-	}
-	active := 0
-	for _, l := range p.Snapshot.Learnings {
-		if l.Status == knowledge.Active {
-			active++
-		}
-	}
 	props := map[string]any{
-		"Active learnings":   map[string]any{"number": active},
+		"Active learnings":   map[string]any{"number": p.Active},
 		"Updated by Foreman": map[string]any{"date": map[string]any{"start": b.now().Format(time.RFC3339)}},
 	}
 	page, err := b.findByID(ctx, b.knowledge.source, "Repository", p.Repo, "title")
@@ -787,7 +774,31 @@ func (b *Backend) WriteKnowledge(ctx context.Context, p workspace.KnowledgePubli
 		}
 	}
 	b.invalidate(ref)
-	return b.C.replaceSection(ctx, ref, p.Guidance, string(raw))
+	blocks, err := b.C.blocksOf(ctx, ref)
+	if err != nil {
+		return err
+	}
+	// The log goes first, so a publish cut short after it still leaves the events.
+	if len(p.Append) > 0 {
+		text, err := knowledge.EncodeLog(p.Append)
+		if err != nil {
+			return err
+		}
+		if err := b.C.appendLog(ctx, ref, blocks, text); err != nil {
+			return err
+		}
+	}
+	if err := b.C.replaceOwnedSection(ctx, ref, guidanceTitle, guidanceEnd, paragraphs(p.Guidance)); err != nil {
+		return err
+	}
+	for _, old := range blocks {
+		if old.Type == "heading_2" && old.text() == sectionTitle {
+			if err := b.C.do(ctx, "DELETE", "/v1/blocks/"+old.ID, nil, nil); err != nil && !IsNotFound(err) {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Check runs the connectivity check of R10 and stops at the first failure.

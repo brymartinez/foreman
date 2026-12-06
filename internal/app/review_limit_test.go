@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/brymartinez/foreman/internal/agent"
+	"github.com/brymartinez/foreman/internal/knowledge"
 	"github.com/brymartinez/foreman/internal/task"
 )
 
@@ -42,6 +43,10 @@ func TestSelfReviewLimitIsAssessedByTheImplementer(t *testing.T) {
 	for _, reject := range []bool{false, true} {
 		f := newFixture()
 		f.app.FixRounds = 1
+		store := newKnowledgeStore(t)
+		f.app.Knowledge = store
+		const guidance = "Run make lint before pushing."
+		learn(t, store, fixtureRepo, "seed", guidance)
 		key := started(t, f, startReq(t))
 		postedPlan(f, f.store.recs[key])
 		diag := &fakeDiagnoser{raw: diagnosedGap}
@@ -65,6 +70,29 @@ func TestSelfReviewLimitIsAssessedByTheImplementer(t *testing.T) {
 		got := f.store.recs[key]
 		if len(diag.inputs) != 0 || f.claude.starts != 3 || !strings.Contains(f.claude.prompts[2], "self-review fix limit is reached") {
 			t.Fatalf("limit did not reach the fresh correction: diagnosis %d starts %d", len(diag.inputs), f.claude.starts)
+		}
+		if strings.Contains(f.claude.prompts[1], guidance) || !strings.Contains(f.claude.prompts[2], guidance) {
+			t.Fatal("guidance must appear only in the fix-limit correction")
+		}
+		events, err := store.Events(fixtureRepo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var used, ended bool
+		want := knowledge.FixLimit
+		if reject {
+			want = knowledge.Clean
+		}
+		for _, event := range events {
+			if event.Use != nil && event.Use.Task == learnTaskID(key) && len(event.Use.Learnings) == 1 && event.Use.Learnings[0] == knowledge.LearningID(guidance) {
+				used = true
+			}
+			if event.Outcome != nil && event.Outcome.Task == learnTaskID(key) && event.Outcome.Result == want {
+				ended = true
+			}
+		}
+		if !used || !ended {
+			t.Fatalf("events = %+v, want use and outcome %s", events, want)
 		}
 		if reject {
 			if got.State != task.WaitingForCI || kinds(got) != "self! self! competing" {

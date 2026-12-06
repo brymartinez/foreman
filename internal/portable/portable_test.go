@@ -97,9 +97,6 @@ func exportYAML(t *testing.T, s Service, opts ExportOptions) (File, string) {
 		t.Fatal(err)
 	}
 	f.ExportedAt = time.Time{}
-	for i := range f.Learnings {
-		f.Learnings[i].ExportedAt = time.Time{}
-	}
 	raw, err := Marshal(f)
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +108,7 @@ func TestExportOmitsCredentialsSessionsLogsRunnerStateAndMachinePaths(t *testing
 	s := newService(t)
 	_, worked := seed(t, s)
 	_, text := exportYAML(t, s, ExportOptions{Learnings: true})
-	for _, secret := range []string{secretSession, secretPath, secretLog, secretEmail, "/Users/", "4242", "RunnerPID", "session", "raw judgment", "worktree"} {
+	for _, secret := range []string{secretSession, secretPath, secretLog, secretEmail, "/Users/", "4242", "RunnerPID", "session", "worktree"} {
 		if strings.Contains(text, secret) {
 			t.Errorf("the export contains %q", secret)
 		}
@@ -175,7 +172,7 @@ func TestOneIssueExportCarriesNoLearnings(t *testing.T) {
 	s := newService(t)
 	_, worked := seed(t, s)
 	f, err := s.Export(ctx, ExportOptions{IssueID: worked.ID})
-	if err != nil || len(f.Issues) != 1 || f.Issues[0].ID != worked.ID || len(f.Learnings) != 0 {
+	if err != nil || len(f.Issues) != 1 || f.Issues[0].ID != worked.ID || len(f.Knowledge) != 0 {
 		t.Fatalf("export = %+v, %v", f, err)
 	}
 	if _, err := s.Export(ctx, ExportOptions{IssueID: worked.ID, Learnings: true}); err == nil {
@@ -185,49 +182,51 @@ func TestOneIssueExportCarriesNoLearnings(t *testing.T) {
 		t.Fatalf("missing issue = %v", err)
 	}
 	// Learnings are opt in.
-	if f, _ := s.Export(ctx, ExportOptions{}); len(f.Learnings) != 0 {
+	if f, _ := s.Export(ctx, ExportOptions{}); len(f.Knowledge) != 0 {
 		t.Fatal("learnings were exported without opting in")
 	}
 }
 
-func TestLearningsKeepStatusAndHistoryButNotPendingProposalsOrEvaluations(t *testing.T) {
-	s := newService(t)
-	seed(t, s)
-	kn := knowledge.SQLStore{DB: s.DB}
-	// Retire the maintainer-backed learning so the export has a retired entry.
-	ev := knowledge.Evaluation{Task: "3", TaskAt: t0.Add(72 * time.Hour), At: t0.Add(73 * time.Hour), Fingerprint: "fp3", Assessment: "x", MaintainerRefs: []string{"D1"},
-		Revisions: []knowledge.Revision{{ID: "L1", Action: knowledge.Retire, Reason: "no longer true", Source: knowledge.Maintainer, Cites: []string{"D1"}}}}
-	if err := kn.Apply("acme/web", ev); err != nil {
+func TestPortableKnowledgeUnionsWholeLogsAcrossRepeatedImports(t *testing.T) {
+	src := newService(t)
+	seed(t, src)
+	const repo = "acme/web"
+	kn := knowledge.SQLStore{DB: src.DB}
+	action := knowledge.NewDecided(knowledge.Action{Learning: knowledge.LearningID("Wrap errors with the operation name."), Action: knowledge.ActRetire, Reason: "no longer true"}, t0.Add(72*time.Hour))
+	if _, err := kn.Append(repo, action); err != nil {
 		t.Fatal(err)
 	}
-	f, err := s.Export(ctx, ExportOptions{Learnings: true})
-	if err != nil || len(f.Learnings) != 1 {
-		t.Fatalf("export = %+v, %v", f, err)
-	}
-	snap := f.Learnings[0]
-	if snap.Repo != "acme/web" || len(snap.Evaluations) != 0 {
-		t.Fatalf("snapshot = %+v", snap)
-	}
-	statuses := map[string]knowledge.Status{}
-	for _, l := range snap.Learnings {
-		statuses[l.ID] = l.Status
-		if l.Status == knowledge.Candidate {
-			t.Errorf("pending proposal %s was exported", l.ID)
-		}
-	}
-	if statuses["L1"] != knowledge.Retired || len(snap.Learnings[0].History) == 0 {
-		t.Fatalf("the retired learning and its history were not kept: %+v", snap.Learnings)
+	file, _ := exportYAML(t, src, ExportOptions{Learnings: true})
+	if len(file.Knowledge) != 1 || len(file.Knowledge[0].Events) != 3 {
+		t.Fatalf("portable logs = %+v", file.Knowledge)
 	}
 	dst := newService(t)
-	if _, err := dst.Apply(ctx, f, Fail); err != nil {
+	destStore := knowledge.SQLStore{DB: dst.DB}
+	local := knowledge.NewOutcome("3", knowledge.Clean, t0)
+	if _, err := destStore.Append(repo, local); err != nil {
 		t.Fatal(err)
 	}
-	ls, _ := (knowledge.SQLStore{DB: dst.DB}).Learnings("acme/web")
-	if len(ls) != len(snap.Learnings) || ls[0].Status != knowledge.Retired {
-		t.Fatalf("imported learnings = %+v", ls)
+	for range 2 {
+		if _, err := dst.Apply(ctx, file, Fail); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if evs, _ := (knowledge.SQLStore{DB: dst.DB}).Evaluations("acme/web", 0); len(evs) != 0 {
-		t.Fatal("import brought raw evaluations")
+	want, err := kn.Events(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := destStore.Events(repo)
+	if err != nil || len(got) != 4 {
+		t.Fatalf("imported log = %+v, %v", got, err)
+	}
+	ids := map[string]bool{}
+	for _, event := range got {
+		ids[event.ID] = true
+	}
+	for _, event := range append(want, local) {
+		if !ids[event.ID] {
+			t.Errorf("missing event %s", event.ID)
+		}
 	}
 }
 
@@ -353,18 +352,14 @@ func TestParseRejectsInvalidFilesBeforeAnythingIsRead(t *testing.T) {
 	}
 }
 
-func TestParseRejectsPendingLearningsAndEvaluations(t *testing.T) {
-	f := File{Format: Format, ExportedAt: t0, Issues: []Issue{}, Learnings: []knowledge.Snapshot{{Format: knowledge.FormatVersion, Repo: "acme/web", NextID: 1,
-		Learnings: []knowledge.Learning{{ID: "L1", Kind: knowledge.Fact, Text: "A fact.", Status: knowledge.Candidate}}, Evaluations: []knowledge.Evaluation{}}}}
-	data, _ := Marshal(f)
-	if _, err := Parse(data); err == nil || !strings.Contains(err.Error(), "pending") {
-		t.Fatalf("a pending proposal parsed: %v", err)
+func TestParseRejectsInvalidKnowledgeEvents(t *testing.T) {
+	f := File{Format: Format, ExportedAt: t0, Issues: []Issue{}, Knowledge: []Knowledge{{Repo: "acme/web", Events: []string{`{"id":"invalid"}`}}}}
+	data, err := Marshal(f)
+	if err != nil {
+		t.Fatal(err)
 	}
-	f.Learnings[0].Learnings[0].Status = knowledge.Active
-	f.Learnings[0].Evaluations = []knowledge.Evaluation{{Task: "1", TaskAt: t0, At: t0}}
-	data, _ = Marshal(f)
-	if _, err := Parse(data); err == nil || !strings.Contains(err.Error(), "evaluations") {
-		t.Fatalf("raw evaluations parsed: %v", err)
+	if _, err := Parse(data); err == nil || !strings.Contains(err.Error(), "event 1") {
+		t.Fatalf("invalid event parse error = %v", err)
 	}
 }
 

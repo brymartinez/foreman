@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,7 +12,7 @@ import (
 const fixtureRepo = "testorg/example"
 
 // learn stores texts as active learnings of repo, backed by a maintainer.
-func learn(t *testing.T, ks knowledge.Store, repo, taskID string, texts ...string) {
+func learn(t *testing.T, ks knowledge.SQLStore, repo, taskID string, texts ...string) {
 	t.Helper()
 	ev := knowledge.Evaluation{Task: taskID, TaskAt: t0, At: t0, Fingerprint: "fp", Assessment: "ok", MaintainerRefs: []string{"D1"}}
 	for _, text := range texts {
@@ -25,19 +23,9 @@ func learn(t *testing.T, ks knowledge.Store, repo, taskID string, texts ...strin
 	}
 }
 
-func knowledgeSection(prompt string) string {
-	_, after, ok := strings.Cut(prompt, "## Repository knowledge\n\n")
-	if !ok {
-		return ""
-	}
-	_, after, _ = strings.Cut(after, "\n\n")
-	section, _, _ := strings.Cut(after, "\n\n## ")
-	return section
-}
-
 func TestPlanningAndImplementationTurnsOmitRepositoryKnowledge(t *testing.T) {
 	f := newFixture()
-	ks := knowledge.Store{Dir: t.TempDir()}
+	ks := newKnowledgeStore(t)
 	f.app.Knowledge = ks
 	learn(t, ks, fixtureRepo, "gh-1", "Run make lint before pushing.")
 	learn(t, ks, "other/repo", "gh-2", "Never touch the legacy billing module.")
@@ -67,7 +55,7 @@ func TestPlanningAndImplementationTurnsOmitRepositoryKnowledge(t *testing.T) {
 
 func TestRepositoryKnowledgeStaysOutOfPlanning(t *testing.T) {
 	f := newFixture()
-	ks := knowledge.Store{Dir: t.TempDir()}
+	ks := newKnowledgeStore(t)
 	f.app.Knowledge = ks
 	var texts []string
 	for _, w := range []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet"} {
@@ -87,7 +75,7 @@ func TestRepositoryKnowledgeStaysOutOfPlanning(t *testing.T) {
 func TestRunsWithoutTheKnowledgeSectionWhenTheStoreIsEmptyOrUnreadable(t *testing.T) {
 	t.Run("empty store", func(t *testing.T) {
 		f := newFixture()
-		f.app.Knowledge = knowledge.Store{Dir: t.TempDir()}
+		f.app.Knowledge = newKnowledgeStore(t)
 		key := started(t, f, startReq(t))
 		f.claude.turn = prTurn("sid-1")
 		if err := f.run(context.Background(), key, 4242, &strings.Builder{}); err != nil {
@@ -99,11 +87,11 @@ func TestRunsWithoutTheKnowledgeSectionWhenTheStoreIsEmptyOrUnreadable(t *testin
 	})
 	t.Run("unreadable store", func(t *testing.T) {
 		f := newFixture()
-		dir := t.TempDir()
-		f.app.Knowledge = knowledge.Store{Dir: dir}
-		path := filepath.Join(dir, "testorg", "example", "learnings.yaml")
-		os.MkdirAll(filepath.Dir(path), 0o700)
-		os.WriteFile(path, []byte("learnings: [unterminated"), 0o600)
+		ks := newKnowledgeStore(t)
+		if err := ks.DB.Close(); err != nil {
+			t.Fatal(err)
+		}
+		f.app.Knowledge = ks
 		key := started(t, f, startReq(t))
 		f.claude.turn = prTurn("sid-1")
 		var log strings.Builder

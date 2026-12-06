@@ -192,11 +192,13 @@ func TestANoteWhoseFrontmatterDoesNotParseIsReportedAndNeverRewritten(t *testing
 	}
 }
 
-func TestKnowledgeNotesLiveUnderOwnerAndRepoInTheExportFormat(t *testing.T) {
+func TestKnowledgeNotesKeepExistingLinesWhenAppending(t *testing.T) {
 	b := newBackend(t)
 	ctx := context.Background()
-	snap := knowledge.Snapshot{Format: knowledge.FormatVersion, Repo: "acme/widgets", NextID: 1, Learnings: []knowledge.Learning{}, Evaluations: []knowledge.Evaluation{}}
-	if err := b.WriteKnowledge(ctx, workspace.KnowledgePublish{Repo: "acme/widgets", Snapshot: snap}); err != nil {
+	repo := "acme/widgets"
+	first := knowledge.NewOutcome("1", knowledge.Clean, time.Unix(1, 0))
+	second := knowledge.NewOutcome("2", knowledge.Stopped, time.Unix(2, 0))
+	if err := b.AppendKnowledge(ctx, workspace.KnowledgePublish{Repo: repo, Append: []knowledge.Event{first}}); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(b.Vault, "Foreman", "Repository Knowledge", "acme", "widgets.md")
@@ -204,39 +206,45 @@ func TestKnowledgeNotesLiveUnderOwnerAndRepoInTheExportFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := knowledge.Parse(raw); err != nil {
-		t.Fatalf("the note is not in the export format: %v", err)
+	log, ok := splitKnowledge(string(raw))
+	if !ok {
+		t.Fatal("missing log")
 	}
-	os.WriteFile(path, []byte("not a knowledge export"), 0o644)
-	got, _ := b.ListKnowledge(ctx)
-	if len(got) != 1 || got[0].ParseErr == nil || got[0].Snapshot != nil {
-		t.Fatalf("a broken knowledge note must be reported, not adopted: %+v", got)
+	raw = []byte(strings.Replace(string(raw), log, log+"malformed\n", 1))
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.AppendKnowledge(ctx, workspace.KnowledgePublish{Repo: repo, Guidance: "New guidance", Append: []knowledge.Event{second}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.ListKnowledge(ctx)
+	if err != nil || len(got) != 1 || got[0].Bad != 1 || len(got[0].Events) != 2 || got[0].Events[0].ID != first.ID || got[0].Events[1].ID != second.ID {
+		t.Fatalf("read back %+v, %v", got, err)
+	}
+	updated, err := os.ReadFile(path)
+	if err != nil || !strings.HasPrefix(string(updated), "New guidance") || !strings.Contains(string(updated), log+"malformed\n") {
+		t.Fatalf("updated note = %q, %v", updated, err)
 	}
 }
 
 func TestRepositoriesThatDifferOnlyByALeadingDotKeepSeparateKnowledgeNotes(t *testing.T) {
 	b := newBackend(t)
 	ctx := context.Background()
+	want := map[string]string{}
 	for _, repo := range []string{"acme/.github", "acme/github", "acme/x."} {
-		snap := knowledge.Snapshot{Format: knowledge.FormatVersion, Repo: repo, NextID: 1, Learnings: []knowledge.Learning{}, Evaluations: []knowledge.Evaluation{}}
-		if err := b.WriteKnowledge(ctx, workspace.KnowledgePublish{Repo: repo, Snapshot: snap}); err != nil {
+		event := knowledge.NewOutcome(strings.TrimPrefix(repo, "acme/"), knowledge.Clean, time.Unix(1, 0))
+		want[repo] = event.ID
+		if err := b.AppendKnowledge(ctx, workspace.KnowledgePublish{Repo: repo, Append: []knowledge.Event{event}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got, err := b.ListKnowledge(ctx)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || len(got) != len(want) {
+		t.Fatalf("entries = %+v, %v", got, err)
 	}
-	have := map[string]string{}
-	for _, e := range got {
-		if e.Snapshot == nil {
-			t.Fatalf("%s did not parse: %v", e.Repo, e.ParseErr)
-		}
-		have[e.Repo] = e.Snapshot.Repo
-	}
-	for _, repo := range []string{"acme/.github", "acme/github", "acme/x."} {
-		if have[repo] != repo {
-			t.Fatalf("read back %v, want every repository under its own name", have)
+	for _, entry := range got {
+		if len(entry.Events) != 1 || entry.Events[0].ID != want[entry.Repo] {
+			t.Fatalf("entry = %+v", entry)
 		}
 	}
 }

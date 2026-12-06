@@ -1,5 +1,5 @@
 // Package db opens Foreman's SQLite database and applies its versioned schema.
-// Every store that persists state (tasks, triage, local issues, learnings) shares
+// Every store that persists state (tasks, triage, local issues, knowledge) shares
 // this one file.
 package db
 
@@ -139,6 +139,40 @@ CREATE TABLE start_reservations (
 	number      INTEGER NOT NULL,
 	external_id TEXT NOT NULL
 );
+`},
+	// Knowledge starts empty: the old learnings and evaluations are not converted.
+	// Attempts go too, so a refresh does not evaluate the finished backlog again,
+	// and the shared store's knowledge entries are published afresh.
+	{8, "append-only knowledge log", `
+DROP TABLE learnings;
+DROP TABLE evaluations;
+DELETE FROM attempts;
+DELETE FROM workspace_entries WHERE kind = 'knowledge';
+
+CREATE TABLE knowledge_events (
+	repo TEXT NOT NULL,
+	id   TEXT NOT NULL,
+	at   TEXT NOT NULL,
+	type TEXT NOT NULL,
+	data TEXT NOT NULL,
+	PRIMARY KEY (repo, id)
+);
+
+CREATE TRIGGER knowledge_events_no_update BEFORE UPDATE ON knowledge_events
+BEGIN SELECT RAISE(ABORT, 'knowledge events are append-only'); END;
+
+CREATE TRIGGER knowledge_events_no_delete BEFORE DELETE ON knowledge_events
+BEGIN SELECT RAISE(ABORT, 'knowledge events are append-only'); END;
+
+CREATE TRIGGER knowledge_events_no_replace BEFORE INSERT ON knowledge_events
+WHEN EXISTS (SELECT 1 FROM knowledge_events WHERE repo = NEW.repo AND id = NEW.id)
+BEGIN
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM knowledge_events
+    WHERE repo = NEW.repo AND id = NEW.id AND at = NEW.at AND type = NEW.type AND data = NEW.data
+  ) THEN RAISE(IGNORE)
+  ELSE RAISE(ABORT, 'knowledge events are append-only') END;
+END;
 `},
 }
 

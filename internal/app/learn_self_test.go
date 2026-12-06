@@ -107,13 +107,16 @@ func TestSelfReviewPracticeGapsFromTwoTasksFollowTheUsualPromotionAndWithdrawal(
 	}
 	status := func() knowledge.Status {
 		ls, _ := ks.Learnings("acme/api")
+		if len(ls) == 0 {
+			return ""
+		}
 		if len(ls) != 1 {
 			t.Fatalf("learnings = %+v", ls)
 		}
 		return ls[0].Status
 	}
 	ev.out = agent.Evaluation{Assessment: "stalled", Proposals: []knowledge.Proposal{practice}}
-	for _, step := range []struct {
+	for i, step := range []struct {
 		key      task.Key
 		proposes bool
 		want     knowledge.Status
@@ -121,9 +124,10 @@ func TestSelfReviewPracticeGapsFromTwoTasksFollowTheUsualPromotionAndWithdrawal(
 		{learnKey, true, knowledge.Candidate},
 		{second, true, knowledge.Active},
 		{learnKey, false, knowledge.Candidate},
-		{second, false, knowledge.Retired},
-		{learnKey, true, knowledge.Retired},
+		{second, false, ""},
+		{learnKey, true, knowledge.Candidate},
 	} {
+		f.app.Now = func() time.Time { return t0.Add(time.Duration(i+2) * time.Hour) }
 		ev.out.Proposals = nil
 		if step.proposes {
 			ev.out.Proposals = []knowledge.Proposal{practice}

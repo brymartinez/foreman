@@ -3,7 +3,6 @@ package workspace
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -471,249 +470,44 @@ func TestPullKeepsTheOldestOfTwoEntriesWithOneForemanID(t *testing.T) {
 	}
 }
 
-func snapshotOf(repo, text string) knowledge.Snapshot {
-	return knowledge.Snapshot{Format: knowledge.FormatVersion, Repo: repo, NextID: 2, Evaluations: []knowledge.Evaluation{},
-		Learnings: []knowledge.Learning{{ID: "K1", Kind: knowledge.Convention, Text: text, Status: knowledge.Active,
-			Evidence: []knowledge.Evidence{{Task: "t1", Source: knowledge.Maintainer}}}}}
+func knowledgeEvent(task, text string) knowledge.Event {
+	return knowledge.NewEvaluated(knowledge.Evaluation{
+		Task: task, TaskAt: t0, At: t0, Fingerprint: task, Assessment: "reviewed",
+		Proposals: []knowledge.Proposal{{Kind: knowledge.Convention, Text: text, Scope: knowledge.Reusable, Source: knowledge.Observed}},
+	})
 }
 
-func TestPullLeavesAChangedKnowledgeEntryPending(t *testing.T) {
-	h := newHarness(t)
-	old := snapshotOf("o/r", "Use tabs.")
-	if err := h.know.Replace("o/r", old); err != nil {
-		t.Fatal(err)
-	}
-	h.pull() // publishes the host's copy
-	if es, _ := h.mem.ListKnowledge(h.ctx); len(es) != 1 {
-		t.Fatalf("knowledge entries = %d", len(es))
-	}
-	shared := snapshotOf("o/r", "Use spaces.")
-	if err := h.mem.WriteKnowledge(h.ctx, KnowledgePublish{Repo: "o/r", Snapshot: shared}); err != nil {
-		t.Fatal(err)
-	}
-	var logged strings.Builder
-	h.s.Log = func(format string, args ...any) { fmt.Fprintf(&logged, format, args...) }
-	h.pull()
-	got, _ := h.know.Snapshot("o/r")
-	if len(got.Learnings) != 1 || got.Learnings[0].Text != "Use tabs." {
-		t.Fatalf("an unapproved shared edit replaced host knowledge: %+v", got.Learnings)
-	}
-	entries, _ := h.mem.ListKnowledge(h.ctx)
-	if len(entries) != 1 || entries[0].Snapshot.Learnings[0].Text != "Use spaces." {
-		t.Fatalf("the pending shared edit changed: %+v", entries)
-	}
-	problems := strings.Join(h.s.Problems(), "\n")
-	if !strings.Contains(problems, "o/r") || !strings.Contains(problems, SnapshotDigest(shared)) {
-		t.Fatalf("pending edit was not reported by repository and digest: %s", problems)
-	}
-	if strings.Contains(logged.String(), "Use spaces.") {
-		t.Fatalf("pending knowledge content reached workspace logs: %s", logged.String())
+func (h *harness) appendKnowledge(events ...knowledge.Event) {
+	h.t.Helper()
+	if _, err := h.know.Append("o/r", events...); err != nil {
+		h.t.Fatal(err)
 	}
 }
 
-func TestPullLeavesANewSharedKnowledgeEntryPending(t *testing.T) {
+func TestPullUnionsSharedAndLocalEventsDespiteABadLine(t *testing.T) {
 	h := newHarness(t)
-	shared := snapshotOf("o/r", "Use spaces.")
-	if err := h.mem.WriteKnowledge(h.ctx, KnowledgePublish{Repo: "o/r", Snapshot: shared}); err != nil {
-		t.Fatal(err)
-	}
-	h.pull()
-	got, _ := h.know.Snapshot("o/r")
-	if !got.Empty() {
-		t.Fatalf("new shared knowledge entered the host before approval: %+v", got)
-	}
-	problems := strings.Join(h.s.Problems(), "\n")
-	if !strings.Contains(problems, "o/r") || !strings.Contains(problems, SnapshotDigest(shared)) {
-		t.Fatalf("pending entry was not reported by repository and digest: %s", problems)
-	}
-	if strings.Contains(problems, "Use spaces.") {
-		t.Fatalf("pending knowledge content entered the refresh report: %s", problems)
-	}
-}
-
-func TestApproveKnowledgeRejectsAChangedSharedSnapshot(t *testing.T) {
-	h := newHarness(t)
-	if err := h.know.Replace("o/r", snapshotOf("o/r", "Use tabs.")); err != nil {
-		t.Fatal(err)
-	}
-	h.pull()
-	shared := snapshotOf("o/r", "Use spaces.")
-	if err := h.mem.WriteKnowledge(h.ctx, KnowledgePublish{Repo: "o/r", Snapshot: shared}); err != nil {
-		t.Fatal(err)
-	}
-	review, err := h.s.ReviewKnowledge(h.ctx, "o/r")
+	local := knowledgeEvent("t1", "Use tabs.")
+	shared := knowledgeEvent("t2", "Wrap errors.")
+	h.appendKnowledge(local)
+	line, err := shared.Line()
 	if err != nil {
 		t.Fatal(err)
 	}
-	newShared := snapshotOf("o/r", "Use four spaces.")
-	if err := h.mem.WriteKnowledge(h.ctx, KnowledgePublish{Repo: "o/r", Snapshot: newShared}); err != nil {
-		t.Fatal(err)
-	}
-	err = h.s.ApproveKnowledge(h.ctx, "o/r", review.SharedDigest, review.HostDigest)
-	if !errors.Is(err, ErrKnowledgeReviewStale) {
-		t.Fatalf("approval error = %v, want stale review", err)
-	}
-	got, _ := h.know.Snapshot("o/r")
-	if got.Learnings[0].Text != "Use tabs." {
-		t.Fatalf("stale approval changed host knowledge: %+v", got.Learnings)
-	}
-}
-
-func TestApproveKnowledgeRejectsAChangedHostSnapshot(t *testing.T) {
-	h := newHarness(t)
-	if err := h.know.Replace("o/r", snapshotOf("o/r", "Use tabs.")); err != nil {
-		t.Fatal(err)
-	}
+	h.mem.UserEditKnowledgeLog("o/r", line+"\nmalformed\n")
 	h.pull()
-	shared := snapshotOf("o/r", "Use spaces.")
-	if err := h.mem.WriteKnowledge(h.ctx, KnowledgePublish{Repo: "o/r", Snapshot: shared}); err != nil {
-		t.Fatal(err)
-	}
-	review, err := h.s.ReviewKnowledge(h.ctx, "o/r")
-	if err != nil {
-		t.Fatal(err)
-	}
-	newHost := snapshotOf("o/r", "Use tabs, always.")
-	if err := h.know.Replace("o/r", newHost); err != nil {
-		t.Fatal(err)
-	}
-	err = h.s.ApproveKnowledge(h.ctx, "o/r", review.SharedDigest, review.HostDigest)
-	if !errors.Is(err, ErrKnowledgeReviewStale) {
-		t.Fatalf("approval error = %v, want stale review", err)
-	}
-	got, _ := h.know.Snapshot("o/r")
-	if got.Learnings[0].Text != "Use tabs, always." {
-		t.Fatalf("stale approval replaced a newer host write: %+v", got.Learnings)
-	}
-}
-
-func TestApproveKnowledgeAppliesTheReviewedSnapshotAndRetriesSafely(t *testing.T) {
-	h := newHarness(t)
-	if err := h.know.Replace("o/r", snapshotOf("o/r", "Use tabs.")); err != nil {
-		t.Fatal(err)
-	}
 	h.pull()
-	shared := snapshotOf("o/r", "Use spaces.")
-	if err := h.mem.WriteKnowledge(h.ctx, KnowledgePublish{Repo: "o/r", Snapshot: shared}); err != nil {
-		t.Fatal(err)
+	host, err := h.know.Events("o/r")
+	if err != nil || len(host) != 2 {
+		t.Fatalf("host log = %+v, %v", host, err)
 	}
-	review, err := h.s.ReviewKnowledge(h.ctx, "o/r")
-	if err != nil {
-		t.Fatal(err)
+	log := h.mem.KnowledgeLog("o/r")
+	events, bad := knowledge.ReadLog(log)
+	ids := map[string]bool{}
+	for _, e := range events {
+		ids[e.ID] = true
 	}
-	if review.SharedDigest != SnapshotDigest(shared) || review.HostDigest != SnapshotDigest(snapshotOf("o/r", "Use tabs.")) {
-		t.Fatalf("review = %+v, want exact shared and host digests", review)
-	}
-	if err := h.s.ApproveKnowledge(h.ctx, "o/r", review.SharedDigest, review.HostDigest); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.s.ApproveKnowledge(h.ctx, "o/r", review.SharedDigest, review.HostDigest); err != nil {
-		t.Fatalf("repeating approval should converge: %v", err)
-	}
-	got, _ := h.know.Snapshot("o/r")
-	if got.Learnings[0].Text != "Use spaces." {
-		t.Fatalf("approved snapshot = %+v", got.Learnings)
-	}
-	row, err := h.s.row("knowledge", "o/r")
-	if err != nil || row.Digest != review.SharedDigest {
-		t.Fatalf("applied digest row = %+v, %v", row, err)
-	}
-}
-
-func TestPullFinalizesAnApprovedSnapshotAfterTheHostReplaceCommitted(t *testing.T) {
-	h := newHarness(t)
-	if err := h.know.Replace("o/r", snapshotOf("o/r", "Use tabs.")); err != nil {
-		t.Fatal(err)
-	}
-	h.pull()
-	shared := snapshotOf("o/r", "Use spaces.")
-	if err := h.mem.WriteKnowledge(h.ctx, KnowledgePublish{Repo: "o/r", Snapshot: shared}); err != nil {
-		t.Fatal(err)
-	}
-	review, err := h.s.ReviewKnowledge(h.ctx, "o/r")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.s.DB.Exec(`CREATE TRIGGER fail_knowledge_ack BEFORE INSERT ON workspace_entries WHEN NEW.kind = 'knowledge' BEGIN SELECT RAISE(ABORT, 'test injected acknowledgement failure'); END`); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.s.ApproveKnowledge(h.ctx, "o/r", review.SharedDigest, review.HostDigest); err == nil {
-		t.Fatal("the interrupted acknowledgement must be reported")
-	}
-	if _, err := h.s.DB.Exec(`DROP TRIGGER fail_knowledge_ack`); err != nil {
-		t.Fatal(err)
-	}
-	h.s.problems = nil
-	h.pull()
-	got, _ := h.know.Snapshot("o/r")
-	if got.Learnings[0].Text != "Use spaces." {
-		t.Fatalf("refresh changed the already applied snapshot: %+v", got.Learnings)
-	}
-	row, err := h.s.row("knowledge", "o/r")
-	if err != nil || row.Digest != review.SharedDigest {
-		t.Fatalf("refresh did not record the applied digest: %+v, %v", row, err)
-	}
-	if problems := h.s.Problems(); len(problems) != 0 {
-		t.Fatalf("refresh still reports an already applied snapshot as pending: %v", problems)
-	}
-}
-
-func TestApproveKnowledgeDoesNotRaceAnActiveLearner(t *testing.T) {
-	h := newHarness(t)
-	if err := h.know.Replace("o/r", snapshotOf("o/r", "Use tabs.")); err != nil {
-		t.Fatal(err)
-	}
-	h.pull()
-	shared := snapshotOf("o/r", "Use spaces.")
-	if err := h.mem.WriteKnowledge(h.ctx, KnowledgePublish{Repo: "o/r", Snapshot: shared}); err != nil {
-		t.Fatal(err)
-	}
-	review, err := h.s.ReviewKnowledge(h.ctx, "o/r")
-	if err != nil {
-		t.Fatal(err)
-	}
-	unlock, err := h.know.Lock("o/r")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = h.s.ApproveKnowledge(h.ctx, "o/r", review.SharedDigest, review.HostDigest)
-	if !errors.Is(err, knowledge.ErrLocked) {
-		t.Fatalf("approval error = %v, want active learner lock", err)
-	}
-	got, _ := h.know.Snapshot("o/r")
-	if got.Learnings[0].Text != "Use tabs." {
-		t.Fatalf("approval changed host knowledge during a learner write: %+v", got.Learnings)
-	}
-	unlock()
-	if err := h.s.ApproveKnowledge(h.ctx, "o/r", review.SharedDigest, review.HostDigest); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestPullReportsAnUnparseableKnowledgeEntryAndPausesPublishing(t *testing.T) {
-	h := newHarness(t)
-	h.know.Replace("o/r", snapshotOf("o/r", "Use tabs."))
-	h.pull()
-	h.mem.UserCorruptKnowledge("o/r", errors.New("broken"))
-	h.pull()
-	got, _ := h.know.Snapshot("o/r")
-	if got.Learnings[0].Text != "Use tabs." {
-		t.Fatal("a broken entry must not be adopted")
-	}
-	if probs := h.s.Problems(); len(probs) == 0 || !strings.Contains(strings.Join(probs, "\n"), "o/r") {
-		t.Fatalf("problems = %v", probs)
-	}
-	// A new local change must not overwrite the broken entry.
-	h.know.Replace("o/r", snapshotOf("o/r", "Use tabs, always."))
-	w := h.mem.Writes
-	if err := h.s.PublishKnowledge(h.ctx, "o/r"); err != nil || h.mem.Writes != w {
-		t.Fatalf("publishing must pause: err %v, writes %d -> %d", err, w, h.mem.Writes)
-	}
-	// Fixed: publishing resumes.
-	h.mem.WriteKnowledge(h.ctx, KnowledgePublish{Repo: "o/r", Snapshot: snapshotOf("o/r", "Use tabs.")})
-	h.pull()
-	if err := h.s.PublishKnowledge(h.ctx, "o/r"); err != nil {
-		t.Fatal(err)
+	if bad != 1 || len(events) != 2 || !ids[local.ID] || !ids[shared.ID] || !strings.Contains(log, "malformed") {
+		t.Fatalf("shared log = %s", log)
 	}
 }
 
@@ -742,20 +536,15 @@ func TestPublishesOfOneTaskFromManyCallersAreSerialized(t *testing.T) {
 	}
 }
 
-func TestAKnowledgeEntryWithNoPayloadIsPublishedAgainNotPaused(t *testing.T) {
+func TestPullFillsAnExistingLegacyKnowledgeEntry(t *testing.T) {
 	h := newHarness(t)
-	if err := h.know.Replace("o/r", snapshotOf("o/r", "Use tabs.")); err != nil {
-		t.Fatal(err)
-	}
-	// A first publish created the page and then failed before the payload landed.
-	h.mem.UserCorruptKnowledge("o/r", ErrNoPayload)
+	event := knowledgeEvent("t1", "Use tabs.")
+	h.appendKnowledge(event)
+	h.mem.UserLegacyKnowledge("o/r")
 	h.pull()
-	ks, _ := h.mem.ListKnowledge(h.ctx)
-	if len(ks) != 1 || ks[0].Snapshot == nil {
-		t.Fatalf("the snapshot was not published again: %+v", ks)
-	}
-	if row, _ := h.s.row("knowledge", "o/r"); row.AnswerDigest == pausedMark {
-		t.Fatal("an unfinished publish must not pause the repository")
+	entries, err := h.mem.ListKnowledge(h.ctx)
+	if err != nil || len(entries) != 1 || entries[0].Legacy || len(entries[0].Events) != 1 || entries[0].Events[0].ID != event.ID {
+		t.Fatalf("entries = %+v, %v", entries, err)
 	}
 }
 
@@ -845,36 +634,25 @@ func TestACopiedNoteNeverOverwritesTheTaskItsPayloadNames(t *testing.T) {
 	}
 }
 
-func TestAPublishNeverOverwritesAKnowledgeEditTheHostHasNotSeen(t *testing.T) {
+func TestPublishKeepsSharedEventsTheHostHasNotSeen(t *testing.T) {
 	h := newHarness(t)
-	h.know.Replace("o/r", snapshotOf("o/r", "Use tabs."))
-	h.pull()
-	h.mem.WriteKnowledge(h.ctx, KnowledgePublish{Repo: "o/r", Snapshot: snapshotOf("o/r", "Use spaces.")})
-	// A learner finishes before the next pull.
-	h.know.Replace("o/r", snapshotOf("o/r", "Use tabs, always."))
+	shared := knowledgeEvent("t1", "Use tabs.")
+	local := knowledgeEvent("t2", "Wrap errors.")
+	if err := h.mem.AppendKnowledge(h.ctx, KnowledgePublish{Repo: "o/r", Append: []knowledge.Event{shared}}); err != nil {
+		t.Fatal(err)
+	}
+	h.appendKnowledge(local)
 	if err := h.s.PublishKnowledge(h.ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}
-	ks, _ := h.mem.ListKnowledge(h.ctx)
-	if len(ks) != 1 || ks[0].Snapshot.Learnings[0].Text != "Use spaces." {
-		t.Fatalf("the shared edit was overwritten: %+v", ks)
+	entries, err := h.mem.ListKnowledge(h.ctx)
+	if err != nil || len(entries) != 1 || len(entries[0].Events) != 2 {
+		t.Fatalf("entries = %+v, %v", entries, err)
 	}
 	h.pull()
-	got, _ := h.know.Snapshot("o/r")
-	if got.Learnings[0].Text != "Use tabs, always." {
-		t.Fatalf("the pending shared edit replaced a newer host write: %+v", got.Learnings)
-	}
-}
-
-func TestAPublishNeverOverwritesAnEntryThatJustStoppedParsing(t *testing.T) {
-	h := newHarness(t)
-	h.know.Replace("o/r", snapshotOf("o/r", "Use tabs."))
-	h.pull()
-	h.mem.UserCorruptKnowledge("o/r", errors.New("broken"))
-	h.know.Replace("o/r", snapshotOf("o/r", "Use tabs, always."))
-	w := h.mem.Writes
-	if err := h.s.PublishKnowledge(h.ctx, "o/r"); err != nil || h.mem.Writes != w {
-		t.Fatalf("a broken entry was overwritten before a pull paused it: err %v, writes %d -> %d", err, w, h.mem.Writes)
+	host, err := h.know.Events("o/r")
+	if err != nil || len(host) != 2 {
+		t.Fatalf("host log = %+v, %v", host, err)
 	}
 }
 
@@ -1007,22 +785,34 @@ func (s *staleKnowledge) ListKnowledge(ctx context.Context) ([]KnowledgeEntry, e
 	return s.Memory.ListKnowledge(ctx)
 }
 
-func TestAPullWithAKnowledgeListingOlderThanAPublishKeepsTheNewerSnapshot(t *testing.T) {
+func TestPullWithAStaleListingKeepsEventsAndDeduplicatesInSQLite(t *testing.T) {
 	h := newHarness(t)
-	h.know.Replace("o/r", snapshotOf("o/r", "Use tabs."))
-	if err := h.s.PublishKnowledge(h.ctx, "o/r"); err != nil {
+	h.appendKnowledge(knowledgeEvent("t1", "Use tabs."))
+	h.pull()
+	old, err := h.mem.ListKnowledge(h.ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
-	old, _ := h.mem.ListKnowledge(h.ctx)
-	h.know.Replace("o/r", snapshotOf("o/r", "Use spaces."))
+	h.appendKnowledge(knowledgeEvent("t2", "Use spaces."))
 	if err := h.s.PublishKnowledge(h.ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}
 	h.s.Backend = &staleKnowledge{Memory: h.mem, stale: old}
 	h.pull()
-	got, _ := h.know.Snapshot("o/r")
-	if len(got.Learnings) != 1 || got.Learnings[0].Text != "Use spaces." {
-		t.Fatalf("the older listing replaced the host's knowledge: %+v", got.Learnings)
+	host, err := h.know.Events("o/r")
+	if err != nil || len(host) != 2 {
+		t.Fatalf("host log = %+v, %v", host, err)
+	}
+	entries, err := h.mem.ListKnowledge(h.ctx)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries = %+v, %v", entries, err)
+	}
+	ids := map[string]bool{}
+	for _, event := range entries[0].Events {
+		ids[event.ID] = true
+	}
+	if len(ids) != 2 || !ids[host[0].ID] || !ids[host[1].ID] {
+		t.Fatalf("shared events = %+v; host events = %+v", entries[0].Events, host)
 	}
 }
 
@@ -1084,66 +874,23 @@ func TestCorrectingAnInvalidRepositoryAppliesTheOtherEditsMadeWithIt(t *testing.
 	}
 }
 
-// learnerStarts takes the learner's lock during the listing that adoption does
-// under the publish lock, as a learner starting then would.
-type learnerStarts struct {
-	*Memory
-	h     *harness
-	calls int
-}
-
-func (l *learnerStarts) ListKnowledge(ctx context.Context) ([]KnowledgeEntry, error) {
-	l.calls++
-	if l.calls == 2 {
-		if _, err := l.h.know.Lock("o/r"); err != nil {
-			l.h.t.Fatal(err)
-		}
-	}
-	return l.Memory.ListKnowledge(ctx)
-}
-
-func TestAdoptionLeavesTheHostSnapshotAloneWhenALearnerStartsDuringItsRecheck(t *testing.T) {
+func TestPullAppendsSharedEventsWhileTheLearnerHoldsItsLock(t *testing.T) {
 	h := newHarness(t)
-	h.know.Replace("o/r", snapshotOf("o/r", "Use tabs."))
-	h.pull()
-	h.mem.WriteKnowledge(h.ctx, KnowledgePublish{Repo: "o/r", Snapshot: snapshotOf("o/r", "Use spaces.")})
-	h.s.Backend = &learnerStarts{Memory: h.mem, h: h}
-	h.pull()
-	got, _ := h.know.Snapshot("o/r")
-	if len(got.Learnings) != 1 || got.Learnings[0].Text != "Use tabs." {
-		t.Fatalf("adoption replaced the snapshot a learner was writing: %+v", got.Learnings)
+	local := knowledgeEvent("t1", "Use tabs.")
+	shared := knowledgeEvent("t2", "Wrap errors.")
+	h.appendKnowledge(local)
+	if err := h.mem.AppendKnowledge(h.ctx, KnowledgePublish{Repo: "o/r", Append: []knowledge.Event{shared}}); err != nil {
+		t.Fatal(err)
 	}
-}
-
-type knowledgeEntries struct {
-	*Memory
-	entries []KnowledgeEntry
-}
-
-func (b knowledgeEntries) ListKnowledge(context.Context) ([]KnowledgeEntry, error) {
-	return b.entries, nil
-}
-
-func TestKnowledgeApprovalRequiresAnUnambiguousRepository(t *testing.T) {
-	h := newHarness(t)
-	shared := snapshotOf("o/r", "Use tabs.")
-	entry := KnowledgeEntry{Repo: "o/r", Snapshot: &shared, Digest: SnapshotDigest(shared)}
-	other := snapshotOf("other/repo", "Use spaces.")
-	for _, entries := range [][]KnowledgeEntry{
-		{entry, entry},
-		{{Repo: entry.Repo, Snapshot: &other, Digest: SnapshotDigest(other)}},
-	} {
-		h.s.Backend = knowledgeEntries{Memory: h.mem, entries: entries}
-		if _, err := h.s.ReviewKnowledge(h.ctx, entry.Repo); err == nil {
-			t.Fatal("review accepted ambiguous or mismatched repository")
-		}
-		host, err := h.know.Snapshot(entry.Repo)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := h.s.ApproveKnowledge(h.ctx, entry.Repo, entries[0].Digest, SnapshotDigest(host)); err == nil {
-			t.Fatal("approval accepted ambiguous or mismatched repository")
-		}
+	unlock, err := h.know.Lock("o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	h.pull()
+	host, err := h.know.Events("o/r")
+	if err != nil || len(host) != 2 {
+		t.Fatalf("host log = %+v, %v", host, err)
 	}
 }
 

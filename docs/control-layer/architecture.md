@@ -19,9 +19,9 @@ internal/app          orchestration + ports.go (the interfaces below)
   ├── portable        versioned export and import of local work
   ├── worktree        WorktreeManager over `git worktree`; RemoteAuth over `ssh -T`
   ├── agent           outcome contract, role prompts, claude.go / codex.go adapters,
-  │                   evaluator, knowledge merger
-  ├── knowledge       KnowledgeStore: per-repository learnings and evaluations in the
-  │                   database, a rendered knowledge.md, and their export and merge
+  │                   evaluator
+  ├── knowledge       KnowledgeStore: per-repository event logs in SQLite, ranked
+  │                   learnings, rendered guidance, and transfer
   ├── quota           QuotaChecker over the optional `quota-axi`
   ├── runner          spawns and checks the detached `foreman __run` process, and
   │                   spawns the detached `foreman __learn` process
@@ -93,9 +93,10 @@ runs in: PLANNING, IMPLEMENTING, SELF_REVIEW, ADVERSARIAL_REVIEW, or OPENING_PR)
   missing or uncertain session / unavailable provider -> preserve progress and pause;
     resume when available or wait for explicit role replacement
   quota and fix limits pause work; they never skip review or accept unresolved findings
-  when the loop ends on a clean adversarial review and the evidence changed since
-    the stored evaluation: spawn detached `foreman __learn owner/repo#825`, then exit
-    (learning is a side job, not a task role; it never changes the task)
+  the self-review-limit correction records which learnings its prompt carried
+  record a completed run outcome for tasks that used learnings
+  when eligible work ends and its evidence changed: spawn detached
+    `foreman __learn owner/repo#825`
 
   with review_before_pr captured on the task and no PR yet, the same four-role
   review sequence covers the local diff before Foreman publishes it
@@ -112,10 +113,8 @@ foreman __learn       -> one evaluation of one task; output goes to <log_dir>/le
   ├─ evaluator turn: the task's implementer agent, no tools, a scratch directory,
   │  learning.budget_usd for Claude; a turn that called a tool is discarded;
   │  agent.ParseEvaluation reads its output
-  └─ knowledge.Apply: in one database transaction, store the evaluation and fold its
-     proposals and revisions into the repository's learnings; then rewrite knowledge.md.
-     A failed turn writes nothing, and never changes the task, its alerts, or the
-     runner's exit code
+  └─ knowledge.Apply: append the evaluation event, then regenerate knowledge.md.
+     A failed turn records only the attempt for retry scheduling.
 
 app.Resume            -> disabled for legacy REVIEWED tasks; the next refresh
                          returns them to READY_FOR_HUMAN
@@ -260,7 +259,7 @@ the same commit. The commit message records why it changed.
   refresh. Rejected: a daemon, a watcher, or a runner that waits for CI.
 - **The dashboard is the only interface for tasks.** Bare `foreman` opens it;
   `-c` edits the config. The other verbs are
-  `knowledge export` and `knowledge ingest`, which move a repository's knowledge,
+  the `knowledge` commands, which list, transfer, and curate repository guidance,
   `storage check` and `storage move` (see Workspace store), the
   `issue` commands (`add`, `triage`, `list`, `show`, `export`, `import`), and
   `export markdown`; none needs stage files or an agent. The hidden verbs are `__run`
@@ -276,9 +275,8 @@ the same commit. The commit message records why it changed.
   toggling never rewrites the config. `internal/cli` records only what was typed, and
   `cmd/foreman` resolves it against config, because the piped-usage path parses argv
   before any config loads. `-c` takes no launch flag. Command flags such as
-  `knowledge export -o` and `knowledge ingest --repo --rebind --agent --dry-run` are
-  operation inputs, not overrides; ingest without `--agent` uses `auto.agent`. Every
-  other setting lives in `config.yaml` or `routing.yaml` and has no flag.
+  `knowledge export -o` and `knowledge ingest --repo --rebind --dry-run` apply to
+  that operation. Other settings live in `config.yaml` or `routing.yaml`.
 - **Unknown config keys are errors.** `config.Load` decodes with yaml's known-fields
   check, so a misspelled or retired key fails naming the key and line instead of
   silently keeping a default. The file must be one YAML document, so no key hides in a
@@ -522,7 +520,7 @@ the same commit. The commit message records why it changed.
   refresh. `Sync.Pull` gives a user-made entry a new `L-` ID (an entry whose payload names another task, such as a copied note, is never restored from it), saves `Confirmed triage`
   as triage while `Scope confirmed` is ticked (unticking removes nothing), rebuilds a
   missing task record by the `issue import` rules (idle, open PR becomes a reset mark),
-  reports changed shared knowledge for host approval, and returns answers and queued entries. The store's issue
+  exchanges missing knowledge events with the store, and returns answers and queued entries. The store's issue
   fields and confirmed triage are applied only when they differ from the copy the host
   last reconciled (`fields_seen`, `triage_seen`), so a host-side `issue triage` or
   replacing import is not undone by the older text the store still shows. Emptying
@@ -583,7 +581,7 @@ the same commit. The commit message records why it changed.
   per local issue, then every local issue without a task) and then knowledge, trashes
   duplicate entries (the oldest
   stays), reads every entry back and compares the parsed record, key fields, counts, and
-  each repository's knowledge digest, and only then writes the marker in one
+  the presence of each repository's source knowledge events, and only then writes the marker in one
   transaction. A failure names the entries that differ and leaves the workspace on
   SQLite. Entries are found by Foreman ID, so a retry makes no duplicates, and each move first
   clears `workspace_entries` so a retry against another destination copies everything.
@@ -598,23 +596,12 @@ the same commit. The commit message records why it changed.
   partial description completed. The move
   sets no `Queue` and starts nothing. A second run after the marker reports that the
   workspace already moved. GitHub-only triage (no task yet) stays in the host database.
-- **Knowledge follows the store after host approval.** Shared entries hold the common
-  snapshots, while each execution host keeps using its current local snapshot until a
-  maintainer approves a new one. Refresh compares the store and host digests under the
-  repository publish and learner locks. It records a snapshot that the host already has,
-  but it never replaces different host knowledge. A changed shared snapshot stays in the
-  store and the local refresh report names its repository and digest. `knowledge review`
-  shows the complete host and shared snapshots with both digests. `knowledge approve`
-  re-reads both under the same locks and applies the shared snapshot only when both digests
-  match the review. Host-authored publication and `storage move` remain trusted paths.
-  A shared entry that fails to parse is reported and neither adopted nor overwritten (a
-  publish also leaves an entry alone that changed or stopped parsing since the host last
-  saw it), and publishing for that repository pauses until it parses (`paused` in
-  `workspace_entries.answer_digest`). Prompts still receive only the task repository's
-  selection of at most 8 learnings and 2000 characters.
-
-### Task files
-
+- **The host and shared store exchange knowledge events.** Refresh reads valid
+  events and appends the ones the host lacks, then publishes missing host events.
+  Notion appends log blocks and Obsidian preserves existing JSON lines when it
+  writes a note. Both regenerate the displayed guidance. Malformed log lines
+  are skipped and reported. Duplicate events count once. Retries and stale
+  listings can append duplicates without changing the folded result.
 - **SQLite is the source of truth for tasks, triage, local issues, and learnings** on the
   host that runs them. With a shared store, the store holds the shared record and the
   host database stays the working copy (see Workspace store).
@@ -648,8 +635,8 @@ the same commit. The commit message records why it changed.
   that read guidance without Foreman.
 - **The upgrade moves Markdown records once, and retires Linear.** The first start
   after the upgrade (`store.MigrateLegacy`) copies every task file in `tasks_dir`,
-  every GitHub triage record in `triage_dir`, and every repository's learnings and
-  evaluation attempts under `knowledge_dir` into the database, in one transaction.
+  and every GitHub triage record in `triage_dir` into the database in one transaction.
+  Legacy knowledge directories stay on disk.
   A task file is stored byte for byte, so user keys and notes are untouched. The
   transaction reads every copied row back and compares it to its source before it
   commits; the commit is the cutover. It refuses while any task file names a live
@@ -811,17 +798,16 @@ the same commit. The commit message records why it changed.
   incomplete, conflicts with the code, or cannot be followed, it reports `blocked`
   instead of revising the plan, adding scope, changing expected behavior, or skipping
   work. A changed confirmed scope returns to the planner and implementer before review.
-- **Only learning sits outside the four roles.** Automatic diagnostic calls do not run
-  in the task lifecycle. Learning is a detached side job that starts after a clean
-  review or on changed evidence; it reads the task and never changes it. Standalone
-  knowledge commands remain separate operations.
+- **Learning sits outside the four roles.** The existing self-review-limit
+  correction can use repository guidance to assess the findings. A detached
+  learner reads eligible task records and appends evaluations.
 - **Stage model policy is explicit:** `models.planning`, `models.implementation`,
   and `models.adversarial_review` each store an agent, model, and reasoning effort. All three
   default to medium for Claude and Codex. Self-review shares the implementation target. Fixes, merges,
   final checks, and PR creation use that same target. Each task snapshots the resolved
   policy before its first call, and each task turn logs an `agent:model:step` line.
-  Learning uses the task's saved planning target. Standalone knowledge ingest uses
-  the current planning target. Foreman looks up `claude` and `codex` on `PATH`.
+  Learning uses the task's saved planning target. Foreman looks up `claude` and
+  `codex` on `PATH`.
 
 ### Profiles and quota
 
@@ -1193,154 +1179,40 @@ the same commit. The commit message records why it changed.
 
 ### Learning
 
-- **Learning is explicit and separate from delegated tasks.** The `knowledge` commands
-  export, ingest, review, and approve repository knowledge; the task runner does not
-  evaluate finished tasks. Review and approval apply only in shared-store mode.
-  The store is the database: `learnings` holds each repository's learnings document
-  (id, kind, text, status, evidence entries, and history), and `evaluations` and
-  `attempts` hold one row per task. `knowledge.md`, the active learnings rendered for
-  people and for tools such as the triage skill, is written under
-  `<knowledge_dir>/<owner>/<repo>/` after each change and never read back. `Apply`
-  saves the learnings and the evaluation in one transaction. Repository names come
-  from a validated `owner/repo`, so one repository cannot reach another's rows. An
-  evaluation lock is a row stamped with its holder's pid, taken over once that
-  process is gone.
-- **The agent judges; Go keeps the books.** One evaluator turn reads the evidence and
-  the repository's current learnings and returns proposals and revisions. Go decides
-  what is stored, so the rules below are tested and a model cannot argue past them.
-  Rejected: letting the agent edit `knowledge.md`, which nobody could audit.
-- **Promotion rules** (`knowledge.Store.apply`):
-  - A `one_off` proposal stays in the task's evaluation only.
-  - A `reusable` proposal backed by a maintainer (a recorded decision or a developer's
-    PR comment) is active at once. An `observed` one is a candidate until evidence
-    from two tasks backs it.
-  - The prompt numbers the task's answered decisions (D1...) and human PR comments
-    (C1...). A fix-limit decision without a context conflict is left out, because its
-    answer (another round or stop) says nothing a learning could cite. A `source: maintainer` item must cite some of them in `cites`, and
-    nothing else (`Evaluation.MaintainerRefs`). Otherwise Go treats it as observed
-    and logs it, so a model cannot invent a correction. The evaluator still judges
-    whether the cited item says what it claims; the citations, kept in the evidence,
-    make that judgment auditable.
-  - A maintainer revision or retirement applies at once. An observed one applies only
-    when its task started after the learning's latest evidence from other tasks; a
-    learning with no other task's evidence cannot be retired by observation.
-  - Observed work cannot revive a retired learning; a maintainer proposal can.
-  - Re-evaluating a task first removes that task's earlier evidence and withdraws
-    its earlier retire, restore, confirm (maintainer support of a live learning), or
-    rewrite entries, so the new evaluation replaces them. Go then replays the entries
-    still in force. The learning is retired when the last retire, restore, or
-    confirm is a retire; otherwise its evidence sets its status. The text becomes
-    the newest rewrite still in force, from each rewrite's stored `to` text, or the
-    original text when none is left.
-- **Learnings are generic.** `knowledge.Sanitize` rejects text with issue, PR, or
-  commit references (including Linear or Jira keys such as `ABC-12`, but not names
-  such as `UTF-8` or `SHA-256`), URLs, emails, absolute paths, tokens or keys, or more than 300 characters,
-  and logs the item number and reason, never the text. `knowledge.md` carries no ids,
-  issue or PR numbers, or evidence. Repository-relative paths and plain numbers
-  stay, because "keep functions under 80 lines" or "internal/app depends only on its
-  ports" is the kind of guidance a repository needs. Evidence notes in the YAML are
-  redacted the same way.
-- **The evaluator has no tools.** Claude runs with `--tools ""`, safe and
-  restricted modes, and strict MCP config (with no MCP servers supplied); its
-  `StructuredOutput` schema response is allowed because it only returns the answer.
-  Codex has no switch that removes every tool, so its turn runs read-only with
-  `--ignore-user-config`
-  (no user MCP servers or plugins), `--ignore-rules`, web search off, and the shell,
-  code mode, subagent, app, browser, and image features off. Either way, a turn that
-  records any other tool call is discarded as a failed evaluation. Codex counts every
-  completed item other than a message, reasoning, a todo list, or an error as a tool
-  call, so a new tool type cannot slip through.
-- **The evaluator reads every human comment on the PR**, not only those the task
-  file recorded, and leaves out logins ending in `[bot]`, because the gate stops recording when the PR merges or closes. The
-  merge changes the fingerprint, so the evaluation after it sees comments posted just
-  before it. A comment posted after that evaluation starts nothing.
-- **Self-review rounds are labelled as the implementer's own review.** The prompt
-  says their findings are not the developer's word, and that a mistake specific to the
-  task is `one_off`. Self-review findings alone can only make a candidate; promotion
-  still needs a second task or a maintainer citation.
-- **Time and cost are context, not a score.** The evaluator prompt says so, and says
-  CI is not evidence. A long or expensive task is not a failure by itself.
-- **Repository knowledge informs standalone triage.** The standalone skill can research
-  relevant knowledge before saving confirmed decisions. Planning, implementation,
-  correction, and review prompts omit repository knowledge.
-- **Knowledge moves between machines as one Markdown file.** `foreman knowledge
-  export owner/repo` writes the rendered active guidance, then a fenced YAML payload
-  after a `<!-- foreman-knowledge-payload -->` line: `format: foreman-knowledge/1`,
-  the source `repo`, `next_id`, every learning with evidence and history, and every
-  evaluation. `knowledge.Parse` rejects another format, unknown fields, an invalid
-  repository or task id, unknown kinds, statuses, sources, or actions, duplicate ids,
-  and learning text `Sanitize` would change, so an ingest stores only records the
-  learner could have written. Attempts and the lock stay on their machine.
-- **Ingest identity.** `foreman knowledge ingest FILE` stores the export under its
-  own repository. `--repo` naming another one fails unless `--rebind` is given, which
-  changes only where the records are stored.
-- **Tasks match by identity, not id** (`knowledge.Prepare`). A task is its id, less
-  any `.i<8 hex>` suffix an ingest added, plus its start time. The same task on both
-  sides keeps one evaluation: the export's when it judged different evidence later,
-  else the local one. The other side's evidence and history from that task are
-  dropped, so no task backs a learning twice. A different task under a taken id is
-  renamed `<id>.i<first 8 hex of sha256(id, start)>`, so a repeat ingest picks the
-  same id and the suffix is recognized on the way back. Evidence and history are
-  deduplicated by content. An export whose evaluations and learning entries the
-  store already holds is a no-op with no agent call.
-- **The agent groups; Go merges.** With learnings on both sides, one tool-less turn
-  (`agent.Mergers`, `merge.schema.json`, the evaluator's restrictions) returns
-  groups of `local:`/`import:` refs, each with a kind, text, and an optional
-  conflict note. The prompt asks for equivalent guidance and for contradicting
-  guidance on the same point to share a group, the latter with a conflict note,
-  because Go compares corrections only within a group and cannot tell from text
-  alone that two learnings contradict. `ParseMerge` rejects unknown, missing, or repeated refs, unknown
-  kinds, and text `Sanitize` rejects. `Merge.Apply` unions each group's evidence and
-  history and derives status by the promotion rules. A group keeps its first local
-  member's id; others get ids from `next_id`. Evaluations' `supports` and revision
-  ids are remapped, and a revision of a learning the merge dropped loses its id.
-  With learnings on one side only, every learning is its own group and no agent
-  runs. Rejected: letting the agent write merged records, which could invent
-  evidence or status.
-- **Merge conflicts.** In a group with any maintainer correction, the corrections
-  decide the status, even when every member was retired by observation; with none,
-  history and evidence replay by the promotion rules. When members disagree on
-  retirement, or the agent flags a conflict, the winning correction's text is kept
-  too; otherwise the agent's text is. That text is the learning's text when the
-  correction was recorded, rebuilt from the rewrites in force by then, so a later
-  observed rewrite never replaces what the maintainer backed. When the merge keeps
-  that text, it adds a rewrite entry under the winning correction's task with an
-  `ingest:` reason, and later merges read that correction's text from it rather
-  than from other members' rewrites. That entry is a decision, not the task's own
-  rewrite, so re-evaluating the task does not withdraw it; a newer rewrite or a
-  later merge replaces it. A correction the same task records after the entry
-  supersedes it, and its own text applies. Without a flag, corrections differ only by
-  retirement, since the agent judged their texts the same guidance. A member's stance is its latest
-  correction: maintainer evidence, a restore, or a confirm keeps it, and a
-  retirement whose evaluation has a maintainer revision retires it. An observed
-  retirement is not a correction, so it never stands in for the maintainer's
-  stance, and an entry a re-evaluation withdrew (`revert-restore`, `revert-retire`)
-  no longer counts. One side with a correction wins over observed work. Corrections are timed
-  by the evaluation that recorded them (`Evaluation.At`, or the history entry's
-  time), not by the task's start. Between corrections that disagree, the later one
-  wins when it is at least a minute after the other; a closer or missing time is
-  unresolved. An unresolved conflict returns `knowledge.ConflictError`
-  listing both sides, the CLI exits 1, and nothing is written. A retire or restore
-  entry is added under the winner's task when the replayed history would say
-  otherwise. That entry is timed one second after the group's
-  latest history entry, so a later merge, which orders history by time, replays the
-  same decision. Its `ingest:` reason marks it as a decision, so it never counts as
-  a correction itself.
-- **Ingest saves all or nothing.** `App.IngestKnowledge` takes the repository lock
-  without waiting, hashes the stored learnings and evaluations, merges, and hashes
-  again before it saves; a change means another writer ran, and it fails with
-  `ErrKnowledgeChanged`. `SQLStore.Replace` writes the learnings and every evaluation
-  in one transaction and then renders `knowledge.md`, so a crash never leaves a
-  half-applied ingest and a reader sees the whole old state or the whole new one.
-  `App.ExportKnowledge` takes the lock, so an export never mixes the two. A failed
-  agent turn, invalid output, a conflict, the lock held, or `--dry-run` writes nothing.
-- **Learning is a side job.** `learning.enabled: false` stops new evaluations, even
-  from a learner spawned before the change, because `App.Learn` checks it too;
-  triage can still read knowledge already stored.
-  `learning.budget_usd` (default
-  0.50) caps one Claude evaluation. Codex reports no cost, so its evaluations have no
-  cap, like its other turns. Evaluation errors go to `learning.log` and never
-  change a task, an alert, or an exit code.
+- **SQLite stores an append-only knowledge log per repository.** Evaluation,
+  prompt use, run outcome, and maintainer actions are events. SQLite triggers
+  reject updates, deletes, and replacements. Duplicate events are ignored. Event
+  IDs hash canonical event content. Learning
+  IDs hash normalized proposal text and survive a rebind or rewrite. The schema
+  upgrade drops the old learning snapshots and evaluations. Evaluation attempts
+  and the repository's learner lock remain host-local.
+- **Go folds and ranks the log.** The latest evaluation for each task supplies
+  its evidence. One-off proposals remain in the evaluation. A maintainer-backed
+  claim must cite a recorded decision or human PR comment. Unverified claims
+  count as observations. The fold weights maintainer support more heavily than
+  observed support, decays support with age, rewards clean outcomes after use,
+  and discounts stopped runs, fix limits, and observed retirement votes.
+  Pinned learnings outrank scored entries. Maintainer retirement excludes an
+  entry. At equal timestamps, event IDs break ties deterministically.
+- **Guidance is derived.** `knowledge.md` under `<knowledge_dir>/<owner>/<repo>/`
+  renders active learnings in rank order for readers such as standalone triage.
+  It omits IDs and evidence. Foreman reads the database for prompts and includes
+  up to eight learnings within 2,000 characters in the self-review-limit correction.
+  The runner records use before sending the prompt and records a clean review,
+  fix limit, or stopped outcome for tasks that used guidance.
+- **Maintainers curate by learning ID.** `knowledge list` shows rank, status,
+  score, and support count. `retire`, `restore`, `pin`, `unpin`, and `rewrite`
+  append a decision with a reason. Rewriting keeps the learning's ID.
+- **Transfer takes the union of the event IDs.** `knowledge export` writes
+  ranked guidance and a fenced JSON Lines payload with a `foreman-knowledge/2`
+  header and every event. `knowledge ingest` validates the whole export before
+  appending its missing events in one transaction. `--repo` with `--rebind`
+  selects a different destination and keeps event and learning IDs.
+  `--dry-run` folds the union for preview without saving. Export and ingest
+  respect the learner lock.
+- **Evaluations run as a side job.** `learning.enabled: false` stops new
+  evaluations and preserves existing guidance. `learning.budget_usd` caps
+  one Claude evaluation. Evaluation errors go to `learning.log`.
 
 ### Portable work
 
@@ -1355,11 +1227,9 @@ the same commit. The commit message records why it changed.
   The file never carries credentials, provider session IDs, raw logs, runner state, the
   account, or machine paths: `workOf` builds it from named fields, so a new field is
   excluded until someone adds it.
-- **Learnings are opt in and full exports only.** `--learnings` adds each repository's
-  curated learnings with identity, status, evidence, and revision history, including
-  superseded and retired entries, so an import keeps which guidance is active. Pending
-  proposals (candidate learnings) and raw evaluations stay out, and `Parse` rejects a
-  file that carries them.
+- **Knowledge logs are opt in and full exports only.** `--learnings` includes
+  every event per repository. Import takes the union with local events in the
+  same transaction as the issue changes.
 - **An import is previewed, then atomic.** `Parse` validates the whole file first: the
   format, unknown fields, one document, ID, URL, branch, commit, and review shapes,
   and learnings as an ingest would. `--dry-run` lists what would be created, what is

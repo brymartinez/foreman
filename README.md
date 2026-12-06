@@ -84,8 +84,8 @@ foreman issue import work.yaml [--dry-run] [--on-conflict fail|skip|replace]
 foreman export markdown ~/vault/foreman       # one-way copy of tasks for Obsidian
 foreman knowledge export owner/repo -o knowledge.md
 foreman knowledge ingest knowledge.md --dry-run
-foreman knowledge review owner/repo
-foreman knowledge approve owner/repo --digest <shared-sha256> --host-digest <host-sha256>
+foreman knowledge list owner/repo
+foreman knowledge pin owner/repo ID --reason "Keep this guidance active"
 foreman --help
 foreman --version
 ```
@@ -106,6 +106,9 @@ usage error. The other flags are inputs to one command:
 | Command | Flags |
 |---|---|
 | `foreman -c` | Open the config editor. Use it alone, without launch overrides. |
+| `foreman knowledge list owner/repo` | |
+| `foreman knowledge retire/restore/pin/unpin owner/repo ID` | `--reason TEXT` |
+| `foreman knowledge rewrite owner/repo ID` | `--text TEXT`, `--reason TEXT` |
 | `foreman knowledge export owner/repo` | `-o`, `--output FILE` |
 | `foreman knowledge ingest FILE` | `--repo owner/repo`, `--rebind`, `--dry-run` |
 | `foreman -h`, `--help` | Print command help. |
@@ -524,81 +527,36 @@ For a one-way set of Markdown copies, run `foreman export markdown DIR`.
 
 ## Learning
 
-Task runs do not evaluate or update repository knowledge. Knowledge export and ingest
-remain explicit commands and operate separately from the four task roles.
+Foreman stores repository knowledge as an append-only event log in SQLite. An
+evaluator can propose or revise learnings after eligible tasks. Guidance ranks
+higher with recent maintainer-backed evidence and clean outcomes after use.
+Observations carry less weight, and support fades with age. The upgrade starts
+with an empty knowledge log and leaves legacy Markdown files on disk.
 
-What it learns is kept per repository under `knowledge_dir`:
+Foreman renders active guidance in rank order in
+`<knowledge_dir>/<owner>/<repo>/knowledge.md`. Standalone triage can read this
+file. When self-review reaches its fix limit, the correction prompt can include
+relevant guidance. Foreman records the guidance it used and how the run ended.
 
-```
-~/.local/share/foreman/knowledge/<owner>/<repo>/
-  knowledge.md            active learnings, for people and prompts
-  learnings.yaml          every learning with its status, evidence, and history
-  evaluations/<task>.yaml each task's assessment, signals, and proposals
-  attempts/<task>.yaml    the last evaluation attempt
-  learning.lock           one evaluation per repository at a time
-```
+Run `foreman knowledge list owner/repo` to see learning IDs, scores, and status.
+Use the ID with `retire`, `restore`, `pin`, or `unpin` and give a short
+`--reason`. Use `rewrite` with `--text` and `--reason` to revise the guidance
+while keeping its ID. Set `learning.enabled: false` to stop new evaluations.
 
-A learning becomes active when the developer backs it, through a decision answer or a
-PR comment, or when two tasks support it. The evaluator must cite the decision or
-comment by id; a claim without a real citation from the task counts as one task's
-observation. One task's observation stays a candidate.
-The developer's correction retires or rewrites a learning at once; observed work does
-so only from a newer task. Learnings are short and generic: foreman drops any with
-issue or PR numbers, issue keys such as `ABC-12`, commit hashes, URLs, emails, absolute paths, or secret-shaped
-text. Paths inside the repository are kept.
-
-The triage interview can use repository knowledge while researching an issue.
-Planning, implementation, correction, and review prompts omit repository knowledge.
-
-In shared-store mode, refresh leaves a new or changed knowledge snapshot in the store
-until you approve it on the execution host. The host keeps using its last approved
-snapshot. Run `foreman knowledge review owner/repo` to inspect the current host and
-shared snapshots and their digests. Run the printed `foreman knowledge approve`
-command to approve the exact shared snapshot you reviewed. Approval checks both
-digests again while it holds the repository publish and learner locks. If either
-snapshot changed, review it again. Refresh never applies an unapproved shared snapshot.
-Host-authored publication and the existing SQLite move remain trusted.
-
-Set `learning.enabled: false` to stop new evaluations. Triage can still use what is already learned. To forget a repository's knowledge, delete its directory. To remove
-one learning, delete its entry from `learnings.yaml`. Prompts read that file, and the
-next evaluation rewrites `knowledge.md`.
+In shared-store mode, refresh exchanges missing events with Notion or Obsidian.
+Foreman skips malformed log lines and continues syncing valid events.
 
 ### Moving knowledge between machines
 
-`foreman knowledge export owner/repo -o knowledge.md` writes the repository's
-knowledge to one Markdown file: the active guidance to read, then a versioned YAML
-block with every learning (active, candidate, and retired), its evidence and
-history, and every evaluation. Without `-o` it writes to stdout.
+`foreman knowledge export owner/repo -o knowledge.md` saves the active guidance
+and the complete event log in a Markdown file with a `foreman-knowledge/2` payload.
+Omit `-o` to write to stdout.
 
-`foreman knowledge ingest knowledge.md` stores it under the repository the export
-names. `--repo owner/repo` must name the same repository unless you add `--rebind`.
-A file that is not a valid export changes nothing.
-
-- If this machine has no knowledge for the repository, the export is restored as it
-  is, with no agent call.
-- If both machines have learnings, one tool-less agent turn groups equivalent
-  learnings, and Foreman combines their evidence. The merge uses `models.planning`.
-  A Claude turn is capped at `learning.budget_usd`.
-- Ingesting the same export again changes nothing and calls no agent. The same task
-  on both machines counts once; a different task under the same issue number keeps
-  its own evidence under a renamed id.
-- A maintainer's correction beats observed work. When two maintainer corrections
-  disagree, the later wins if they were recorded at least a minute apart. Otherwise the ingest
-  stops, prints both, and saves nothing.
-- `--dry-run` prints the resulting `knowledge.md` without saving.
-
-The ingest replaces `learnings.yaml`, `evaluations/`, and `knowledge.md` together. If
-it is interrupted after it commits, the next learner, refresh, export, or ingest
-finishes it. An export waits for no one: it fails while an evaluation holds the
-repository's lock, so run it again. It does not touch tasks, worktrees, config, `attempts/`, or the lock, and
-it fails without saving when an evaluation runs at the same time.
-
-`knowledge.md` is the contract for other tools, such as the `foreman-triage` skill.
-It starts with a `# Repository knowledge` heading and a line saying the learnings are
-fallible, then has up to three sections, `## Conventions`, `## Repository facts`,
-and `## Working practices`, each a list of one-sentence bullets. It holds no ids,
-issue or PR numbers, or evidence. A reader should pick the file by the verified target
-repository, use the bullets that fit the issue, and not publish the file wholesale.
+`foreman knowledge ingest knowledge.md` adds any missing events to the repository
+named in the export. Use `--repo owner/repo --rebind` to store the log under a
+different repository. Use `--dry-run` to preview the resulting guidance. A repeat
+import adds no events. If an evaluation holds the repository lock, retry the
+export or import after it finishes.
 
 ## Configuration
 
@@ -713,7 +671,7 @@ ID like `L-0000002A`.
   decisions, notes, tags, requirements, plans, review findings, checkpoints, and
   branch, commit, and PR references. It leaves out credentials, raw logs, provider
   session IDs, runner state, and machine paths. `--learnings` (all work only) adds
-  active, retired, and superseded learnings with history, not pending proposals.
+  each repository's complete knowledge event log.
   `foreman issue import work.yaml` is atomic and repeatable, `--dry-run` previews
   conflicts, and it never starts an agent or touches a tracker.
 

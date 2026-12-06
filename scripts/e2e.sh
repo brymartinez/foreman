@@ -246,16 +246,6 @@ EOF
 # full is the validation of a full run on HEAD and its report, for a finished change.
 full() { printf '"validation":[{"command":"go test ./...","passed":true,"scope":"full"}],"fullSuite":{"status":"run","revision":"%s","docOnly":[],"explanation":null}' "$(git rev-parse HEAD)"; }
 for arg in "$@"; do case "$arg" in sonnet|opus) echo "claude model=$arg" >>"$E2E_STATE/models.log" ;; esac; done
-# A knowledge ingest's merge turn answers with merge.json, or fails on merge-fail.
-if [[ "$*" == *"You merge two machines' learnings"* ]]; then
-	echo "claude merge-knowledge" >>"$E2E_STATE/merges.log"
-	if [ -f "$E2E_STATE/merge-fail" ]; then
-		echo '{"type":"result","session_id":"m1","subtype":"error_during_execution","is_error":true}'
-		exit 1
-	fi
-	printf '{"type":"result","session_id":"m1","subtype":"success","total_cost_usd":0.01,"structured_output":%s}\n' "$(cat "$E2E_STATE/merge.json")"
-	exit 0
-fi
 prompt=$2
 if [[ "$prompt" == *"You are the self-reviewer"* || "$prompt" == *"You are the adversarial reviewer"* || "$prompt" == *"You are reviewing this change"* ]]; then
   role=self-review
@@ -1353,186 +1343,111 @@ scenario_history() {
 	check "esc returns to the dashboard" dash -- refreshed keys=p "wait=#907" 'keys=\x1b' "wait=DELEGATED WORK"
 }
 
-# evaluated <owner/repo> <n> [seconds] waits for task #n's evaluation, refreshing so a
-# learner that lost the repository lock is started again.
-evaluated() {
-	local end=$((SECONDS + ${3:-15})) repo=$1
-	until foreman knowledge export "$repo" 2>/dev/null | grep -qE "^ *(- )?task: ['\"]?$2['\"]?$"; do
-		[ $SECONDS -lt $end ] || return 1
-		screen >/dev/null
-		sleep 0.1
-	done
-}
-
-# propose <title> writes the evaluator's answer for that issue: one reusable,
-# observed practice.
-propose() {
-	printf '{"assessment":"went fine","signals":[],"proposals":[{"kind":"practice","text":"Run go vet before each commit.","scope":"reusable","why":"vet caught a mistake","source":"observed","supports":[],"cites":[]}],"revisions":[]}' >"$state/evaluation-$1.json"
+evaluation_recorded() {
+ foreman knowledge export acme/widgets 2>/dev/null | grep -qE '"type":"evaluated".*"evaluation":\{"task":"'"$1"'"'
 }
 
 scenario_learning() {
-	echo "learning: finished tasks teach later tasks in the same repository only"
-	setup learning
-	local k=$sandbox/knowledge/acme/widgets
-	issue 43 "Fix pagination"
-	issue 44 "Drop the old flag"
-	propose "Add retries"
-	propose "Fix pagination"
-	printf '{"assessment":"the developer corrected the plan","signals":[],"proposals":[],"revisions":[{"id":"L1","action":"retire","text":null,"reason":"the developer said vet runs in CI only","source":"maintainer","cites":["C1"]}]}' >"$state/evaluation-Drop the old flag.json"
-
-	start 42 >/dev/null
-	check "the first task reaches a clean review" reviewed 42 20
-	check "and is evaluated" evaluated acme/widgets 42
-	check "one task's learning stays a candidate" eventually 5 kgrep acme/widgets 'status: candidate'
-	check "a candidate stays out of knowledge.md" bash -c "! grep -qF 'go vet' '$k/knowledge.md'"
-
-	start 43 >/dev/null
-	check "the second task reaches a clean review" reviewed 43 20
-	check "and is evaluated" evaluated acme/widgets 43
-	check "a second task promotes the learning" eventually 5 grep -qF 'Run go vet before each commit.' "$k/knowledge.md"
-	check "knowledge.md names no issue" bash -c "! grep -qE '#[0-9]|acme/' '$k/knowledge.md'"
-
-	# A task in another repository: same origin, but foreman keys it as acme/linear.
-	echo "[$(hit acme/linear 45 'Other repo work')]" >"$state/search-issues-assignee.json"
-	issue 45 "Other repo work"
-	confirm_triage "github/acme/linear/45"
-	dash -- refreshed "pick=acme/linear#45" 'keys=\r1\r' confirm-branch "wait=Started acme/linear#45" >/dev/null 2>&1 || true
-	check "the other repository's task reaches a clean review" eventually 20 grep -q 'verdict: clean' "$sandbox/tasks/acme-linear-45.md"
-	check "its prompt carries no knowledge from acme/widgets" bash -c "! grep -qF 'go vet' '$state/prompt.txt'"
-	check "and has no knowledge section" bash -c "! grep -qF '## Repository knowledge' '$state/prompt.txt'"
-	check "it is evaluated in its own store" evaluated acme/linear 45
-	check "the other repository learns nothing" bash -c "! grep -qF 'go vet' '$sandbox/knowledge/acme/linear/knowledge.md'"
-
-	# The developer's PR comment is the maintainer evidence the retirement needs.
-	printf '[[{"id":4402,"html_url":"https://github.com/acme/widgets/pull/944#issuecomment-4402","body":"vet runs in CI only; drop it.","updated_at":"2026-10-01T09:00:00Z","user":{"login":"brymartinez"}}]]\n' >"$state/conv-repos-acme-widgets-issues-944-comments.json"
-	start 44 >/dev/null
-	check "the third task reaches a clean review" reviewed 44 20
-	check "its planning prompt omits the learning" bash -c "! grep -qF 'Run go vet before each commit.' '$state/prompt.txt'"
-	check "without a repository knowledge section" bash -c "! grep -qF '## Repository knowledge' '$state/prompt.txt'"
-	check "and is evaluated" evaluated acme/widgets 44
-	check "the developer's comment is citable maintainer evidence" eventually 10 kgrep acme/widgets '- C1'
-	check "a maintainer contradiction retires the learning" eventually 5 kgrep acme/widgets 'status: retired'
-	check "the retired learning leaves knowledge.md" bash -c "! grep -qF 'go vet' '$k/knowledge.md'"
-	check "the learner evaluated every finished task" bash -c "[ \"\$(grep -c '^claude evaluate' '$state/evaluations.log')\" -ge 4 ]"
+ echo "learning: recent reports from two tasks activate observed guidance"
+ setup learning
+ issue 43 "Fix pagination"
+ for title in "Add retries" "Fix pagination"; do
+  cat >"$state/evaluation-$title.json" <<'JSON'
+{"assessment":"went fine","signals":[],"proposals":[{"kind":"practice","text":"Run go vet before each commit.","scope":"reusable","why":"vet caught a mistake","source":"observed","supports":[],"cites":[]}],"revisions":[]}
+JSON
+ done
+ local guidance=$sandbox/knowledge/acme/widgets/knowledge.md
+ local list=$sandbox/knowledge-list.txt
+ start 42 >/dev/null
+ check "the first task reaches a clean review" reviewed 42 20
+ check "the first evaluation is appended" eventually 15 evaluation_recorded 42
+ foreman knowledge list acme/widgets >"$list"
+ check "one recent observation is a candidate" contains "$list" "candidate"
+ check "the candidate stays out of knowledge.md" bash -c '! grep -qF "Run go vet" "$1"' _ "$guidance"
+ start 43 >/dev/null
+ check "the second task reaches a clean review" reviewed 43 20
+ check "the second evaluation is appended" eventually 15 evaluation_recorded 43
+ check "two recent observations activate the guidance" eventually 5 contains "$guidance" "Run go vet before each commit."
 }
 
-# seed <store dir> <task> <task start> <source> <text> gives the store's acme/widgets
-# one learning backed by one task, as the learner would have written it.
-seed() {
-	local k="$1/acme/widgets" status=candidate
-	[ "$4" = observed ] || status=active
-	mkdir -p "$k/evaluations"
-	cat >"$k/learnings.yaml" <<EOF
-next_id: 1
-learnings:
-  - id: L1
-    kind: convention
-    text: $5
-    status: $status
-    evidence:
-      - task: "$2"
-        at: $3
-        source: $4
-    history:
-      - at: $3
-        task: "$2"
-        action: propose
-EOF
-	cat >"$k/evaluations/$2.yaml" <<EOF
-task: "$2"
-task_at: $3
-at: $3
-fingerprint: fp-$2
-assessment: fine
-EOF
+# write_knowledge_export creates one valid v2 event with a known task and text.
+write_knowledge_export() {
+ python3 -I - "$@" <<'PYTHON'
+import datetime
+import hashlib
+import json
+import sys
+
+task, text = sys.argv[1:]
+at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+event = {
+    "id": "", "type": "evaluated", "at": at,
+    "evaluation": {
+        "task": task, "task_at": at, "at": at, "fingerprint": "fp-" + task,
+        "assessment": "Reviewed", "proposals": [{
+            "kind": "convention", "text": text, "scope": "reusable",
+            "source": "maintainer", "cites": ["D1"],
+        }], "maintainer_refs": ["D1"],
+    },
+}
+def encode(value):
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+event["id"] = hashlib.sha256(encode(event).encode()).hexdigest()[:24]
+print("<!-- foreman-knowledge-payload -->")
+print("```jsonl")
+print(encode({"format": "foreman-knowledge/2", "repo": "acme/widgets"}))
+print(encode(event))
+print("```")
+PYTHON
 }
 
-# kgrep <repo> <text> looks for text in the repository's knowledge export.
-kgrep() { foreman knowledge export "$1" 2>/dev/null | grep -q -- "$2"; }
-
-# store_digest <store dir> hashes every file but the lock, to show nothing changed.
-# Knowledge lives in the database, so it is hashed through the export, less the time.
-store_digest() { foreman knowledge export acme/widgets 2>/dev/null | grep -v '^exported_at:' | shasum; }
-# has_task <machine, or a for the default> <repo> <task> reports a stored evaluation.
-has_task() {
-	local m=$1 repo=$2 task=$3
-	if [ "$m" = a ]; then foreman knowledge export "$repo" 2>/dev/null; else on "$m" knowledge export "$repo" 2>/dev/null; fi | grep -qE "^ *(- )?task: ['\"]?$task['\"]?\$"
-}
-
-# merges counts the merge agent's turns.
-merges() { if [ -f "$state/merges.log" ]; then wc -l <"$state/merges.log" | tr -d ' '; else echo 0; fi; }
-
-# machine <name> writes config-<name>.yaml with its own knowledge_dir.
+# machine gives each CLI invocation its own database and rendered guidance.
 machine() { sed -e "s|knowledge_dir: .*|knowledge_dir: $sandbox/knowledge-$1|" -e "s|database: .*|database: $sandbox/foreman-$1.db|" "$sandbox/config.yaml" >"$sandbox/config-$1.yaml"; }
 on() { local m=$1; shift; FOREMAN_CONFIG="$sandbox/config-$m.yaml" foreman "$@"; }
 
 scenario_knowledge_transfer() {
-	echo "knowledge_transfer: export, restore, merge, repeat, identity, conflict, failure"
-	setup knowledge_transfer
-	local a=$sandbox/knowledge b=$sandbox/knowledge-b c=$sandbox/knowledge-c out=$sandbox/out.txt before turns
-	machine b
-	machine c
-	seed "$a" 1 2026-09-01T12:00:00Z observed "Wrap errors with the operation name."
-	seed "$b" 7 2026-09-05T12:00:00Z observed "Errors carry the operation name."
-	# The seeds are the Markdown knowledge store of an earlier version. Removing the empty
-	# database lets the first command of each machine import them, as an upgrade would.
-	rm -f "$sandbox"/foreman.db "$sandbox"/foreman.db-wal "$sandbox"/foreman.db-shm
-
-	check "export writes the file" foreman knowledge export acme/widgets -o "$sandbox/a.md"
-	check "the export names its repository" contains "$sandbox/a.md" "Repository: acme/widgets"
-	check "and carries the versioned payload" contains "$sandbox/a.md" "format: foreman-knowledge/1"
-	on b knowledge export acme/widgets -o "$sandbox/b.md" >/dev/null
-
-	on c knowledge ingest "$sandbox/a.md" >"$out" 2>&1 || true
-	check "an empty store restores the export" contains "$out" "Restored acme/widgets"
-	check "without a merge turn" test "$(merges)" = 0
-	check "the restore keeps the evaluation" has_task c acme/widgets 1
-	check "and regenerates knowledge.md" test -f "$c/acme/widgets/knowledge.md"
-
-	if on c knowledge ingest "$sandbox/a.md" --repo acme/gadgets >"$out" 2>&1; then fail "another repository is rejected"; else pass "another repository is rejected"; fi
-	check "and stores nothing there" bash -c "! FOREMAN_CONFIG='$sandbox/config-c.yaml' '$work/foreman' knowledge export acme/gadgets"
-	on c knowledge ingest "$sandbox/a.md" --repo acme/gadgets --rebind >"$out" 2>&1 || true
-	check "rebinding stores it under the destination" has_task c acme/gadgets 1
-
-	before=$(store_digest)
-	printf '# notes\n' >"$sandbox/bad.md"
-	if foreman knowledge ingest "$sandbox/bad.md" >"$out" 2>&1; then fail "an invalid file is rejected"; else pass "an invalid file is rejected"; fi
-	touch "$state/merge-fail"
-	if foreman knowledge ingest "$sandbox/b.md" >"$out" 2>&1; then fail "a failed merge turn is reported"; else pass "a failed merge turn is reported"; fi
-	check "after one merge turn" test "$(merges)" = 1
-	mv "$state/merge-fail" "$state/merge-fail.done"
-	echo '{"groups":[{"members":["local:L1"],"kind":"convention","text":"Wrap errors.","conflict":null}]}' >"$state/merge.json"
-	if foreman knowledge ingest "$sandbox/b.md" >"$out" 2>&1; then fail "a merge that leaves out a learning is rejected"; else pass "a merge that leaves out a learning is rejected"; fi
-	check "after one more merge turn" test "$(merges)" = 2
-	check "and none of the failures changed the store" test "$(store_digest)" = "$before"
-
-	echo '{"groups":[{"members":["local:L1","import:L1"],"kind":"convention","text":"Wrap returned errors with the operation name.","conflict":null}]}' >"$state/merge.json"
-	on b knowledge ingest "$sandbox/a.md" --dry-run >"$out" 2>&1 || true
-	check "a dry run shows the merged knowledge.md" contains "$out" "- Wrap returned errors with the operation name."
-	check "and saves nothing" bash -c "! FOREMAN_CONFIG='$sandbox/config-b.yaml' '$work/foreman' knowledge export acme/widgets | grep -qF 'Wrap returned'"
-
-	turns=$(merges)
-	foreman knowledge ingest "$sandbox/b.md" >"$out" 2>&1 || true
-	check "both sides' knowledge merges in one turn" test "$(merges)" = $((turns + 1))
-	check "into one active learning" contains "$a/acme/widgets/knowledge.md" "Wrap returned errors with the operation name."
-	check "with both tasks' evaluations" has_task a acme/widgets 7
-
-	before=$(store_digest)
-	foreman knowledge ingest "$sandbox/b.md" >"$out" 2>&1 || true
-	check "a repeat ingest changes nothing" contains "$out" "nothing changed"
-	check "without a merge turn" test "$(merges)" = $((turns + 1))
-	check "and leaves the store byte for byte" test "$(store_digest)" = "$before"
-
-	machine d
-	machine e
-	seed "$sandbox/knowledge-d" 1 2026-09-01T12:00:00Z maintainer "Indent YAML with two spaces."
-	seed "$sandbox/knowledge-e" 2 2026-09-01T12:00:10Z maintainer "Indent YAML with four spaces."
-	on e knowledge export acme/widgets -o "$sandbox/e.md" >/dev/null
-	echo '{"groups":[{"members":["local:L1","import:L1"],"kind":"convention","text":"Indent YAML consistently.","conflict":"they ask for different indentation"}]}' >"$state/merge.json"
-	before=$(store_digest "$sandbox/knowledge-d")
-	if on d knowledge ingest "$sandbox/e.md" >"$out" 2>&1; then fail "an unresolved conflict fails"; else pass "an unresolved conflict fails"; fi
-	check "and reports both corrections" bash -c "grep -qF 'two spaces' '$out' && grep -qF 'four spaces' '$out'"
-	check "and saves nothing" test "$(store_digest "$sandbox/knowledge-d")" = "$before"
+ echo "knowledge_transfer: export, append, preview, rebind, and maintain"
+ setup knowledge_transfer
+ machine b
+ write_knowledge_export 1 "Wrap errors with the operation name." >"$sandbox/a-seed.md"
+ write_knowledge_export 2 "Keep configuration documented." >"$sandbox/b-seed.md"
+ local out=$sandbox/out.txt b=$sandbox/knowledge-b/acme/widgets/knowledge.md id
+ check "ingest seeds the source" foreman knowledge ingest "$sandbox/a-seed.md"
+ check "export writes the versioned payload" foreman knowledge export acme/widgets -o "$sandbox/a.md"
+ check "the file uses format v2" contains "$sandbox/a.md" '"format":"foreman-knowledge/2"'
+ check "ingest seeds the destination" on b knowledge ingest "$sandbox/b-seed.md"
+ on b knowledge ingest "$sandbox/a.md" --dry-run >"$out"
+ check "dry run previews the combined guidance" contains "$out" "Wrap errors"
+ check "dry run leaves the destination unchanged" bash -c '! grep -qF "Wrap errors" "$1"' _ "$b"
+ check "ingest adds the missing event" on b knowledge ingest "$sandbox/a.md"
+ check "the destination now shows the source guidance" contains "$b" "Wrap errors"
+ check "the destination keeps its prior guidance" contains "$b" "Keep configuration"
+ on b knowledge ingest "$sandbox/a.md" >"$out"
+ check "repeat reports that every event already exists" contains "$out" "nothing changed"
+ if on b knowledge ingest "$sandbox/a.md" --repo acme/other >"$out" 2>&1; then
+  fail "a different repository requires --rebind"
+ else
+  pass "a different repository requires --rebind"
+ fi
+ check "explicit rebind adds the same event under another repository" on b knowledge ingest "$sandbox/a.md" --repo acme/other --rebind
+ id=$(on b knowledge list acme/other | awk '/Wrap errors/ {print $1}')
+ check "pin takes a learning ID" on b knowledge pin acme/other "$id" --reason "Keep this guidance active"
+ on b knowledge list acme/other >"$out"
+ check "list reports the pin" contains "$out" "pinned"
+ check "rewrite takes the same ID" on b knowledge rewrite acme/other "$id" --text "Describe the operation when wrapping errors." --reason "Clarify the wording"
+ check "retire takes the same ID after rewrite" on b knowledge retire acme/other "$id" --reason "The guidance is obsolete"
+ on b knowledge list acme/other >"$out"
+ check "list reports retirement" contains "$out" "retired"
+ check "restore takes the same ID" on b knowledge restore acme/other "$id" --reason "The guidance applies again"
+ check "unpin takes the same ID" on b knowledge unpin acme/other "$id" --reason "Use the normal score"
+ check "restore renders the rewritten text" contains "$sandbox/knowledge-b/acme/other/knowledge.md" "Describe the operation"
+ sed 's/foreman-knowledge\/2/foreman-knowledge\/9/' "$sandbox/a.md" >"$sandbox/bad.md"
+ if on b knowledge ingest "$sandbox/bad.md" >"$out" 2>&1; then
+  fail "an invalid file is rejected"
+ else
+  pass "an invalid file is rejected"
+ fi
 }
 
 scenario_account() {
@@ -1678,9 +1593,12 @@ scenario_obsidian() {
 	echo "obsidian: move a workspace into a vault, then run a task from notes"
 	setup obsidian
 	local vault=$sandbox/vault out=$sandbox/out.txt id
+	local knowledge_note="$vault/Foreman/Repository Knowledge/acme/widgets.md"
 	mkdir -p "$vault"
 	printf 'Proceed with search as described. Implement in https://github.com/acme/widgets.\n' >"$sandbox/local-triage.md"
 	id=$(printf 'Kept from before the move.' | foreman issue add --title "Existing issue" --description-file - --triage-file "$sandbox/local-triage.md")
+	write_knowledge_export 1 "Wrap errors with the operation name." >"$sandbox/seed.md"
+    check "the host has knowledge before the move" foreman knowledge ingest "$sandbox/seed.md"
 	use_storage "storage:
   backend: obsidian
   obsidian:
@@ -1690,6 +1608,8 @@ scenario_obsidian() {
 	check "the check leaves no test note" bash -c "! ls '$vault/Foreman/Tasks' | grep -q 'connectivity check'"
 	foreman storage move >"$out" 2>&1 || true
 	check "the move reports its counts" contains "$out" "Moved 0 tasks, 1 issues without a task"
+	check "the move publishes guidance and the event log" contains "$knowledge_note" '<!-- foreman:knowledge-log -->'
+    check "the log holds the original evaluation" contains "$knowledge_note" '"task":"1"'
 	check "the issue is a note with its ID" bash -c "grep -rqF 'foreman_id: $id' '$vault/Foreman/Tasks'"
 	check "the move sets no Queue box" bash -c "! grep -rq '^queue: true' '$vault/Foreman/Tasks'"
 	check "the workspace opens after the move" foreman issue list

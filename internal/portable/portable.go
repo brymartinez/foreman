@@ -26,7 +26,7 @@ type Service struct {
 	DB  *sql.DB
 	Now func() time.Time
 	// Guidance refreshes a repository's rendered knowledge.md after an import
-	// changed its learnings. Optional.
+	// added to its knowledge log. Optional.
 	Guidance func(repo string)
 }
 
@@ -43,7 +43,7 @@ func (s Service) tasks() store.SQLite { return store.SQLite{DB: s.DB, Now: s.Now
 type ExportOptions struct {
 	// IssueID limits the export to one issue. Empty exports all local work.
 	IssueID string
-	// Learnings adds each repository's curated learnings. Only a full export can.
+	// Learnings adds each repository's knowledge log. Only a full export can.
 	Learnings bool
 }
 
@@ -97,13 +97,12 @@ func (s Service) Export(ctx context.Context, opts ExportOptions) (File, error) {
 			return File{}, err
 		}
 		for _, repo := range repos {
-			snap, err := exportLearnings(tx, repo)
+			k, err := exportKnowledge(tx, repo)
 			if err != nil {
 				return File{}, err
 			}
-			if len(snap.Learnings) > 0 {
-				snap.ExportedAt = f.ExportedAt
-				f.Learnings = append(f.Learnings, snap)
+			if len(k.Events) > 0 {
+				f.Knowledge = append(f.Knowledge, k)
 			}
 		}
 	}
@@ -137,21 +136,22 @@ func exportIssue(q reader, recs []*task.Record, id string) (Issue, error) {
 	return out, nil
 }
 
-// exportLearnings keeps what a repository's guidance rests on: active and retired
-// learnings with their evidence and revision history. Candidates are pending
-// proposals, and evaluations are raw judgments, so both stay out.
-func exportLearnings(q reader, repo string) (knowledge.Snapshot, error) {
-	next, ls, err := knowledge.ReadLearnings(q, repo)
+// exportKnowledge carries a repository's whole log. A log folds only as a whole:
+// its learnings rest on the evaluations, uses, outcomes, and decisions in it.
+func exportKnowledge(q reader, repo string) (Knowledge, error) {
+	events, err := knowledge.ReadEvents(q, repo)
 	if err != nil {
-		return knowledge.Snapshot{}, err
+		return Knowledge{}, err
 	}
-	snap := knowledge.Snapshot{Format: knowledge.FormatVersion, Repo: repo, NextID: next, Learnings: []knowledge.Learning{}, Evaluations: []knowledge.Evaluation{}}
-	for _, l := range ls {
-		if l.Status != knowledge.Candidate {
-			snap.Learnings = append(snap.Learnings, l)
+	k := Knowledge{Repo: repo, Events: []string{}}
+	for _, e := range events {
+		line, err := e.Line()
+		if err != nil {
+			return Knowledge{}, err
 		}
+		k.Events = append(k.Events, line)
 	}
-	return snap, nil
+	return k, nil
 }
 
 // WorkOf is the portable work a task record holds: plan, decisions, reviews,
@@ -268,22 +268,17 @@ func Parse(data []byte) (File, error) {
 		f.Issues[i].normalize()
 	}
 	repos := map[string]bool{}
-	for i, snap := range f.Learnings {
-		if err := snap.Validate(); err != nil {
-			return File{}, fmt.Errorf("learnings %d: %w", i+1, err)
+	for i, k := range f.Knowledge {
+		if !knowledge.ValidRepo(k.Repo) {
+			return File{}, fmt.Errorf("knowledge %d: invalid repository %q", i+1, k.Repo)
 		}
-		if len(snap.Evaluations) > 0 {
-			return File{}, fmt.Errorf("learnings %d (%s): evaluations are not portable", i+1, snap.Repo)
+		if _, err := k.parsed(); err != nil {
+			return File{}, fmt.Errorf("knowledge %d (%s): %w", i+1, k.Repo, err)
 		}
-		for _, l := range snap.Learnings {
-			if l.Status == knowledge.Candidate {
-				return File{}, fmt.Errorf("learnings %d (%s): pending proposal %s is not portable", i+1, snap.Repo, l.ID)
-			}
+		if repos[k.Repo] {
+			return File{}, fmt.Errorf("knowledge %d: duplicate repository %s", i+1, k.Repo)
 		}
-		if repos[snap.Repo] {
-			return File{}, fmt.Errorf("learnings %d: duplicate repository %s", i+1, snap.Repo)
-		}
-		repos[snap.Repo] = true
+		repos[k.Repo] = true
 	}
 	return f, nil
 }
@@ -442,7 +437,7 @@ const (
 
 // Conflict is a record the file and the database both hold with different content.
 type Conflict struct {
-	Kind   string // issue or learnings
+	Kind   string // issue
 	ID     string // issue id, or repository
 	Detail string
 }
@@ -470,9 +465,10 @@ func (s Service) Preview(ctx context.Context, f File) (Plan, error) {
 }
 
 type change struct {
-	issue    *Issue
-	snapshot *knowledge.Snapshot
-	replace  bool
+	issue   *Issue
+	repo    string
+	events  []knowledge.Event
+	replace bool
 }
 
 func (s Service) plan(ctx context.Context, q reader, f File) (Plan, []change, error) {
@@ -500,27 +496,37 @@ func (s Service) plan(ctx context.Context, q reader, f File) (Plan, []change, er
 		p.Conflicts = append(p.Conflicts, Conflict{Kind: "issue", ID: in.ID, Detail: describe(have, *in)})
 		changes = append(changes, change{issue: in, replace: true})
 	}
-	for k := range f.Learnings {
-		snap := &f.Learnings[k]
-		have, err := exportLearnings(q, snap.Repo)
+	// Knowledge logs merge by union, so a log never conflicts: an import adds the
+	// events the database lacks, and a log it already holds is unchanged.
+	for _, k := range f.Knowledge {
+		events, err := k.parsed()
 		if err != nil {
 			return p, nil, err
 		}
-		switch {
-		case len(have.Learnings) == 0 && have.NextID == 0:
-			p.Create = append(p.Create, "learnings:"+snap.Repo)
-			changes = append(changes, change{snapshot: snap})
-		case knowledge.SameSnapshot(have, withTime(*snap, have)):
-			p.Unchanged = append(p.Unchanged, "learnings:"+snap.Repo)
-		default:
-			p.Conflicts = append(p.Conflicts, Conflict{Kind: "learnings", ID: snap.Repo, Detail: "this database already holds different learnings for the repository"})
-			changes = append(changes, change{snapshot: snap, replace: true})
+		have, err := knowledge.ReadEvents(q, k.Repo)
+		if err != nil {
+			return p, nil, err
 		}
+		held := map[string]bool{}
+		for _, e := range have {
+			held[e.ID] = true
+		}
+		var add []knowledge.Event
+		for _, e := range events {
+			if !held[e.ID] {
+				held[e.ID] = true
+				add = append(add, e)
+			}
+		}
+		if len(add) == 0 {
+			p.Unchanged = append(p.Unchanged, "knowledge:"+k.Repo)
+			continue
+		}
+		p.Create = append(p.Create, "knowledge:"+k.Repo)
+		changes = append(changes, change{repo: k.Repo, events: add})
 	}
 	return p, changes, nil
 }
-
-func withTime(a, b knowledge.Snapshot) knowledge.Snapshot { a.ExportedAt = b.ExportedAt; return a }
 
 func same(a, b Issue) bool {
 	enc := func(i Issue) string {
@@ -580,9 +586,9 @@ func (s Service) Apply(ctx context.Context, f File, policy ConflictPolicy) (Plan
 			if err := s.writeIssue(ctx, tx, *c.issue, c.replace); err != nil {
 				return p, fmt.Errorf("%s: %w", c.issue.ID, err)
 			}
-		case c.snapshot != nil:
-			if err := knowledge.WriteLearnings(tx, c.snapshot.Repo, c.snapshot.NextID, c.snapshot.Learnings); err != nil {
-				return p, fmt.Errorf("learnings of %s: %w", c.snapshot.Repo, err)
+		case c.repo != "":
+			if _, err := knowledge.AppendEvents(tx, c.repo, c.events); err != nil {
+				return p, fmt.Errorf("knowledge of %s: %w", c.repo, err)
 			}
 		}
 	}
@@ -592,8 +598,8 @@ func (s Service) Apply(ctx context.Context, f File, policy ConflictPolicy) (Plan
 	p.Applied = true
 	if s.Guidance != nil {
 		for _, c := range changes {
-			if c.snapshot != nil && (!c.replace || policy == Replace) {
-				s.Guidance(c.snapshot.Repo)
+			if c.repo != "" {
+				s.Guidance(c.repo)
 			}
 		}
 	}

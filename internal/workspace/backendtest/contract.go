@@ -5,6 +5,7 @@ package backendtest
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -181,19 +182,33 @@ func Run(t *testing.T, newEnv func(t *testing.T) Env) {
 			t.Fatalf("entries = %+v", entries)
 		}
 	})
-	t.Run("knowledge written can be listed with a matching digest", func(t *testing.T) {
+	t.Run("knowledge appends to the log and reads every event back", func(t *testing.T) {
 		e := newEnv(t)
 		e.Backend.Ensure(ctx)
-		snap := knowledge.Snapshot{Format: knowledge.FormatVersion, Repo: "o/r", NextID: 1, Learnings: []knowledge.Learning{}, Evaluations: []knowledge.Evaluation{}}
-		if err := e.Backend.WriteKnowledge(ctx, workspace.KnowledgePublish{Repo: "o/r", Snapshot: snap, Guidance: "# Guidance\n"}); err != nil {
+		at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		first := []knowledge.Event{knowledge.NewUsed("1", []string{"La"}, at), knowledge.NewOutcome("1", knowledge.Clean, at.Add(time.Hour))}
+		if err := e.Backend.AppendKnowledge(ctx, workspace.KnowledgePublish{Repo: "o/r", Guidance: "# Guidance\n", Active: 1, Append: first}); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.Backend.WriteKnowledge(ctx, workspace.KnowledgePublish{Repo: "o/r", Snapshot: snap}); err != nil {
+		// A publish with nothing new only refreshes the guidance.
+		if err := e.Backend.AppendKnowledge(ctx, workspace.KnowledgePublish{Repo: "o/r", Guidance: "# Guidance again\n"}); err != nil {
+			t.Fatal(err)
+		}
+		later := knowledge.NewUsed("2", []string{"La"}, at.Add(2*time.Hour))
+		if err := e.Backend.AppendKnowledge(ctx, workspace.KnowledgePublish{Repo: "o/r", Guidance: "# Guidance\n", Append: []knowledge.Event{later}}); err != nil {
 			t.Fatal(err)
 		}
 		got, err := e.Backend.ListKnowledge(ctx)
-		if err != nil || len(got) != 1 || got[0].Repo != "o/r" || got[0].ParseErr != nil || got[0].Digest != workspace.SnapshotDigest(snap) {
+		if err != nil || len(got) != 1 || got[0].Repo != "o/r" || got[0].Bad != 0 || got[0].Legacy {
 			t.Fatalf("knowledge = %+v, %v", got, err)
+		}
+		var ids []string
+		for _, ev := range got[0].Events {
+			ids = append(ids, ev.ID)
+		}
+		want := []string{first[0].ID, first[1].ID, later.ID}
+		if strings.Join(ids, ",") != strings.Join(want, ",") {
+			t.Fatalf("log = %v, want the events in the order they were appended: %v", ids, want)
 		}
 	})
 	t.Run("check reports its steps and passes on a working store", func(t *testing.T) {

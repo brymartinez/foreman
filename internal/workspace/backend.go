@@ -2,20 +2,11 @@ package workspace
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"time"
 
-	"go.yaml.in/yaml/v3"
-
 	"github.com/brymartinez/foreman/internal/knowledge"
 )
-
-// ErrNoPayload is a knowledge entry's ParseErr when the entry exists but holds no
-// payload at all, as after a publish that created the page and then failed. Unlike
-// a payload that does not parse, it is not someone's edit, so publishing resumes.
-var ErrNoPayload = errors.New("the entry has no knowledge payload")
 
 // ErrScopeUnreadable is ConfirmScope's refusal of an entry whose confirmed scope it
 // cannot tell from the rest of the user's text. The rest of the entry still takes
@@ -85,24 +76,29 @@ type TaskSeed struct {
 	ScopeConfirmed                                            bool
 }
 
-// KnowledgeEntry is one repository's knowledge as the store holds it.
+// KnowledgeEntry is one repository's knowledge log as the store holds it.
 type KnowledgeEntry struct {
 	Repo     string
 	Ref      string
 	EditedAt time.Time
-	// Snapshot is the parsed payload. ParseErr is set instead when it does not parse.
-	Snapshot *knowledge.Snapshot
-	ParseErr error
-	Digest   string
+	// Events are the log's lines that parse, in the order the log holds them.
+	Events []knowledge.Event
+	// Bad counts the log's lines that do not parse. They are skipped, never
+	// rewritten: an append cut short, or someone's edit, costs only those lines.
+	Bad int
+	// Legacy reports knowledge written in an earlier format. The next publish
+	// replaces it with the log.
+	Legacy bool
 }
 
-// KnowledgePublish is what Foreman writes for one repository.
+// KnowledgePublish is what Foreman writes for one repository: the rendered guidance,
+// which replaces the guidance shown before, and the events the store's log lacks,
+// which are appended after what it holds.
 type KnowledgePublish struct {
 	Repo     string
-	Snapshot knowledge.Snapshot
-	// Guidance is the rendered active guidance shown above the payload.
 	Guidance string
 	Active   int
+	Append   []knowledge.Event
 }
 
 // Duplicate is a Foreman ID that more than one entry holds. Refs are oldest first.
@@ -148,17 +144,8 @@ type Backend interface {
 	Trash(ctx context.Context, ref string) error
 
 	ListKnowledge(ctx context.Context) ([]KnowledgeEntry, error)
-	WriteKnowledge(ctx context.Context, p KnowledgePublish) error
-}
-
-// SnapshotDigest identifies a snapshot's content, ignoring when it was exported.
-func SnapshotDigest(s knowledge.Snapshot) string {
-	s.ExportedAt = time.Time{}
-	s.Format = knowledge.FormatVersion
-	raw, err := yaml.Marshal(s)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
+	// AppendKnowledge creates the repository's entry if it has none, replaces its
+	// guidance, and appends p.Append to its log. It never rewrites or removes a log
+	// line already there.
+	AppendKnowledge(ctx context.Context, p KnowledgePublish) error
 }

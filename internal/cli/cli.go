@@ -29,10 +29,13 @@ const (
 	Learn Name = "__learn"
 	// KnowledgeExport and KnowledgeIngest move a repository's knowledge between
 	// machines.
-	KnowledgeExport  Name = "knowledge export"
-	KnowledgeIngest  Name = "knowledge ingest"
-	KnowledgeReview  Name = "knowledge review"
-	KnowledgeApprove Name = "knowledge approve"
+	KnowledgeExport Name = "knowledge export"
+	KnowledgeIngest Name = "knowledge ingest"
+	// KnowledgeList prints a repository's ranked learnings with their ids.
+	KnowledgeList Name = "knowledge list"
+	// KnowledgeDecide records a maintainer's retire, restore, pin, unpin, or
+	// rewrite of one learning; Decision names which.
+	KnowledgeDecide Name = "knowledge decide"
 	// StorageCheck tests the configured workspace store. StorageMove copies a SQLite
 	// workspace into it.
 	StorageCheck Name = "storage check"
@@ -71,10 +74,13 @@ type Command struct {
 	Source task.Source
 	// File is the export's output path (empty for stdout) or the ingest's input.
 	File       string
-	Rebind     bool
-	DryRun     bool
-	Digest     string
-	HostDigest string
+	Rebind bool
+	DryRun bool
+	// Decision, Learning, Text, and Reason are a knowledge decision's inputs.
+	Decision string
+	Learning string
+	Text     string
+	Reason   string
 	// Local holds the local issue commands' inputs.
 	Local *IssueInput
 }
@@ -87,11 +93,12 @@ Usage:
   foreman knowledge export owner/repo [-o FILE]
                               Write the repository's learned knowledge to FILE or stdout
   foreman knowledge ingest FILE [--repo owner/repo [--rebind]] [--dry-run]
-                              Store an export, merging with this machine's knowledge
-  foreman knowledge review owner/repo
-                              Inspect the shared and host snapshots before approval
-  foreman knowledge approve owner/repo --digest SHA256 --host-digest SHA256
-                              Approve the exact shared snapshot reviewed on this host
+                              Add an export's events to this machine's knowledge log
+  foreman knowledge list owner/repo
+                              Show the repository's learnings, ranked, with their ids
+  foreman knowledge retire|restore|pin|unpin owner/repo ID --reason TEXT
+  foreman knowledge rewrite owner/repo ID --text TEXT --reason TEXT
+                              Record a maintainer's decision about one learning
   foreman storage check       Test the configured workspace store (notion or obsidian) step by
                               step; exits non-zero on the first failure. Changes no real task
   foreman storage move        Copy this SQLite workspace into the configured store, verify the
@@ -133,10 +140,10 @@ Operation inputs:
     --repo owner/repo     Store under this repository; it must match the
                           export unless --rebind is given
     --rebind              Store the export under a different --repo
-    --dry-run             Print the merged result without saving it
-  knowledge approve:
-    --digest SHA256       The shared snapshot digest printed by knowledge review
-    --host-digest SHA256  The host snapshot digest printed by knowledge review
+    --dry-run             Print the resulting knowledge without saving it
+  knowledge retire, restore, pin, unpin, rewrite:
+    --reason TEXT         Why; required, short, with no links, paths, or secrets
+    --text TEXT           The learning's new text (rewrite only)
 
 Precedence:
   Source and mentions: launch flag, then config.yaml (default_source, mentions),
@@ -210,17 +217,25 @@ func Parse(argv []string) (Command, error) {
 // parseKnowledge reads `knowledge export REPO [-o FILE]` and `knowledge ingest FILE`
 // with its flags. Flags may come before or after the positional argument.
 func parseKnowledge(argv []string) (Command, error) {
+	const verbs = "knowledge needs export, ingest, list, retire, restore, pin, unpin, or rewrite"
 	if len(argv) == 0 {
-		return Command{}, usagef("knowledge needs export, ingest, review, or approve")
+		return Command{}, usagef(verbs)
 	}
 	switch argv[0] {
-	case "review":
-		return parseKnowledgeReview(argv[1:])
-	case "approve":
-		return parseKnowledgeApprove(argv[1:])
+	case "list":
+		if len(argv) != 2 {
+			return Command{}, usagef("knowledge list needs one owner/repo")
+		}
+		repo, err := task.ParseRepo(argv[1])
+		if err != nil {
+			return Command{}, usagef("knowledge list: %v", err)
+		}
+		return Command{Name: KnowledgeList, Repo: repo}, nil
+	case "retire", "restore", "pin", "unpin", "rewrite":
+		return parseKnowledgeDecide(argv[0], argv[1:])
 	case "export", "ingest":
 	default:
-		return Command{}, usagef("knowledge needs export, ingest, review, or approve")
+		return Command{}, usagef(verbs)
 	}
 	verb, rest := argv[0], argv[1:]
 	cmd := Command{Name: KnowledgeExport}
@@ -283,41 +298,29 @@ func parseKnowledge(argv []string) (Command, error) {
 	return cmd, nil
 }
 
-func parseKnowledgeReview(argv []string) (Command, error) {
-	if len(argv) != 1 {
-		return Command{}, usagef("knowledge review needs one owner/repo")
-	}
-	repo, err := task.ParseRepo(argv[0])
-	if err != nil {
-		return Command{}, usagef("knowledge review: %v", err)
-	}
-	return Command{Name: KnowledgeReview, Repo: repo}, nil
-}
-
-func parseKnowledgeApprove(argv []string) (Command, error) {
-	cmd := Command{Name: KnowledgeApprove}
+// parseKnowledgeDecide reads `knowledge VERB REPO ID --reason TEXT`, with --text
+// for a rewrite.
+func parseKnowledgeDecide(verb string, argv []string) (Command, error) {
+	cmd := Command{Name: KnowledgeDecide, Decision: verb}
 	var positional []string
 	for i := 0; i < len(argv); i++ {
 		arg := argv[i]
 		var dst *string
-		switch arg {
-		case "--digest":
-			dst = &cmd.Digest
-		case "--host-digest":
-			dst = &cmd.HostDigest
-		case "-", "":
-			positional = append(positional, arg)
+		switch {
+		case arg == "--reason":
+			dst = &cmd.Reason
+		case arg == "--text" && verb == "rewrite":
+			dst = &cmd.Text
+		case strings.HasPrefix(arg, "-") && arg != "-":
+			return Command{}, usagef("knowledge %s: unknown flag %s", verb, arg)
 		default:
-			if strings.HasPrefix(arg, "-") {
-				return Command{}, usagef("knowledge approve: unknown flag %s", arg)
-			}
 			positional = append(positional, arg)
 		}
 		if dst == nil {
 			continue
 		}
 		if *dst != "" {
-			return Command{}, usagef("knowledge approve: %s may be set only once", arg)
+			return Command{}, usagef("knowledge %s: %s may be set only once", verb, arg)
 		}
 		i++
 		if i >= len(argv) {
@@ -325,30 +328,21 @@ func parseKnowledgeApprove(argv []string) (Command, error) {
 		}
 		*dst = argv[i]
 	}
-	if len(positional) != 1 {
-		return Command{}, usagef("knowledge approve needs one owner/repo")
+	if len(positional) != 2 {
+		return Command{}, usagef("knowledge %s needs owner/repo and a learning id", verb)
 	}
 	repo, err := task.ParseRepo(positional[0])
 	if err != nil {
-		return Command{}, usagef("knowledge approve: %v", err)
+		return Command{}, usagef("knowledge %s: %v", verb, err)
 	}
-	cmd.Repo = repo
-	if !sha256Digest(cmd.Digest) || !sha256Digest(cmd.HostDigest) {
-		return Command{}, usagef("knowledge approve needs --digest and --host-digest with 64 lowercase hex characters")
+	cmd.Repo, cmd.Learning = repo, positional[1]
+	if strings.TrimSpace(cmd.Reason) == "" {
+		return Command{}, usagef("knowledge %s needs --reason", verb)
+	}
+	if verb == "rewrite" && strings.TrimSpace(cmd.Text) == "" {
+		return Command{}, usagef("knowledge rewrite needs --text")
 	}
 	return cmd, nil
-}
-
-func sha256Digest(value string) bool {
-	if len(value) != 64 {
-		return false
-	}
-	for _, r := range value {
-		if !('0' <= r && r <= '9') && !('a' <= r && r <= 'f') {
-			return false
-		}
-	}
-	return true
 }
 
 // parseFlags reads the launch flags. -c opens the editor instead of the dashboard,

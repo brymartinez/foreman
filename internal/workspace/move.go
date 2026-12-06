@@ -215,8 +215,8 @@ func (m Move) sourceKeys(ctx context.Context, recs []*task.Record) ([]task.Key, 
 }
 
 // verify reads every entry back and compares its parsed record to the one the host
-// builds from its database, then compares each repository's knowledge digest. It
-// names every entry that differs.
+// builds from its database, then checks that each repository's log holds every
+// event the host's does. It names every entry that differs.
 func (m Move) verify(ctx context.Context, keys []task.Key, repos []string) []string {
 	s := m.Sync
 	entries, err := s.Backend.ListTasks(ctx)
@@ -294,14 +294,22 @@ func (m Move) verify(ctx context.Context, keys []task.Key, repos []string) []str
 		kby[e.Repo] = e
 	}
 	for _, repo := range repos {
-		snap, err := s.Knowledge.Snapshot(repo)
+		events, err := s.Knowledge.Events(repo)
 		if err != nil {
 			diffs = append(diffs, fmt.Sprintf("knowledge of %s: %v", repo, err))
 			continue
 		}
 		e, ok := kby[repo]
-		if !ok || e.Snapshot == nil || e.Digest != SnapshotDigest(snap) {
-			diffs = append(diffs, fmt.Sprintf("knowledge of %s differs from the database", repo))
+		held := map[string]bool{}
+		for _, ev := range e.Events {
+			held[ev.ID] = true
+		}
+		missing := !ok
+		for _, ev := range events {
+			missing = missing || !held[ev.ID]
+		}
+		if missing {
+			diffs = append(diffs, fmt.Sprintf("knowledge of %s lacks events the database holds", repo))
 		}
 	}
 	sort.Strings(diffs)

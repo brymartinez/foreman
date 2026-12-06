@@ -4,39 +4,30 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 
-	"github.com/brymartinez/foreman/internal/agent"
 	"github.com/brymartinez/foreman/internal/knowledge"
-	"github.com/brymartinez/foreman/internal/task"
 )
 
-// ErrKnowledgeChanged means something wrote the repository's knowledge while an
-// ingest was merging, so the merge is stale and nothing was saved.
-var ErrKnowledgeChanged = errors.New("the repository's knowledge changed during the merge; nothing was saved, so run the ingest again")
-
-// ExportKnowledge writes repo's learnings and evaluations as an export file. It
-// returns knowledge.ErrLocked while an evaluation or ingest holds the lock.
+// ExportKnowledge writes repo's knowledge log as an export file. It returns
+// knowledge.ErrLocked while an evaluation holds the lock.
 func (a App) ExportKnowledge(repo string) ([]byte, error) {
 	if a.Knowledge == nil {
 		return nil, errors.New("knowledge is not configured")
 	}
-	// The lock keeps a learner's write out of the export and finishes an
-	// interrupted ingest first.
+	// The lock keeps a learner's evaluation out of the middle of the export.
 	unlock, err := a.Knowledge.Lock(repo)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	x, err := a.Knowledge.Snapshot(repo)
+	events, err := a.Knowledge.Events(repo)
 	if err != nil {
 		return nil, err
 	}
-	if x.Empty() {
+	if len(events) == 0 {
 		return nil, fmt.Errorf("%s: %w", repo, knowledge.ErrNoKnowledge)
 	}
-	x.ExportedAt = a.Now().UTC()
-	return knowledge.Format(x)
+	return knowledge.Format(knowledge.Log{Repo: repo, ExportedAt: a.Now().UTC(), Events: events})
 }
 
 // IngestInput is one ingest of an export file. Repo names the destination; empty
@@ -46,15 +37,14 @@ type IngestInput struct {
 	Repo   string
 	Rebind bool
 	DryRun bool
-	Log    io.Writer
 }
 
 type IngestMode string
 
 const (
-	// IngestRestored stored the export as it is into a repository with no knowledge.
+	// IngestRestored stored the export into a repository with no knowledge.
 	IngestRestored IngestMode = "restored"
-	// IngestMerged combined the export with the repository's knowledge.
+	// IngestMerged added the export's events the repository lacked.
 	IngestMerged IngestMode = "merged"
 	// IngestUnchanged found nothing in the export the repository lacks.
 	IngestUnchanged IngestMode = "unchanged"
@@ -64,17 +54,18 @@ type IngestResult struct {
 	Source string
 	Repo   string
 	Mode   IngestMode
-	// Result is the knowledge stored, or the proposed knowledge after a dry run.
-	Result knowledge.Snapshot
-	Saved  bool
-	Usage  task.Usage
+	// Added counts the export's events the repository lacked.
+	Added int
+	// Learnings are the repository's ranked learnings after the ingest, or as they
+	// would be after a dry run.
+	Learnings []knowledge.Learning
+	Saved     bool
 }
 
-// IngestKnowledge stores an export under its repository. A repository with no
-// knowledge takes the export as it is. Otherwise one merge turn groups the two
-// sides' learnings and knowledge.Merge builds the result. It holds the
-// repository's lock throughout and checks that the stored knowledge did not
-// change before it saves. Any error leaves the stored knowledge as it was.
+// IngestKnowledge adds an export's events to its repository's log. Logs merge by
+// taking the union, so there is nothing to resolve and nobody to ask: an event the
+// repository already holds is skipped, and ingesting the same file again changes
+// nothing. Any error leaves the stored log as it was.
 func (a App) IngestKnowledge(ctx context.Context, in IngestInput) (IngestResult, error) {
 	if a.Knowledge == nil {
 		return IngestResult{}, errors.New("knowledge is not configured")
@@ -100,63 +91,54 @@ func (a App) IngestKnowledge(ctx context.Context, in IngestInput) (IngestResult,
 		return IngestResult{}, err
 	}
 	defer unlock()
-	before, err := a.Knowledge.Digest(dest)
+	local, err := a.Knowledge.Events(dest)
 	if err != nil {
 		return IngestResult{}, err
 	}
-	local, err := a.Knowledge.Snapshot(dest)
-	if err != nil {
-		return IngestResult{}, err
+	have := map[string]bool{}
+	for _, e := range local {
+		have[e.ID] = true
 	}
-
-	res := IngestResult{Source: x.Repo, Repo: dest, Mode: IngestRestored}
-	if local.Empty() {
-		res.Result = knowledge.Restore(x, dest)
-	} else {
-		m, err := knowledge.Prepare(local, x)
-		if err != nil {
-			return res, err
+	res := IngestResult{Source: x.Repo, Repo: dest}
+	for _, e := range x.Events {
+		if !have[e.ID] {
+			have[e.ID] = true
+			res.Added++
 		}
-		if m.Unchanged() {
-			res.Mode, res.Result = IngestUnchanged, local
-			return res, nil
-		}
-		groups := m.Singletons()
-		if m.NeedsGrouping() {
-			if a.Merger == nil {
-				return res, errors.New("no merge agent is configured")
-			}
-			target := a.Models.Planning
-			if err := a.checkQuota(ctx, target.Agent, in.Log); err != nil {
-				return res, err
-			}
-			out, err := a.Merger.Merge(ctx, agent.EvaluateInput{Agent: target.Agent, Model: target.Model, ReasoningEffort: target.ReasoningEffort, Prompt: agent.MergePrompt(dest, m.Items), MaxBudgetUSD: a.LearningBudgetUSD, Log: in.Log}, m.Refs())
-			res.Usage = out.Usage
-			if err != nil {
-				return res, fmt.Errorf("merge with %s: %w", target.Agent, err)
-			}
-			groups = out.Groups
-		}
-		merged, err := m.Apply(groups)
-		if err != nil {
-			return res, err
-		}
-		res.Mode, res.Result = IngestMerged, merged
 	}
-	if in.DryRun {
+	switch {
+	case res.Added == 0:
+		res.Mode = IngestUnchanged
+	case len(local) == 0:
+		res.Mode = IngestRestored
+	default:
+		res.Mode = IngestMerged
+	}
+	res.Learnings = knowledge.Fold(append(local, x.Events...), a.Now())
+	if in.DryRun || res.Added == 0 {
 		return res, nil
 	}
-	after, err := a.Knowledge.Digest(dest)
-	if err != nil {
-		return res, err
-	}
-	if after != before {
-		return res, ErrKnowledgeChanged
-	}
-	if err := a.Knowledge.Replace(dest, res.Result); err != nil {
+	if _, err := a.Knowledge.Append(dest, x.Events...); err != nil {
 		return res, err
 	}
 	res.Saved = true
 	a.publishKnowledge(ctx, dest)
 	return res, nil
+}
+
+// DecideKnowledge appends a maintainer's decision about one of repo's learnings
+// and publishes the repository's knowledge. It waits for no evaluation: an
+// evaluation running meanwhile folds the decision in when it next reads the log.
+func (a App) DecideKnowledge(ctx context.Context, repo string, act knowledge.Action) error {
+	if a.Knowledge == nil {
+		return errors.New("knowledge is not configured")
+	}
+	if !knowledge.ValidRepo(repo) {
+		return fmt.Errorf("invalid repository %q", repo)
+	}
+	if err := a.Knowledge.Decide(repo, act); err != nil {
+		return err
+	}
+	a.publishKnowledge(ctx, repo)
+	return nil
 }

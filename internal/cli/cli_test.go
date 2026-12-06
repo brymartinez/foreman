@@ -212,23 +212,20 @@ func TestParseKnowledgeIngest(t *testing.T) {
 	}
 }
 
-func TestParseKnowledgeReview(t *testing.T) {
-	got, err := Parse([]string{"knowledge", "review", "a/b"})
-	if want := (Command{Name: KnowledgeReview, Repo: "a/b"}); err != nil || got != want {
-		t.Fatalf("Parse(knowledge review a/b) = %+v, %v; want %+v", got, err, want)
-	}
-}
-
-func TestParseKnowledgeApprove(t *testing.T) {
-	shared, host := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	for name, argv := range map[string][]string{
-		"flags after repository":  {"knowledge", "approve", "a/b", "--digest", shared, "--host-digest", host},
-		"flags before repository": {"knowledge", "approve", "--host-digest", host, "a/b", "--digest", shared},
+func TestParseKnowledgeListAndDecisions(t *testing.T) {
+	for name, tc := range map[string]struct {
+		argv []string
+		want Command
+	}{
+		"list":                     {[]string{"knowledge", "list", "a/b"}, Command{Name: KnowledgeList, Repo: "a/b"}},
+		"retire":                   {[]string{"knowledge", "retire", "a/b", "L1a2b", "--reason", "outdated"}, Command{Name: KnowledgeDecide, Decision: "retire", Repo: "a/b", Learning: "L1a2b", Reason: "outdated"}},
+		"reason before repository": {[]string{"knowledge", "pin", "--reason", "core rule", "a/b", "L1"}, Command{Name: KnowledgeDecide, Decision: "pin", Repo: "a/b", Learning: "L1", Reason: "core rule"}},
+		"rewrite":                  {[]string{"knowledge", "rewrite", "a/b", "L1", "--text", "Use tabs.", "--reason", "style"}, Command{Name: KnowledgeDecide, Decision: "rewrite", Repo: "a/b", Learning: "L1", Text: "Use tabs.", Reason: "style"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := Parse(argv)
-			if want := (Command{Name: KnowledgeApprove, Repo: "a/b", Digest: shared, HostDigest: host}); err != nil || got != want {
-				t.Fatalf("Parse(%q) = %+v, %v; want %+v", argv, got, err, want)
+			got, err := Parse(tc.argv)
+			if err != nil || got != tc.want {
+				t.Fatalf("Parse(%q) = %+v, %v; want %+v", tc.argv, got, err, tc.want)
 			}
 		})
 	}
@@ -238,14 +235,16 @@ func TestParseRejectsInvalidKnowledgeCommands(t *testing.T) {
 	for _, argv := range [][]string{
 		{"knowledge"},
 		{"knowledge", "sync"},
-		{"knowledge", "review"},
-		{"knowledge", "review", "not-a-repo"},
-		{"knowledge", "review", "a/b", "--digest", strings.Repeat("a", 64)},
+		{"knowledge", "review", "a/b"},
 		{"knowledge", "approve", "a/b"},
-		{"knowledge", "approve", "a/b", "--digest", strings.Repeat("a", 64)},
-		{"knowledge", "approve", "a/b", "--digest", strings.Repeat("A", 64), "--host-digest", strings.Repeat("b", 64)},
-		{"knowledge", "approve", "a/b", "--digest", strings.Repeat("a", 64), "--digest", strings.Repeat("b", 64), "--host-digest", strings.Repeat("c", 64)},
-		{"knowledge", "approve", "a/b", "--digest", strings.Repeat("a", 64), "--host-digest"},
+		{"knowledge", "list"},
+		{"knowledge", "list", "not-a-repo"},
+		{"knowledge", "retire", "a/b", "L1"},
+		{"knowledge", "retire", "a/b", "--reason", "x"},
+		{"knowledge", "retire", "a/b", "L1", "--reason", "x", "--text", "y"},
+		{"knowledge", "retire", "a/b", "L1", "--reason", "x", "--reason", "y"},
+		{"knowledge", "rewrite", "a/b", "L1", "--reason", "x"},
+		{"knowledge", "pin", "a/b", "L1", "--reason"},
 		{"knowledge", "export"},
 		{"knowledge", "export", "not-a-repo"},
 		{"knowledge", "export", "a/b", "c/d"},
@@ -265,7 +264,7 @@ func TestParseRejectsInvalidKnowledgeCommands(t *testing.T) {
 }
 
 func TestUsageListsTheKnowledgeCommands(t *testing.T) {
-	for _, want := range []string{"foreman knowledge export owner/repo [-o FILE]", "foreman knowledge ingest FILE", "foreman knowledge review owner/repo", "foreman knowledge approve owner/repo", "--rebind", "--dry-run"} {
+	for _, want := range []string{"foreman knowledge export owner/repo [-o FILE]", "foreman knowledge ingest FILE", "foreman knowledge list owner/repo", "foreman knowledge retire|restore|pin|unpin owner/repo ID --reason TEXT", "foreman knowledge rewrite owner/repo ID --text TEXT --reason TEXT", "--rebind", "--dry-run"} {
 		if !strings.Contains(Usage, want) {
 			t.Errorf("usage lacks %q:\n%s", want, Usage)
 		}
@@ -285,7 +284,7 @@ func TestUsageSeparatesLaunchOverridesFromOperationInputs(t *testing.T) {
 			t.Errorf("launch overrides lack %q:\n%s", flag, Usage)
 		}
 	}
-	for _, flag := range []string{"knowledge export", "-o, --output FILE", "knowledge ingest", "--repo owner/repo", "--rebind", "--dry-run", "knowledge approve", "--digest SHA256", "--host-digest SHA256"} {
+	for _, flag := range []string{"knowledge export", "-o, --output FILE", "knowledge ingest", "--repo owner/repo", "--rebind", "--dry-run", "knowledge retire, restore, pin, unpin, rewrite", "--reason TEXT", "--text TEXT"} {
 		if !strings.Contains(section(inputs, precedence), flag) {
 			t.Errorf("operation inputs lack %q:\n%s", flag, Usage)
 		}
