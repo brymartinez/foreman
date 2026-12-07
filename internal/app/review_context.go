@@ -25,14 +25,6 @@ func (a App) codeReview(ctx context.Context, rec *task.Record, kind task.ReviewK
 		return agent.ReviewOutcome{}, errors.New("code review requires a verified base and head")
 	}
 	self := kind == task.SelfReview
-	stage := task.StageReview
-	if self {
-		stage = task.StageSelfReview
-	}
-	instructions, err := a.Stages.Resolve(d.Worktree, stage)
-	if err != nil {
-		return agent.ReviewOutcome{}, err
-	}
 	purpose := "competing_review"
 	if self {
 		purpose = "self_review"
@@ -66,7 +58,7 @@ func (a App) codeReview(ctx context.Context, rec *task.Record, kind task.ReviewK
 		Model: model.Model, ReasoningEffort: model.ReasoningEffort,
 		Prompt: agent.ReviewPrompt(agent.ReviewBrief{
 			BaseHead: base, FromHead: action.FromHead, Head: head, Passes: a.reviewRounds(),
-			StageInstructions: instructions.Content(), FullSuiteRevision: fullRevision,
+			FullSuiteRevision: fullRevision,
 		}),
 		Purpose: purpose, Step: agent.StepReview,
 	}

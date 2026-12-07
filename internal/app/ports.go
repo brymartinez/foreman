@@ -314,12 +314,6 @@ type AgentAdapter interface {
 	Review(ctx context.Context, in agent.StartInput) (agent.ReviewOutcome, error)
 }
 
-// StageInstructionResolver loads the developer's instructions for a workflow stage:
-// the global layer, then repoRoot/.foreman. Missing files resolve to empty.
-type StageInstructionResolver interface {
-	Resolve(repoRoot string, stage task.Stage) (task.StageInstructions, error)
-}
-
 // Runners launches and observes the detached per-task runner process.
 type Runners interface {
 	// Spawn passes token to the runner, which must hold the task's launch claim.

@@ -226,64 +226,6 @@ func TestUnavailableAdversarialAgentFailsTheTask(t *testing.T) {
 	}
 }
 
-// The implementer opens the PR in the same turn, so it gets implement and pr.
-func TestImplementationPromptGetsImplementAndPRInstructionsOnly(t *testing.T) {
-	f := newFixture()
-	key := started(t, f, startReq(t))
-	postedPlan(f, f.store.recs[key])
-	f.claude.turn = prTurn("sid-1")
-	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	p := f.claude.prompt
-	if !strings.Contains(p, "## Developer workflow instructions") || !strings.Contains(p, "implement instructions") {
-		t.Fatalf("implementation prompt lacks implement instructions:\n%s", p)
-	}
-	if !strings.Contains(p, "## Pull request description") || !strings.Contains(p, "pr instructions") {
-		t.Errorf("implementation prompt lacks pr instructions:\n%s", p)
-	}
-	if strings.Contains(p, "review instructions") {
-		t.Errorf("implementation prompt carries review instructions:\n%s", p)
-	}
-	root := "/wt/testorg-example/feat/825-provider-retries "
-	if got := f.stages.calls[:2]; !slices.Equal(got, []string{root + "implement", root + "pr"}) {
-		t.Errorf("resolved %q; want implement and pr at the worktree root", got)
-	}
-}
-
-func TestUnreadableStageInstructionsFailTheTask(t *testing.T) {
-	f := newFixture()
-	key := started(t, f, startReq(t))
-	f.stages.err = errors.New("stage instructions /cfg/stages/implement.md: permission denied")
-	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	got := f.store.recs[key]
-	if got.State != task.Failed || !strings.Contains(got.LastOutcome.Summary, "implement.md: permission denied") || f.claude.starts != 0 {
-		t.Errorf("state %s outcome %+v starts %d", got.State, got.LastOutcome, f.claude.starts)
-	}
-}
-
-func TestReviewPromptGetsOnlyReviewInstructions(t *testing.T) {
-	f := newFixture()
-	key := started(t, f, startReq(t))
-	postedPlan(f, f.store.recs[key])
-	f.claude.turn = prTurn("sid-1")
-	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	p := f.codex.reviewed[0]
-	if !strings.Contains(p, "## Stage instructions") || !strings.Contains(p, "review instructions") {
-		t.Fatalf("review prompt lacks review instructions:\n%s", p)
-	}
-	if strings.Contains(p, "implement instructions") || strings.Contains(p, "pr instructions") {
-		t.Errorf("review prompt carries another stage's instructions:\n%s", p)
-	}
-	if got := f.stages.calls; len(got) != 4 || got[0] != "/wt/testorg-example/feat/825-provider-retries implement" || got[1] != "/wt/testorg-example/feat/825-provider-retries pr" || got[2] != "/wt/testorg-example/feat/825-provider-retries self-review" || got[3] != "/wt/testorg-example/feat/825-provider-retries review" {
-		t.Errorf("lookups %q; want implement, pr, then two review lookups", got)
-	}
-}
-
 func TestCompetingReviewPromptOmitsPRBodyAndConfirmedScope(t *testing.T) {
 	f := newFixture()
 	f.gh.prComments = map[int][]PRComment{912: {{Kind: task.IssueComment, ID: 1, Author: "dev", Body: "Also handle 429."}}}
@@ -348,36 +290,9 @@ func TestReviewRunsWhenPRCommentsCannotBeRead(t *testing.T) {
 	}
 }
 
-// failingStage fails only one stage's lookup.
-type failingStage struct {
-	fakeStages
-	stage task.Stage
-}
-
-func (f *failingStage) Resolve(root string, s task.Stage) (task.StageInstructions, error) {
-	if s == f.stage {
-		return task.StageInstructions{}, fmt.Errorf("stage instructions /repo/.foreman/%s.md: not a regular file", s)
-	}
-	return f.fakeStages.Resolve(root, s)
-}
-
-func TestUnreadableReviewInstructionsFailTheReview(t *testing.T) {
+func TestUnreadablePRTemplateFailsBeforeTheImplementerRuns(t *testing.T) {
 	f := newFixture()
-	f.app.Stages = &failingStage{stage: task.StageReview}
-	key := started(t, f, startReq(t))
-	f.claude.turn = prTurn("sid-1")
-	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	got := f.store.recs[key]
-	if got.State != task.Failed || !strings.Contains(got.LastOutcome.Summary, "review.md: not a regular file") || len(f.codex.reviewed) != 0 {
-		t.Errorf("state %s outcome %+v reviews %d", got.State, got.LastOutcome, len(f.codex.reviewed))
-	}
-}
-
-func TestUnreadablePRInstructionsFailBeforeTheImplementerRuns(t *testing.T) {
-	f := newFixture()
-	f.app.Stages = &failingStage{stage: task.StagePR}
+	f.app.PRTemplate = func(string) (string, error) { return "", errors.New("unreadable template") }
 	key := started(t, f, startReq(t))
 	postedPlan(f, f.store.recs[key])
 	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
@@ -500,11 +415,11 @@ func TestPlanIsPostedThenAFreshSessionImplementsIt(t *testing.T) {
 			t.Errorf("comment %d = %+v body %q", i, c, body)
 		}
 	}
-	if len(f.claude.prompts) != 2 || !strings.Contains(f.claude.prompts[0], "## Plan first") || !strings.Contains(f.claude.prompts[0], "plan instructions") {
+	if len(f.claude.prompts) != 2 || !strings.Contains(f.claude.prompts[0], "## Plan first") {
 		t.Errorf("the first turn must plan: %q", f.claude.prompts)
 	}
-	if f.claude.starts != 2 || len(f.claude.resumed) != 0 || got.Delegation.Implementer.ID != "sid-2" || !strings.Contains(f.claude.prompt, "### Task 1") || !strings.Contains(f.claude.prompt, "implement instructions") || strings.Contains(f.claude.prompt, "## Plan first") {
-		t.Errorf("implementation must start fresh with the posted plan and instructions: starts %d resumed %q session %q prompt %q", f.claude.starts, f.claude.resumed, got.Delegation.Implementer.ID, f.claude.prompt)
+	if f.claude.starts != 2 || len(f.claude.resumed) != 0 || got.Delegation.Implementer.ID != "sid-2" || !strings.Contains(f.claude.prompt, "### Task 1") || !strings.Contains(f.claude.prompt, "Follow the repository's check instructions") || strings.Contains(f.claude.prompt, "## Plan first") {
+		t.Errorf("implementation must start fresh with the posted plan and check guidance: starts %d resumed %q session %q prompt %q", f.claude.starts, f.claude.resumed, got.Delegation.Implementer.ID, f.claude.prompt)
 	}
 	if !slices.Equal(f.claude.stages, []task.Stage{task.StagePlan, task.StageImplement}) {
 		t.Errorf("implementer stages = %v", f.claude.stages)

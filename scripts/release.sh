@@ -14,7 +14,6 @@ for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
   CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
     -ldflags "-s -w -X main.version=$version" -o "$out/$name/foreman" ./cmd/foreman
   cp README.md "$out/$name/"
-  mkdir -p "$out/$name/stages" && cp defaults/stages/*.md "$out/$name/stages/"
   cp defaults/config.yaml "$out/$name/"
   cp defaults/routing.yaml "$out/$name/"
   tar -C "$out" -czf "$out/$name.tar.gz" "$name"

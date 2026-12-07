@@ -840,9 +840,8 @@ the same commit. The commit message records why it changed.
 - **Validation is self-reported.** Foreman records what the agent ran and doesn't re-run
   it, because that would run untrusted commands outside the sandbox. CI is the
   independent check. Each check carries a scope, `focused` or `full` (absent reads as
-  focused). The implementer uses the repository's validation recipe in
-  `.foreman/implement.md` where applicable and documented checks where the recipe
-  leaves a gap. The recipe gives commands and setup. Foreman decides which
+  focused). The implementer uses the repository's documented validation commands
+  and setup. Foreman decides which
   turn requires the full suite. For local review, a `baseline_failure` report names
   the exact tested head, unchanged review base, and evidence for each failed full
   check. Focused checks must pass. Foreman compares the reported commits with Git
@@ -909,45 +908,19 @@ the same commit. The commit message records why it changed.
   shows each check's scope and the full-suite state, and the PR-opening turn carry the
   explanation; the agent still reports the relevant checks it ran.
 
-### Stage instructions
+### Agent briefs
 
-- **The developer's workflow lives in stage files**, not in Go. `plan`, `implement`, `self-review`, `review`, and `pr` each resolve `stages/<stage>.md` next to the config file, then the
-  committed `.foreman/<stage>.md` in the task's worktree. Foreman never parses them and
-  never reads CLAUDE.md or AGENTS.md.
-- **Repository PR conventions take precedence.** Resolving `pr` also reads the first
-  nonblank `pull_request_template.md` or `PULL_REQUEST_TEMPLATE.md` in `.github/`,
-  the worktree root, then `docs/`. An unreadable template fails resolution. The
-  template is supplied verbatim after the PR stage guidance in implementation and
-  correction prompts. The agent preserves its sections, fills requested evidence,
-  reports missing verification, and checks its proposal against the template before
-  returning it. Global and repository `pr.md` guidance is fallback only where the
-  template and repository rules leave a choice. Without a template, the existing
-  global-then-repository guidance is unchanged. The agent still reads `AGENTS.md`
-  and selects any named template when the repository uses multiple templates.
-  Foreman does not parse Markdown or judge template compliance.
-- **The five global files are required.** The dashboard and the runner fail naming the
-  missing files; `foreman -c` and a piped `foreman` don't check them. `make config` (`scripts/install-stages.sh`) installs the defaults from
-  `defaults/stages/` and never overwrites an installed file. It names each installed
-  file that differs from its default and prints the `cp` command that replaces it.
-- **The shipping config is an installed file.** `defaults/config.yaml` carries the
-  selected model and budget settings into `make config` and release archives. Install
-  it only when `config.yaml` is absent, without replacing a user's file. The Go
-  defaults still resolve omitted keys and support running without an installed file.
-- **Prompts hold protocol, not workflow:** the role, the issue, paths and branch, push
-  and `gh pr` commands, `Closes #N`, the question format, the JSON outcome, and
-  precedence (task context and decisions beat stage files). Two rules are built in, so
-  every repo gets them with or without stage files: the test-first `## Tests` section,
-  and the `## Working silently` section. A planning turn gets a short form of the test
-  rule instead: the plan describes the behavior to verify, not every test name, and the
-  implementer writes those tests first.
-- **Agents work silently.** Text between tool calls is billed as output tokens, and
-  nobody reads a session live. Neither CLI has a flag to stop it, so the implementation
-  and review prompts both carry `silentWorkSection`, which asks for no progress text and
-  keeps the final outcome, questions, planning documents, PR text, and findings in full.
-  Resumed turns keep it because they continue the same session. The log still gets
-  every event: filtering it would save no tokens and would lose diagnostics.
-- **pr.md goes into the implementation turn,** because the agent opens the PR there.
-  The review prompt never gets it.
+- **Foreman provides built-in briefs.** Each brief defines the role, task
+  context, and response format. The agent CLI loads its own repository
+  instructions for commands and conventions. Foreman does not load global or
+  repository stage Markdown.
+- **The repository PR template is task input.** Use the first nonblank
+  `pull_request_template.md` or `PULL_REQUEST_TEMPLATE.md` in `.github/`, the
+  repository root, then `docs/`. An unreadable template fails resolution.
+  Preserve its sections when drafting the PR. The template stays out of review.
+- **Install configuration without overwriting existing files.** Release
+  archives and `make config` ship a config and routing defaults. The program
+  resolves omitted keys and works without an installed config.
 
 ### Review
 

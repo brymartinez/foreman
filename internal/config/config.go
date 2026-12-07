@@ -56,9 +56,6 @@ type Config struct {
 	ExcludedRepos []task.Repo `yaml:"exclude_repositories"`
 	// Path is the resolved config file used by config show/edit.
 	Path string `yaml:"-"`
-	// StagesDir holds the global stage instructions: stages/ next to the config file,
-	// so ~/.config/foreman/stages by default. It is a convention, not a setting.
-	StagesDir string `yaml:"-"`
 }
 
 // SourceAll selects every issue tracker. It is a dashboard choice, not a task's source.
@@ -179,7 +176,6 @@ func Load() (Config, error) {
 	case !errors.Is(err, fs.ErrNotExist):
 		return Config{}, err
 	}
-	cfg.StagesDir = filepath.Join(filepath.Dir(path), "stages")
 	cfg.Path = path
 	if env := os.Getenv("FOREMAN_TASKS_DIR"); env != "" {
 		cfg.TasksDir = env

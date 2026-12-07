@@ -36,11 +36,10 @@ Download the archive for your platform from
 gh release download --repo brymartinez/foreman --pattern '*darwin_arm64.tar.gz'
 tar -xzf foreman_*_darwin_arm64.tar.gz
 mv foreman_*_darwin_arm64/foreman ~/.local/bin/
-mkdir -p ~/.config/foreman/stages
+mkdir -p ~/.config/foreman
 if [ ! -e ~/.config/foreman/config.yaml ]; then
   install -m 600 foreman_*_darwin_arm64/config.yaml ~/.config/foreman/config.yaml
 fi
-cp -n foreman_*_darwin_arm64/stages/*.md ~/.config/foreman/stages/
 ```
 
 The binaries are not notarized. If you downloaded the archive in a browser, macOS may
@@ -53,13 +52,10 @@ make setup
 ```
 
 `make setup` builds foreman, installs it to `~/.local/bin`, copies the shipping
-`defaults/config.yaml` into `~/.config/foreman/config.yaml`, copies the default stage
-instructions from `defaults/stages/` into `~/.config/foreman/stages/`, and copies the
+`defaults/config.yaml` into `~/.config/foreman/config.yaml`, and copies the
 starter `defaults/routing.yaml` to `~/.config/foreman/routing.yaml` for older
 installations. New tasks use the stage models in `config.yaml`. It never
-overwrites a config, stage, or routing file you already have. When a stage file differs
-from the current default, it prints `differs <path>` and the `cp` command that replaces
-it. `make install` and `make config` run the
+overwrites a config or routing file you already have. `make install` and `make config` run the
 steps separately; set `BIN_DIR` or `CONFIG_DIR` to change where they go.
 
 ## Usage
@@ -358,55 +354,16 @@ the plan returns the affected step to the planner.
 Existing runs retain their triage and planning sources. New runs still use the issue as input and open a
 PR with a change summary and verification.
 
-## Stage instructions
+## Agent instructions
 
-Each stage of the work has an instruction file that holds the agents' working rules:
-how to implement, when to ask, what a review counts as a finding, and how a PR
-description reads. Foreman's own prompts keep only what it needs to run the task: the
-worktree and branch, the push and `gh pr` commands, `Closes #N`, the read-only
-reviewer, the question format, and the JSON response. The stage files add to the
-agents' own `CLAUDE.md` and `AGENTS.md`, which the agents keep loading as usual.
-Foreman never reads or changes those files.
+Foreman gives each agent a built-in brief with its task and response format.
+The agent CLI loads repository instructions such as `AGENTS.md` and `CLAUDE.md`.
+Move repository check commands and prerequisites from `.foreman/implement.md`
+to those instructions. Foreman ignores the old global and repository stage files.
 
-| Stage | Given to | Global file | Repo file (committed) |
-|---|---|---|---|
-| `plan` | the planner, for the two planning documents | `~/.config/foreman/stages/plan.md` | `.foreman/plan.md` |
-| `implement` | the implementer | `~/.config/foreman/stages/implement.md` | `.foreman/implement.md` |
-| `self-review` | the self-reviewer | `~/.config/foreman/stages/self-review.md` | `.foreman/self-review.md` |
-| `review` | the adversarial reviewer | `~/.config/foreman/stages/review.md` | `.foreman/review.md` |
-| `pr` | the implementer, for the PR description | `~/.config/foreman/stages/pr.md` | `.foreman/pr.md` |
-
-- The five global files are required. The dashboard won't open when one is missing,
-  and says which. `make config` installs the defaults from `defaults/stages/`, and the
-  release archives carry them in `stages/`. Edit your copies freely.
-- Update installed stage files with the copy commands printed by `make config`.
-  Review the new `self-review.md` and update customized `.foreman/` stage files to
-  assign self-review and adversarial review separately.
-- Repo files are optional.
-- When both files exist, the agent gets both: global first, then the repo's more
-  specific rules.
-- Use `.foreman/implement.md` for the repo's validation recipe. Give the relevant
-  working directories, focused and full checks, and any local prerequisites.
-  The implementer uses documented checks where the recipe leaves a gap.
-  Foreman decides when the full suite is due. When every failed full check also fails on the unchanged base and focused checks
-  pass, the task can enter local review. After a clean review, Foreman asks whether
-  to rerun validation or open the reviewed PR with the failure disclosed.
-- If you customized the installed `implement.md`, merge the new running-checks
-  guidance from `defaults/stages/implement.md` into your copy. Remove
-  test-first and full-suite scheduling text repeated by the generated prompt.
-  Keep your repo-specific commands and setup. If you customized `plan.md`, merge
-  the instruction to refer to the validation recipe. The installer preserves
-  existing stage files.
-- The repository's `AGENTS.md` and PR template take precedence over the global
-  `pr.md` defaults when they give different title or body rules.
-- The checked Requirements and Implementation plan are the implementer's task specification. Answers
-  to later blocking questions take precedence over stage instructions.
-- Tasks read `.foreman/` from their worktree, so only the version committed on the base
-  branch counts.
-- A GitHub issue PR body includes `Closes #N`; a local issue PR carries its ID in the title and never its source link or notes.
-  A review always ends in foreman's JSON format. Stage targets come from `models` in
-  `config.yaml`; no agent chooses a provider or model. Provider quota exhaustion pauses work and keeps the pending review. Automatic learning and diagnostic calls do not run in a task.
-  Otherwise the text is passed through as written.
+The implementer follows the repository's PR conventions and default template
+when drafting the description. A GitHub issue PR includes `Closes #N`. A local
+issue PR carries its issue ID in the title and keeps private tracker notes local.
 
 ## Cleaning up worktrees
 
@@ -626,9 +583,7 @@ cleanup:
 ```
 
 `FOREMAN_TASKS_DIR` overrides `tasks_dir` after Foreman reads the file. Directory
-values beginning with `~/` expand to your home directory. The `stages/` directory
-The `stages/` directory sits beside the selected config file; it has no separate
-config key. Auto mode's on/off choice lives in
+values beginning with `~/` expand to your home directory. Auto mode's on/off choice lives in
 `~/.local/share/foreman/state.json`, outside `config.yaml`.
 
 Each code reviewer gets one call per round. `review_rounds` controls how many

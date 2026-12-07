@@ -70,7 +70,7 @@ type App struct {
 	Worktrees       WorktreeManager
 	Agents          map[task.Agent]AgentAdapter
 	Runners         Runners
-	Stages          StageInstructionResolver
+	PRTemplate      func(worktree string) (string, error)
 	WorktreesDir    string
 	RepositoriesDir string
 	ReviewRounds    int // reviewer passes per review; 0 means DefaultReviewRounds

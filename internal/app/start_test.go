@@ -207,20 +207,6 @@ func (f *fakeWorktrees) Ensure(_ context.Context, r WorktreeRequest) error {
 	return f.ensureErr
 }
 
-// fakeStages returns "<stage> instructions" for every stage and records each lookup.
-type fakeStages struct {
-	calls []string
-	err   error
-}
-
-func (f *fakeStages) Resolve(repoRoot string, s task.Stage) (task.StageInstructions, error) {
-	f.calls = append(f.calls, repoRoot+" "+string(s))
-	if f.err != nil {
-		return task.StageInstructions{}, f.err
-	}
-	return task.StageInstructions{Stage: s, GlobalPath: "/cfg/stages/" + string(s) + ".md", Global: string(s) + " instructions"}, nil
-}
-
 type fakeRunners struct {
 	spawned []task.Key
 	tokens  []string // the launch token each spawn was given
@@ -389,7 +375,6 @@ type fixture struct {
 	gh      *fakeGitHub
 	wt      *fakeWorktrees
 	runners *fakeRunners
-	stages  *fakeStages
 	repos   *fakeRepositories
 	claude  *fakeAgent
 	codex   *fakeAgent
@@ -411,7 +396,6 @@ func newFixture() fixture {
 		},
 		wt:      &fakeWorktrees{},
 		runners: &fakeRunners{alive: map[int]bool{}},
-		stages:  &fakeStages{},
 		repos:   &fakeRepositories{info: RepoInfo{Repo: "testorg/example", DefaultBranch: "main"}},
 		claude:  &fakeAgent{name: task.Claude},
 		codex:   &fakeAgent{name: task.Codex},
@@ -427,7 +411,7 @@ func newFixture() fixture {
 		RemoteAuth:        f.accts,
 		ReplyToPRFeedback: true,
 		Slots:             &fixtureSlots{store: f.store},
-		Store:             f.store, GitHub: f.gh, Worktrees: f.wt, Runners: f.runners, Stages: f.stages,
+		Store:             f.store, GitHub: f.gh, Worktrees: f.wt, Runners: f.runners,
 		Agents:       map[task.Agent]AgentAdapter{task.Claude: f.claude, task.Codex: f.codex},
 		WorktreesDir: "/wt", Repositories: f.repos, RepositoriesDir: "/repos",
 		Now: func() time.Time { return now },

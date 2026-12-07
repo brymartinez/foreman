@@ -22,8 +22,8 @@ import (
 	"github.com/brymartinez/foreman/internal/knowledge"
 	"github.com/brymartinez/foreman/internal/logs"
 	"github.com/brymartinez/foreman/internal/notifications"
+	"github.com/brymartinez/foreman/internal/prtemplate"
 	"github.com/brymartinez/foreman/internal/runner"
-	"github.com/brymartinez/foreman/internal/stages"
 	"github.com/brymartinez/foreman/internal/startslots"
 	"github.com/brymartinez/foreman/internal/task"
 	"github.com/brymartinez/foreman/internal/tui"
@@ -105,9 +105,7 @@ func run(argv []string) int {
 		defer st.Close()
 		return runIssue(ctx, st, cmd, os.Stdin, os.Stdout, os.Stderr)
 	}
-	if err := (stages.Files{GlobalDir: cfg.StagesDir}).RequireGlobal(); err != nil {
-		return fail(err)
-	}
+
 	source := resolveSource(cfg, cmd)
 	st, err := openState(cfg, os.Stderr)
 	if err != nil {
@@ -143,7 +141,7 @@ func run(argv []string) int {
 		Learning:             cfg.Learning.Enabled,
 		LearningBudgetUSD:    cfg.Learning.BudgetUSD,
 		Runners:              runner.Processes{LogDir: cfg.LogDir},
-		Stages:               stages.Files{GlobalDir: cfg.StagesDir},
+		PRTemplate:           prtemplate.Read,
 		WorktreesDir:         cfg.WorktreesDir,
 		RepositoriesDir:      cfg.RepositoriesDir,
 		ReviewRounds:         cfg.ReviewRounds,

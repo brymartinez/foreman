@@ -837,25 +837,16 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 			return agent.Turn{}, err
 		}
 	}
-	// The repo layer comes from the worktree: the committed .foreman/ on the base.
 	if planning {
-		plan, err := a.Stages.Resolve(d.Worktree, task.StagePlan)
-		if err != nil {
-			return agent.Turn{}, err
-		}
-		brief.Planning, brief.PlanInstructions = true, plan.Content()
+		brief.Planning = true
 		fmt.Fprintf(log, "foreman: starting %s in %s to write the plan\n", adapter.Name(), d.Worktree)
 	} else {
-		implement, err := a.Stages.Resolve(d.Worktree, task.StageImplement)
-		if err != nil {
-			return agent.Turn{}, err
+		if a.PRTemplate != nil {
+			brief.PRTemplate, err = a.PRTemplate(d.Worktree)
+			if err != nil {
+				return agent.Turn{}, err
+			}
 		}
-		brief.StageInstructions = implement.Content()
-		pr, err := a.Stages.Resolve(d.Worktree, task.StagePR)
-		if err != nil {
-			return agent.Turn{}, err
-		}
-		brief.PRInstructions = pr.Content()
 		fmt.Fprintf(log, "foreman: starting %s in %s\n", adapter.Name(), d.Worktree)
 	}
 	if brief.ReviewLimitReached {

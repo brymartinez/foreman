@@ -145,8 +145,7 @@ models:
 notifications:
   enabled: false
 EOF
-	mkdir -p "$sandbox/tasks" "$sandbox/stages"
-	cp "$root"/defaults/stages/*.md "$sandbox/stages/"
+	mkdir -p "$sandbox/tasks"
 	export FOREMAN_CONFIG="$sandbox/config.yaml" E2E_STATE="$state" E2E_ORIGIN="$sandbox/origin.git"
 	export PATH="$sandbox/bin:$PATH"
 
@@ -641,9 +640,6 @@ scenario_runner() {
 	check "the task records self-review usage" contains "$sandbox/tasks/acme-widgets-42.md" "step: self_review"
 	task 42 sd >"$sandbox/show.txt"
 	check "the show pane lists the plan" contains "$sandbox/show.txt" "Requirements and Implementation plan saved in the local task file"
-	rm "$sandbox/stages/pr.md"
-	check "a missing stage file stops foreman" bash -c "! dash -- 2>'$sandbox/err.txt'"
-	check "and names the file" contains "$sandbox/err.txt" "stages/pr.md"
 }
 
 scenario_review_before_pr() {
@@ -1194,11 +1190,9 @@ scenario_tui() {
 
 	# The terminal check runs before the config is read, so nothing a piped `foreman`
 	# never needed can make it fail where it used to print usage.
-	mv "$sandbox/stages/implement.md" "$sandbox/implement.md"
 	foreman </dev/null >"$sandbox/broken.txt" 2>&1
-	check "a missing stage file still gets usage on a pipe" test $? -eq 0
+	check "a pipe prints usage without the dashboard" test $? -eq 0
 	check "and prints usage, not the error" contains "$sandbox/broken.txt" "-a, --auto"
-	mv "$sandbox/implement.md" "$sandbox/stages/implement.md"
 
 	local saved="$sandbox/home/.local/share/foreman/state.json" version
 	version=$("$work/foreman" --version)

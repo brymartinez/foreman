@@ -60,7 +60,7 @@ func (a App) diagnoseLimit(ctx context.Context, rec *task.Record, title, body st
 // limitContext is the context the implementer was given, as named sources a quoted
 // statement must come from: the issue, its planning documents, the developer's context
 // file, the answered decisions, the PR or proposed description, the repository
-// instruction files, the implement stage instructions, and the repository knowledge in
+// instruction files and repository knowledge in
 // its prompt.
 func (a App) limitContext(ctx context.Context, rec *task.Record, title, body string, log io.Writer) ([]agent.DiagnosisSource, error) {
 	d := rec.Delegation
@@ -107,13 +107,6 @@ func (a App) limitContext(ctx context.Context, rec *task.Record, title, body str
 			return nil, err
 		}
 		sources = append(sources, agent.DiagnosisSource{Name: f, Text: string(text)})
-	}
-	stage, err := a.Stages.Resolve(d.Worktree, task.StageImplement)
-	if err != nil {
-		return nil, err
-	}
-	if text := stage.Content(); text != "" {
-		sources = append(sources, agent.DiagnosisSource{Name: "implement stage instructions", Text: text})
 	}
 	if k := a.repoKnowledge(rec, issue, log); strings.TrimSpace(k) != "" {
 		sources = append(sources, agent.DiagnosisSource{Name: "repository knowledge", Text: k})

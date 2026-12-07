@@ -8,7 +8,7 @@ import (
 )
 
 func TestLocalImplementationPromptKeepsTheSourceLinkOutOfThePullRequest(t *testing.T) {
-	b := TaskBrief{Key: task.Key{Repo: "acme/web", Source: task.Local, ExternalID: "L-0000002A"}, Identifier: "L-0000002A", Title: "Fix cache", URL: "https://tracker.example/WEB-42", Branch: "feat/local", BaseBranch: "main", Worktree: "/wt", PRInstructions: "The pull request body must include Closes #N."}
+	b := TaskBrief{Key: task.Key{Repo: "acme/web", Source: task.Local, ExternalID: "L-0000002A"}, Identifier: "L-0000002A", Title: "Fix cache", URL: "https://tracker.example/WEB-42", Branch: "feat/local", BaseBranch: "main", Worktree: "/wt", PRTemplate: "The pull request body must include Closes #N."}
 	p := ImplementationPrompt(b)
 	for _, want := range []string{"local issue L-0000002A", "GitHub hosts the pull request", "Put L-0000002A in the pull request title", "Do not put the issue's source link, private notes"} {
 		if !strings.Contains(p, want) {

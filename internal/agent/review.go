@@ -159,13 +159,14 @@ type ReviewBrief struct {
 	FromHead          string
 	Head              string
 	Passes            int
-	StageInstructions string
 	FullSuiteRevision string
 }
 
 // ReviewPrompt gives a fresh reviewer the pinned branch or fix diff.
 func ReviewPrompt(b ReviewBrief) string {
 	var s strings.Builder
+	s.WriteString("You are reviewing this revision in a fresh read-only session. Inspect the entire assigned diff and surrounding code as needed. Report concrete regressions with a failing case and its effect. Use a blocking limitation if you cannot inspect the whole diff. Return JSON matching the provided schema.\n\n")
+	silentWorkSection(&s)
 	s.WriteString("## Review data\n\n")
 	if b.FromHead != "" {
 		fmt.Fprintf(&s, "Assigned diff command: `git diff --no-ext-diff --no-textconv --ignore-submodules=none %s..%s --`\n\n", b.FromHead, b.Head)
@@ -177,10 +178,6 @@ func ReviewPrompt(b ReviewBrief) string {
 		fmt.Fprintf(&s, "Full suite revision: %s\n", b.FullSuiteRevision)
 	} else {
 		s.WriteString("Full suite revision: none\n")
-	}
-	if text := strings.TrimSpace(b.StageInstructions); text != "" {
-		s.WriteString("\n## Stage instructions\n\n")
-		s.WriteString(text + "\n")
 	}
 	return s.String()
 }

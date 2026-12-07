@@ -172,7 +172,8 @@ func TestRestartBeforeAnyPRContinuesTheAttempt(t *testing.T) {
 func TestARunThatFailsBeforeAnAgentTurnLeavesTheAttemptUnstarted(t *testing.T) {
 	f := newFixture()
 	key := started(t, f, startReq(t))
-	f.stages.err = errors.New("stages/implement.md: missing")
+	postedPlan(f, f.store.recs[key])
+	f.app.PRTemplate = func(string) (string, error) { return "", errors.New("unreadable template") }
 	_ = f.run(context.Background(), key, 4242, io.Discard)
 	if f.claude.starts != 0 {
 		t.Fatalf("setup: the agent ran %d turns", f.claude.starts)
