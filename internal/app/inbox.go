@@ -49,8 +49,10 @@ type InboxReport struct {
 
 type App struct {
 	Triage TriageStore
-	Store  TaskStore
-	GitHub GitHubClient
+	// RequireConfirmedPlan selects the interactive plan workflow in the CLI.
+	RequireConfirmedPlan bool
+	Store                TaskStore
+	GitHub               GitHubClient
 	// ReplyToPRFeedback is disabled in the CLI. It remains available to exercise
 	// the older feedback flow in tests while stored tasks are migrated.
 	ReplyToPRFeedback bool
@@ -148,7 +150,7 @@ func (a App) inboxView(ctx context.Context, allRepos bool, source task.Source) (
 		return InboxReport{}, err
 	}
 	recs = slices.DeleteFunc(recs, func(rec *task.Record) bool {
-		return rec.Key.Source == task.Local && rec.Delegation == nil && rec.Reset == nil
+		return rec.Key.Source == task.Local && rec.Delegation == nil && rec.Reset == nil && rec.ConfirmedPlan == nil
 	})
 	dead := a.deadRunners(recs)
 	if err := a.clearExited(ctx, recs); err != nil {
@@ -175,7 +177,7 @@ func (a App) inboxView(ctx context.Context, allRepos bool, source task.Source) (
 	for _, item := range items {
 		if item.Key.Source == task.Local && item.Key.Repo == "" {
 			for _, rec := range recs {
-				if rec.Key.Source == task.Local && rec.Key.ExternalID == item.Key.ExternalID && (rec.Delegation != nil || rec.Reset != nil) {
+				if rec.Key.Source == task.Local && rec.Key.ExternalID == item.Key.ExternalID && (rec.Delegation != nil || rec.Reset != nil || rec.ConfirmedPlan != nil) {
 					item.Key = rec.Key
 					break
 				}
@@ -257,9 +259,9 @@ func (a App) inboxView(ctx context.Context, allRepos bool, source task.Source) (
 		hideMentionOnly(&report, stored)
 	}
 	if a.Triage != nil {
-		a.markLocalTriage(report.Current)
-		a.markLocalTriage(report.New)
-		a.markLocalTriage(report.Changed)
+		a.markLocalTriage(ctx, report.Current)
+		a.markLocalTriage(ctx, report.New)
+		a.markLocalTriage(ctx, report.Changed)
 	}
 	return report, nil
 }

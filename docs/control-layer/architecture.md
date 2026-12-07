@@ -24,7 +24,7 @@ internal/app          orchestration + ports.go (the interfaces below)
   │                   learnings, rendered guidance, and transfer
   ├── runner          spawns and checks the detached `foreman __run` process, and
   │                   spawns the detached `foreman __learn` process
-  └── stages          resolves ~/.config/foreman/stages/<stage>.md + <repo>/.foreman/<stage>.md
+  └── prtemplate      reads a repository pull request template
 internal/subprocess   runs the captured git, ssh, and gh commands so each one returns
 internal/task         the durable model: Record, State, Delegation, Decision, Attempt
 ```
@@ -166,7 +166,7 @@ foreman [-a|--auto|--no-auto] [-s github|local|all] [--mentions|--no-mentions]
                          u, pgup, ctrl-u past the oldest loaded line -> read an
                            older chunk of the log file; g -> read back to its start
                          f on an open inbox issue marked Awaiting triage -> hand the
-                           terminal to an interactive `foreman-triage` session for that
+                           terminal to an interactive triage session for that
                            GitHub or local issue (Claude or Codex, per models.planning).
                            The dashboard leaves raw mode and the alternate screen, takes the session's
                            stdin back from its key reader, ignores SIGINT meant for the
@@ -786,17 +786,12 @@ the same commit. The commit message records why it changed.
   implementation follow-ups resume the active session when present. A missing
   or uncertain session pauses the role with progress preserved. Other provider
   errors stop the turn.
-- **Planning is its own retained role.** The planner receives the issue description and
-  confirmed triage decisions, writes Requirements and Implementation plan, and checks both against
-  that scope before returning `planned`. The plan specifies the starting conditions,
-  action, and observable result for each behavior change. It covers relevant failure
-  and recovery cases and names the checks that must pass before review. Foreman keeps
-  document shape validation, source fingerprints, and idempotent comment publication in
-  Go. The implementer receives the checked documents in its retained session. It follows
-  the implementation plan in order and tests each behavior change first. If the plan is
-  incomplete, conflicts with the code, or cannot be followed, it reports `blocked`
-  instead of revising the plan, adding scope, changing expected behavior, or skipping
-  work. A changed confirmed scope returns to the planner and implementer before review.
+- **The triage agent writes the plan.** It interviews the maintainer about the
+  selected issue and saves the confirmed plan, acceptance criteria, and answers
+  in the task record. The issue description fingerprint guards the first turn.
+  Foreman uses the existing launch claim to start once confirmation is saved.
+  The implementer receives the confirmed plan. A material scope change returns
+  a blocking question to the maintainer.
 - **Learning sits outside the four roles.** The existing self-review-limit
   correction can use repository guidance to assess the findings. A detached
   learner reads eligible task records and appends evaluations.
@@ -1029,20 +1024,12 @@ the same commit. The commit message records why it changed.
   Work an agent holds stays in DELEGATED WORK, so an issue is never delegated
   twice. `mentions: false` hides mention-only items but never a delegated task that
   needs the developer.
-- **Every new run requires confirmed triage.** For a GitHub issue the standalone
-  skill records decisions on the issue and applies its `triaged` label; Foreman
-  also reads a confirmed triage record in the database keyed by repository and
-  issue number. At the first start, Foreman prefers a valid record when present and
-  otherwise uses tracker triage. The run keeps that source across restarts. A local
-  issue has only the database record, saved by `foreman issue add --triage-file` or
-  `foreman issue triage`. New runs save planning documents locally.
-  Auto mode checks triage after a successful refresh. Manual and auto
-  starts reread readiness before preparing an implementation worktree. An
-  issue lock (a pid-stamped row, taken over once its process is gone) protects
-  concurrent starts across repository choices.
-  Dashboard start and routing requests carry the source-qualified issue key.
-  Local tasks use the display identifier and title for the default branch name;
-  GitHub tasks use their numeric issue name.
+- **Every new run requires a confirmed plan.** The selected issue supplies its
+  source-qualified key and description. Triage confirmation saves one local
+  plan and launches the task. Auto mode still operates on the same inbox and
+  consumes ready plans through the same issue reservation. A legacy triage
+  label or decisions-only record remains visible and needs a plan before start.
+  Local tasks keep their stable issue IDs and GitHub tasks their issue numbers.
 - **Runner issue source.** A runner reads the issue through the source stored on
   the task. A local task still opens its PR on GitHub; the implementation prompt
   requires its local ID in the PR title and keeps the source link, notes, and any

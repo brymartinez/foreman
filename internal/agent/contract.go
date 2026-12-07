@@ -21,9 +21,10 @@ var OutcomeSchema []byte
 type Status string
 
 const (
-	Planned    Status = "planned"
-	Checkpoint Status = "checkpoint"
-	PROpened   Status = "pr_opened"
+	ConfirmedPlan Status = "confirmed_plan"
+	Planned       Status = "planned"
+	Checkpoint    Status = "checkpoint"
+	PROpened      Status = "pr_opened"
 	// ReviewReady is a committed, validated change that is not pushed, with the PR
 	// the implementer proposes for it. Only a task reviewed before its PR returns it.
 	ReviewReady  Status = "review_ready"
@@ -37,6 +38,8 @@ type Check = task.Check
 // Outcome is how every implementation turn ends. For pr_opened, PRNumber may be 0
 // when the agent could not report it; foreman then looks the PR up by branch.
 type Outcome struct {
+	ConfirmedPlan    *task.ConfirmedPlan
+	Repository       string
 	ReviewAssessment *task.ReviewAssessment
 	Status           Status
 	Summary          string
@@ -90,6 +93,8 @@ type wireDocuments struct {
 }
 
 type wireOutcome struct {
+	ConfirmedPlan        *task.ConfirmedPlan    `json:"confirmedPlan"`
+	Repository           string                 `json:"repository"`
 	ReviewAssessment     *task.ReviewAssessment `json:"reviewAssessment"`
 	Status               Status                 `json:"status"`
 	Summary              string                 `json:"summary"`
@@ -148,6 +153,11 @@ func ParseOutcome(raw []byte) (Outcome, error) {
 	out := Outcome{Status: w.Status, Summary: w.Summary, ReviewAssessment: w.ReviewAssessment}
 	var err error
 	switch w.Status {
+	case ConfirmedPlan:
+		if p := w.ConfirmedPlan; p == nil || strings.TrimSpace(p.Text) == "" || strings.TrimSpace(p.Acceptance) == "" {
+			return Outcome{}, errors.New("confirmed plan needs steps and acceptance criteria")
+		}
+		out.ConfirmedPlan, out.Repository = w.ConfirmedPlan, w.Repository
 	case Planned:
 		if w.Documents == nil {
 			return Outcome{}, errors.New("planned outcome has no documents")

@@ -15,6 +15,7 @@ const ReplyMarker = "<!-- foreman:reply -->"
 
 type TaskBrief struct {
 	LocalDocuments bool
+	ConfirmedPlan  bool
 	Key            task.Key
 	Identifier     string
 	Title          string
@@ -122,7 +123,9 @@ func ImplementationPrompt(b TaskBrief) string {
 			planningSection(&s)
 		}
 	} else if b.PlanText != "" {
-		if b.LocalDocuments {
+		if b.ConfirmedPlan {
+			s.WriteString("Follow the confirmed implementation plan. Verify its acceptance criteria. If the plan needs a material change, return blocked with a question.\n\n" + b.PlanText + "\n\n")
+		} else if b.LocalDocuments {
 			s.WriteString("## Checked work\n\nFollow the Requirements and Implementation plan below as written. Verify each acceptance criterion. If the plan must change, return plan_revision with the affected step and why it cannot be followed. Keep the working documents and review findings local. Use the PR description for a concise change summary and verification.\n\n" + b.PlanText + "\n\n")
 		} else {
 			s.WriteString("## Checked work\n\nThe requirements and work plan below are your complete task. Do not read the issue, triage, or other planning comments for requirements.\n\n")
@@ -230,7 +233,7 @@ Set reviewAssessment to null except when assessing the current self-review; reje
 func correctionPrompt(b TaskBrief) string {
 	var s strings.Builder
 	fmt.Fprintf(&s, "You are correcting the latest review of %s in a fresh session. Assess the findings using the checked task and developer decisions below. Fix valid defects and reject invalid findings with concrete evidence. If a finding is ambiguous or requires another product decision, return blocked. Do not recover earlier agent transcripts, issue discussion, or planning documents.\n\n", b.Key.Repo)
-	s.WriteString("## Checked work\n\nPreserve the checked requirements and verify the behavior affected by the findings.\n\n" + b.PlanText + "\n\n")
+	s.WriteString("Preserve the confirmed scope and verify the behavior affected by the findings.\n\n" + b.PlanText + "\n\n")
 	s.WriteString("## Findings to correct\n\n")
 	if b.FindingsReview != nil && b.FindingsReview.Head != "" {
 		fmt.Fprintf(&s, "Reviewed commit: `%s`.\n\n", b.FindingsReview.Head)

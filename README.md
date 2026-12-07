@@ -327,32 +327,16 @@ confirmed triage decisions before delegation.
    If the runner crashes during review, restart the `FAILED` task from the inbox
    to resume at review.
 
-## Planning
+## Triage and planning
 
-Run the standalone `foreman-triage` skill in Claude Code or Codex for an
-issue marked **Awaiting triage**, or press `f` on it in the dashboard to open that
-session in place; the dashboard returns and refreshes when the session exits.
-Once the skill confirms the decisions and applies the `triaged` label in GitHub,
-refresh Foreman and start the issue. Foreman reads the confirmed triage comments, or the issue description
-if there are no triage comments.
+Select an issue marked **Awaiting triage** and press `f`. The interactive
+triage agent reads that issue, asks you the questions that affect the work,
+and proposes one short implementation plan with acceptance criteria. Confirm
+it to save the plan and start the implementation runner. Exit the session to
+return to the dashboard. Use `s` on the task to see its plan.
 
-Foreman also accepts existing confirmed Markdown records under `triage_dir`
-(default `~/.local/share/foreman/triage`). GitHub records use
-`github/<owner>/<repo>/<issue-number>.md`; they are moved into the database on
-upgrade, and `foreman issue triage` saves local ones. When a valid local record exists at the first start,
-the task uses it as its triage source. To revise it, edit the decisions and
-keep the issue marker and heading.
-
-Before changing code, the planner checks the confirmed decisions and writes
-**Requirements** and a short **Implementation plan**. The plan gives the agent
-ordered changes and references the requirements by ID. Foreman saves both
-documents and review findings in the host database.
-Use `s` on the task to see its record. Changes to confirmed scope or the
-issue description trigger a plan recheck. An implementer that needs to change
-the plan returns the affected step to the planner.
-
-Existing runs retain their triage and planning sources. New runs still use the issue as input and open a
-PR with a change summary and verification.
+A changed issue description before implementation requires a new confirmation.
+A legacy triage label or decisions-only record does not count as a plan.
 
 ## Agent instructions
 

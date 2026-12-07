@@ -688,8 +688,9 @@ type Record struct {
 	// that covers the change it hands off.
 	FullResult *FullResult
 	// Reviews are the review rounds, oldest first.
-	Reviews []Review
-	// Plan holds the planning documents posted on the issue, in PlanDocs order.
+	Reviews       []Review
+	ConfirmedPlan *ConfirmedPlan
+	// Plan holds the legacy planning documents posted on the issue, in PlanDocs order.
 	Plan []PlanComment
 	// Feedback is every comment on the task's PR foreman has read, and whether the
 	// agent has answered it.
@@ -743,6 +744,19 @@ func (d PlanDoc) Title() string {
 	return string(d)
 }
 
+// ConfirmedPlan is the single local artifact approved during interactive triage.
+type ConfirmedPlan struct {
+	Fingerprint string `yaml:"description_fingerprint" json:"-"`
+	Text        string `yaml:"text" json:"plan"`
+	Acceptance  string `yaml:"acceptance" json:"acceptance"`
+	Decisions   string `yaml:"decisions,omitempty" json:"decisions"`
+	Stale       bool   `yaml:"stale,omitempty" json:"-"`
+}
+
+func (p ConfirmedPlan) Brief() string {
+	return "## Implementation plan\n\n" + p.Text + "\n\n## Acceptance criteria\n\n" + p.Acceptance
+}
+
 // PlanComment is a document foreman posted on the issue as its own comment.
 type PlanComment struct {
 	Doc               PlanDoc `yaml:"doc"`
@@ -769,6 +783,9 @@ type LocalPlan struct {
 
 // PlanPosted reports whether every planning document is saved.
 func (r *Record) PlanPosted() bool {
+	if r.ConfirmedPlan != nil {
+		return !r.ConfirmedPlan.Stale
+	}
 	if d := r.Delegation; d != nil && d.LocalDocuments {
 		if d.LocalPlan == nil {
 			return false

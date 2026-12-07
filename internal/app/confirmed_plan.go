@@ -1,0 +1,77 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/brymartinez/foreman/internal/task"
+)
+
+// TriageIssue reads the selected issue before the interactive interview.
+func (a App) TriageIssue(ctx context.Context, key task.Key) (Issue, error) {
+	issue, err := a.issue(ctx, key)
+	if err == nil && issue.State != "open" {
+		return Issue{}, fmt.Errorf("cannot triage an issue that is %s", issue.State)
+	}
+	return issue, err
+}
+
+// ConfirmPlan saves the confirmed plan before starting the task. If starting
+// fails, the dashboard can retry it with the saved plan.
+func (a App) ConfirmPlan(ctx context.Context, key task.Key, fingerprint string, plan task.ConfirmedPlan) (*task.Record, error) {
+	if key.Repo == "" || strings.TrimSpace(plan.Text) == "" || strings.TrimSpace(plan.Acceptance) == "" {
+		return nil, errors.New("confirmation needs a repository, an implementation plan, and acceptance criteria")
+	}
+	issue, err := a.TriageIssue(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if fingerprint != task.DescriptionFingerprint(issue.Body) {
+		return nil, errors.New("the issue description changed during triage; confirm the plan against the new description")
+	}
+	plan.Fingerprint = fingerprint
+	var retry bool
+	rec, err := a.update(ctx, key, func(cur *task.Record) (*task.Record, error) {
+		if cur == nil {
+			cur = &task.Record{Key: key, State: task.Discovered}
+		}
+		if cur.Delegation != nil {
+			if cur.State != task.Failed || cur.ConfirmedPlan == nil || !cur.ConfirmedPlan.Stale {
+				return nil, ErrDelegated
+			}
+			retry = true
+		}
+		cur.Kind, cur.Title, cur.URL, cur.Identifier = task.Issue, issue.Title, issue.URL, issue.Identifier
+		cur.ConfirmedPlan = &plan
+		return cur, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	started, err := a.Start(ctx, StartRequest{Key: key, Repo: key.Repo, Issue: key.Number, NewOnly: !retry})
+	if errors.Is(err, ErrDelegated) {
+		// An automatic start may have consumed the same confirmation.
+		return a.Store.Get(ctx, key)
+	}
+	if err != nil {
+		return rec, fmt.Errorf("plan saved, start failed: %w", err)
+	}
+	return started, nil
+}
+
+func (a App) expireConfirmedPlan(ctx context.Context, key task.Key, fingerprint string) error {
+	_, err := a.update(ctx, key, func(cur *task.Record) (*task.Record, error) {
+		if cur != nil && cur.ConfirmedPlan != nil && cur.ConfirmedPlan.Fingerprint == fingerprint {
+			cur.ConfirmedPlan.Stale = true
+		}
+		return cur, nil
+	})
+	return err
+}
+
+func firstConfirmedTurn(rec *task.Record) bool {
+	d := rec.Delegation
+	return d.Action == nil && d.Implementer.ID == "" && d.CheckpointNext == "" && d.LocalHead == "" && len(rec.Reviews) == 0
+}

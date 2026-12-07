@@ -657,7 +657,7 @@ func (m *Model) triageSelected() Action {
 	switch {
 	case m.Focus != InboxPane || e == nil:
 		m.Message = "Select an open issue in INBOX that is awaiting triage, then press f. Shift+F opens local issue intake."
-	case e.Item.Kind != task.Issue || e.Item.State != "open" || e.Delegated:
+	case e.Item.Kind != task.Issue || e.Item.State != "open" || (e.Delegated && e.State != task.Failed):
 		m.Message = "f triages an open issue that has not been delegated."
 	case e.TriageError != "":
 		m.Message = "! " + e.TriageError

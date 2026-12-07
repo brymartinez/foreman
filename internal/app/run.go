@@ -254,6 +254,25 @@ func (r *taskRun) loop(next step) error {
 // scopeBoundary re-reads triage before every stage. A changed scope invalidates
 // prior plan and code reviews. A missing or unreadable scope stops the run.
 func (r *taskRun) scopeBoundary(next step) (step, bool, error) {
+	if plan := r.rec.ConfirmedPlan; plan != nil {
+		if next != stepImplement || !firstConfirmedTurn(r.rec) {
+			return next, false, nil
+		}
+		issue, err := r.a.TriageIssue(r.ctx, r.rec.Key)
+		if err == nil && plan.Fingerprint == task.DescriptionFingerprint(issue.Body) {
+			return next, false, nil
+		}
+		if err == nil {
+			err = errors.New("issue changed before implementation; confirm an updated triage plan")
+		}
+		rec, saveErr := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+			cur.ConfirmedPlan.Stale = issue.State == "open"
+			failTask(cur, task.FailurePlanSources, err.Error(), r.a.Now())
+		}))
+		r.rec = rec
+		return stepDone, true, saveErr
+	}
+
 	scope, err := r.a.readRunScope(r.ctx, r.rec)
 	if err != nil {
 		rec, saveErr := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
@@ -690,6 +709,9 @@ func (a App) reviewRounds() int {
 // needsPlan is true until every planning document is on the issue. A task that
 // already has a PR is handled by taskRun.forcePlan at the start of its next run.
 func (a App) needsPlan(rec *task.Record) bool {
+	if rec.ConfirmedPlan != nil {
+		return false
+	}
 	if d := rec.Delegation; d.LocalDocuments {
 		return !rec.PlanPosted() || d.PlanDigest == "" || d.PlanScopeDigest != d.ScopeDigest
 	}
@@ -825,6 +847,7 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 	}
 	brief.Merge = merge
 	brief.LocalReview = d.BeforePR()
+	brief.ConfirmedPlan = rec.ConfirmedPlan != nil
 	brief.FullSuite, brief.FinalCheck = d.FullSuiteGate, req.finalCheck
 	brief.FocusedOnly = d.FullSuiteGate && !needsFullResult(rec, req)
 	brief.PR, brief.Feedback, brief.Conflict = d.PR, feedbackItems(feedback), conflict
@@ -978,6 +1001,13 @@ func reviewTarget(rec *task.Record) string {
 }
 
 func (a App) reviewRequirements(ctx context.Context, rec *task.Record) (confirmedScope, string, error) {
+	if plan := rec.ConfirmedPlan; plan != nil {
+		if plan.Stale {
+			return confirmedScope{}, "", ErrAwaitingTriage
+		}
+		return confirmedScope{digest: rec.Delegation.ScopeDigest}, plan.Brief(), nil
+	}
+
 	scope, err := a.readRunScope(ctx, rec)
 	if err != nil {
 		return confirmedScope{}, "", err

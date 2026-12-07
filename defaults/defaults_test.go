@@ -1,11 +1,8 @@
-// Package defaults holds the stage files that `make config` installs. These tests lock
-// the parts of the default text that foreman's behavior depends on.
+// Package defaults holds the configuration that make config installs.
 package defaults
 
 import (
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/brymartinez/foreman/internal/config"
@@ -34,43 +31,5 @@ func TestShippingConfigLoadsWithoutPersonalSettings(t *testing.T) {
 	}
 	if cfg.Notifications.WebhookURL != "" || len(cfg.IncludedRepos) != 0 || len(cfg.ExcludedRepos) != 0 {
 		t.Error("shipping config contains personal settings")
-	}
-}
-
-func readStage(t *testing.T, name string) string {
-	t.Helper()
-	b, err := os.ReadFile("stages/" + name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
-
-func TestDefaultPlanStageKeepsTwoPlainEnglishDocuments(t *testing.T) {
-	plan := readStage(t, "plan.md")
-	for _, want := range []string{
-		"## Requirements", "## Implementation plan", "B1 English",
-		"No line numbers", "commit messages", "Do not copy the rules",
-	} {
-		if !strings.Contains(plan, want) {
-			t.Errorf("plan.md lacks %q", want)
-		}
-	}
-	for _, banned := range []string{"path:lines", "Name the functions, types, and test cases", "commit boundary"} {
-		if strings.Contains(plan, banned) {
-			t.Errorf("plan.md still asks for line-level detail: %q", banned)
-		}
-	}
-}
-
-func TestDefaultPRStageHasProblemFixRiskAndBriefVerification(t *testing.T) {
-	pr := readStage(t, "pr.md")
-	for _, want := range []string{"`## Problem`", "`## Fix`", "`## Risk`", "`## Review notes`", "`Closes #N`", "Summarize verification briefly"} {
-		if !strings.Contains(pr, want) {
-			t.Errorf("pr.md lacks %q", want)
-		}
-	}
-	if strings.Contains(pr, "How to test") {
-		t.Error("pr.md asks for a How to test section")
 	}
 }

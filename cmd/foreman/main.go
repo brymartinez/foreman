@@ -123,6 +123,7 @@ func run(argv []string) int {
 		FullSuiteGate:        true,
 		Store:                st.Tasks,
 		Triage:               st.Triage,
+		RequireConfirmedPlan: true,
 		GitHub:               github.New(),
 		LocalIssues:          st.Issues,
 		Workspace:            st.Workspace,
@@ -180,7 +181,7 @@ func run(argv []string) int {
 			Route:    false,
 			Version:  currentVersion(),
 			TaskFile: func(task.Key) string { return "task record in " + cfg.Database },
-			Triage:   triageSession(cfg, &inSession),
+			Triage:   triageSession(cfg, a, &inSession),
 			Intake:   newLocalIntake(cfg, st, claude, codex),
 		}); err != nil {
 			return fail(err)

@@ -166,6 +166,7 @@ type frontmatter struct {
 	Title                     string                 `yaml:"title"`
 	URL                       string                 `yaml:"url"`
 	State                     task.State             `yaml:"state"`
+	ConfirmedPlan             *task.ConfirmedPlan    `yaml:"confirmed_plan,omitempty"`
 	ImplementationAgent       task.Agent             `yaml:"implementation_agent,omitempty"`
 	Profile                   *task.Profile          `yaml:"profile,omitempty"`
 	Models                    *task.ModelPolicy      `yaml:"models,omitempty"`
@@ -531,6 +532,7 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 			}
 		}
 	}
+	rec.ConfirmedPlan = fm.ConfirmedPlan
 	rec.Attempts = fm.Attempts
 	rec.Imported = fm.Imported
 	if r := fm.Reset; r != nil {
@@ -566,15 +568,16 @@ func validState(s task.State) bool {
 
 func fromRecord(rec *task.Record) frontmatter {
 	fm := frontmatter{
-		Repo:       string(rec.Repo),
-		Number:     rec.Number,
-		Source:     rec.Source,
-		ExternalID: rec.ExternalID,
-		Identifier: rec.Identifier,
-		Kind:       rec.Kind,
-		Title:      rec.Title,
-		URL:        rec.URL,
-		State:      rec.State,
+		ConfirmedPlan: rec.ConfirmedPlan,
+		Repo:          string(rec.Repo),
+		Number:        rec.Number,
+		Source:        rec.Source,
+		ExternalID:    rec.ExternalID,
+		Identifier:    rec.Identifier,
+		Kind:          rec.Kind,
+		Title:         rec.Title,
+		URL:           rec.URL,
+		State:         rec.State,
 	}
 	if d := rec.Delegation; d != nil {
 		fm.ImplementationAgent = d.Implementer.Agent
