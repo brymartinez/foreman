@@ -895,7 +895,7 @@ func highlight(line, word, color string) string {
 
 func taskColor(state task.State) string {
 	switch state {
-	case task.NeedsDecision, task.ReadyForHuman, task.Reviewed, task.Paused:
+	case task.NeedsDecision, task.ReadyForHuman, task.Reviewed, task.Paused, task.HandedOff:
 		return yellow
 	case task.Failed:
 		return red

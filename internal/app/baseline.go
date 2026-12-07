@@ -55,5 +55,5 @@ func publicationBody(rec *task.Record) string {
 	if rec.FullResult.BaselineFor(d.LocalHead) && rec.FullResult.Baseline.Approved {
 		body = strings.TrimRight(body, "\n") + "\n\n## Local validation exception\n\n" + baselineDisclosure(rec.FullResult)
 	}
-	return body
+	return body + priorityNotes(rec)
 }

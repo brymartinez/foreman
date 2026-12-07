@@ -200,6 +200,8 @@ type frontmatter struct {
 	LocalDocuments            bool                   `yaml:"local_documents,omitempty"`
 	LocalPlan                 *task.LocalPlan        `yaml:"local_plan,omitempty"`
 	PlanRevision              string                 `yaml:"plan_revision,omitempty"`
+	ReviewBudget              *task.ReviewBudget     `yaml:"review_budget,omitempty"`
+	HandoffPath               string                 `yaml:"handoff_path,omitempty"`
 	ReviewBeforePR            bool                   `yaml:"review_before_pr,omitempty"`
 	SkipSelfReview            bool                   `yaml:"skip_self_review,omitempty"`
 	LocalHead                 string                 `yaml:"local_head,omitempty"`
@@ -435,6 +437,7 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 			LocalDocuments:            fm.LocalDocuments,
 			LocalPlan:                 fm.LocalPlan,
 			PlanRevision:              fm.PlanRevision,
+			HandoffPath:               fm.HandoffPath,
 			ReviewBeforePR:            fm.ReviewBeforePR,
 			SkipSelfReview:            fm.SkipSelfReview,
 			LocalHead:                 fm.LocalHead,
@@ -475,6 +478,9 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 			if fm.ReviewAgent != "" && fm.Models.AdversarialReview.Agent != fm.ReviewAgent {
 				return nil, fmt.Errorf("models.adversarial_review.agent is %q, but review_agent is %q", fm.Models.AdversarialReview.Agent, fm.ReviewAgent)
 			}
+		}
+		if fm.ReviewBudget != nil {
+			rec.Delegation.ReviewBudget = *fm.ReviewBudget
 		}
 		if fm.ReviewAgent != "" && fm.ReviewAgent != impl.Reviewer() && fm.ReviewAgent != impl {
 			return nil, fmt.Errorf("review_agent must be %q or %q, got %q", impl.Reviewer(), impl, fm.ReviewAgent)
@@ -560,7 +566,7 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 
 func validState(s task.State) bool {
 	switch s {
-	case task.Discovered, task.NeedsDecision, task.ReadyForHuman, task.Reviewed, task.Done, task.Failed, task.Paused, task.PRClosed, task.LegacyWorking, task.LegacyReviewing:
+	case task.Discovered, task.NeedsDecision, task.ReadyForHuman, task.HandedOff, task.Reviewed, task.Done, task.Failed, task.Paused, task.PRClosed, task.LegacyWorking, task.LegacyReviewing:
 		return true
 	}
 	return s.Active()
@@ -601,6 +607,10 @@ func fromRecord(rec *task.Record) frontmatter {
 		fm.PriorPR, fm.PRDigest = d.PriorPR, d.PRDigest
 		fm.CheckpointHead, fm.CheckpointNext, fm.Checkpoints = d.CheckpointHead, d.CheckpointNext, d.Checkpoints
 		fm.ConflictAttempts, fm.ConflictPending = d.ConflictAttempts, d.ConflictPending
+		fm.HandoffPath = d.HandoffPath
+		if d.ReviewBudget.Limit > 0 {
+			fm.ReviewBudget = &d.ReviewBudget
+		}
 		fm.ReviewBeforePR, fm.LocalHead, fm.ProposedTitle, fm.ProposedBody = d.ReviewBeforePR, d.LocalHead, d.ProposedTitle, d.ProposedBody
 		fm.TrackerTriage = d.TrackerTriage
 		fm.LocalDocuments, fm.LocalPlan, fm.PlanRevision = d.LocalDocuments, d.LocalPlan, d.PlanRevision

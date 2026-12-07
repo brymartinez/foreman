@@ -454,7 +454,7 @@ func TestParseOutcomeAcceptsAllFindingsFixedAssessment(t *testing.T) {
 	}
 }
 
-func TestReviewReadyAllowsOnlyReportedBaselineFullFailures(t *testing.T) {
+func TestReviewReadyAllowsOnlyReportedBaselineFailures(t *testing.T) {
 	const payload = `{"status":"review_ready","summary":"s","prTitle":"feat: x","prBody":"Closes #7",
 	"validation":[{"command":"go test ./...","passed":false,"scope":"full"}],
 	"fullSuite":{"status":"baseline_failure","revision":"1234567","baseRevision":"7654321",
@@ -464,7 +464,6 @@ func TestReviewReadyAllowsOnlyReportedBaselineFullFailures(t *testing.T) {
 		t.Fatalf("baseline failure = %+v, %v", got, err)
 	}
 	for name, input := range map[string]string{
-		"focused failure":  strings.Replace(payload, `"scope":"full"`, `"scope":"focused"`, 1),
 		"missing base":     strings.Replace(payload, `"baseRevision":"7654321"`, `"baseRevision":null`, 1),
 		"ordinary failure": strings.Replace(payload, `"status":"baseline_failure"`, `"status":"run"`, 1),
 	} {

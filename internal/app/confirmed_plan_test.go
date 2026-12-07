@@ -12,7 +12,7 @@ import (
 
 func TestConfirmationStartsOnceWithoutPlanner(t *testing.T) {
 	f := newFixture()
-	f.app.RequireConfirmedPlan = true
+	f.app.MaxReviewRounds = 3
 	f.app.Models = legacyModelPolicy(task.Claude, nil)
 	key := task.Key{Repo: "testorg/example", Number: 825}
 	fingerprint := task.DescriptionFingerprint(f.gh.issue.Body)
@@ -38,7 +38,7 @@ func TestConfirmationStartsOnceWithoutPlanner(t *testing.T) {
 
 func TestIssueChangeBeforeImplementationReturnsToTriage(t *testing.T) {
 	f := newFixture()
-	f.app.RequireConfirmedPlan = true
+	f.app.MaxReviewRounds = 3
 	f.app.Models = legacyModelPolicy(task.Claude, nil)
 	key := task.Key{Repo: "testorg/example", Number: 825}
 	plan := task.ConfirmedPlan{Text: "Change the retry client.", Acceptance: "Retry only 5xx."}

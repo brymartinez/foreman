@@ -113,8 +113,8 @@ func ImplementationPrompt(b TaskBrief) string {
 	}
 
 	silentWorkSection(&s)
-	if !b.Planning && b.Conflict == nil && b.Merge == nil {
-		verificationSection(&s)
+	if !b.Planning && b.Conflict == nil && (b.Merge == nil || b.ConfirmedPlan) {
+		verificationSection(&s, b.ConfirmedPlan)
 	}
 	if b.Planning {
 		if b.LocalDocuments {
@@ -251,7 +251,7 @@ func correctionPrompt(b TaskBrief) string {
 		fmt.Fprintf(&s, "Decision on these findings: %s\nAnswer: %s\n\n", d.Question.Issue, d.Answer)
 	}
 	silentWorkSection(&s)
-	verificationSection(&s)
+	verificationSection(&s, b.ConfirmedPlan)
 	if b.FullSuite {
 		fullSuiteSection(&s, true)
 	}
@@ -265,7 +265,7 @@ func correctionPrompt(b TaskBrief) string {
 	s.WriteString(openingSection(b))
 	s.WriteString(prSection(b.PRTemplate))
 	s.WriteString("\n## When you need a decision\n\nReturn blocked with questions when a finding is ambiguous or needs a product decision. Do not push or open a pull request while blocked.\n\n")
-	if b.LocalDocuments {
+	if b.LocalDocuments && !b.ConfirmedPlan {
 		s.WriteString("If the checked plan must change, return plan_revision with the affected step and reason.\n\n")
 	}
 	fmt.Fprintf(&s, "## Final response\n\nReply with JSON matching the provided schema. Set documents and nextObjective to null. Report the validation you ran. %s%s\n", finishedStatus(b), "Return blocked or failed when applicable.")
@@ -304,6 +304,9 @@ func screenshotCommentInstructions(firstPR bool) string {
 func finishedStatus(b TaskBrief) string {
 	if b.Planning {
 		return ""
+	}
+	if b.ConfirmedPlan {
+		return "- \"review_ready\" when the candidate is committed and verified locally. Set prTitle, prBody, and validation. Set prNumber and prUrl to null.\n"
 	}
 	if b.LocalReview {
 		return "- \"review_ready\" once the change is committed and validated, and not pushed: set prTitle, prBody, and validation (each command you ran and whether it passed). Every check must pass. Set prNumber and prUrl to null.\n"
@@ -350,8 +353,11 @@ func planningTestRule(s *strings.Builder) {
 	s.WriteString("Describe the behavior to verify and the relevant repository checks.\n\n")
 }
 
-func verificationSection(s *strings.Builder) {
+func verificationSection(s *strings.Builder, confirmed bool) {
 	s.WriteString("## Tests\n\nFollow the repository's check instructions. Reuse tests that already cover the change. Add only the tests needed to cover missing behavior. Run the relevant checks and report what you verified.\n\n")
+	if confirmed {
+		s.WriteString("If a required check fails, rerun it on the unchanged base with the same command and setup in a separate disposable worktree. If every failure matches, return review_ready with fullSuite.status baseline_failure, revision set to the candidate commit SHA, baseRevision set to the unchanged base SHA, docOnly empty, and explanation naming failed commands, matching errors, and where to find the evidence. Keep failed checks in validation. Report failed for new or inconclusive failures.\n\n")
+	}
 }
 
 // silentWorkSection stops progress narration between tool calls. Every sentence the
@@ -579,6 +585,7 @@ Resolve the conflicts before anything else. A reviewer checks the result.
 // OpenPRBrief is the reviewed change a task reviewed before its PR now pushes: the
 // commit that passed review and the PR title and description reviewed with it.
 type OpenPRBrief struct {
+	BaseHead   string
 	Branch     string
 	BaseBranch string
 	Head       string
@@ -599,7 +606,7 @@ type OpenPRBrief struct {
 // checks the PR's head, title, and body against the review afterwards.
 func OpenPRPrompt(b OpenPRBrief) string {
 	var s strings.Builder
-	s.WriteString("Another agent reviewed your local change and found nothing to fix. Push it and open the pull request now.\n\n")
+	s.WriteString("Another agent reviewed your local change and found no blockers. Push it and open the pull request now.\n\n")
 	if b.IssueURL != "" {
 		fmt.Fprintf(&s, "The issue is %s. Check it and repository instructions for requested screenshots, and use any screenshots already captured for this change.\n\n", b.IssueURL)
 	}
@@ -609,10 +616,15 @@ func OpenPRPrompt(b OpenPRBrief) string {
 			fmt.Fprintf(&s, "Question: %s\nDecision: %s\n\n", d.Question.Issue, d.Answer)
 		}
 	}
+	push := "git push -u origin " + b.Branch
+	if b.BaseHead != "" {
+		fmt.Fprintf(&s, "Check that `git ls-remote --exit-code origin refs/heads/%s` reports %s. If the remote base has moved, stop and report failed.\n\n", b.BaseBranch, b.BaseHead)
+		push = "git push -- origin " + b.Head + ":refs/heads/" + b.Branch
+	}
 	fmt.Fprintf(&s, `Push exactly the reviewed commit, with exactly the reviewed title and description. Do not change the reviewed code or description, and do not commit, rebase, or amend.
 
 1. Check that `+"`git rev-parse HEAD`"+` is %s and `+"`git status`"+` is clean. If not, stop and end with "failed".
-2. Push with `+"`git push -u origin %s`"+`.
+2. Push with `+"`%s`"+`.
 3. If `+"`gh pr view %s`"+` shows an open pull request, do not open another. Otherwise run `+"`gh pr create --base %s --head %s --title <title> --body-file %s`"+` with this title, quoted for the shell:
 
 %s
@@ -623,7 +635,7 @@ func OpenPRPrompt(b OpenPRBrief) string {
 End with JSON matching the provided schema: "pr_opened" with prNumber, prUrl, and the validation below; "blocked" with questions if the push or PR creation fails in a way you cannot fix without changing the branch; or "failed". Set fields that do not apply to null, or [] for questions. Set documents to null.
 
 Validation run on the reviewed commit:
-`, b.Head, b.Branch, b.Branch, b.BaseBranch, b.Branch, b.BodyFile, b.Title, screenshotCommentInstructions(true))
+`, b.Head, push, b.Branch, b.BaseBranch, b.Branch, b.BodyFile, b.Title, screenshotCommentInstructions(true))
 	for _, c := range b.Validation {
 		scope := ""
 		if c.Scope != "" {

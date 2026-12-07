@@ -48,11 +48,10 @@ type InboxReport struct {
 }
 
 type App struct {
-	Triage TriageStore
-	// RequireConfirmedPlan selects the interactive plan workflow in the CLI.
-	RequireConfirmedPlan bool
-	Store                TaskStore
-	GitHub               GitHubClient
+	Triage          TriageStore
+	MaxReviewRounds int
+	Store           TaskStore
+	GitHub          GitHubClient
 	// ReplyToPRFeedback is disabled in the CLI. It remains available to exercise
 	// the older feedback flow in tests while stored tasks are migrated.
 	ReplyToPRFeedback bool
@@ -394,7 +393,7 @@ func mergeObserved(cur, seen *task.Record) *task.Record {
 // does end a PR_CLOSED task: the branch stays unless its PR merged, so DONE loses no
 // work.
 func keepsState(r *task.Record) bool {
-	return r.Delegation != nil && r.Delegation.RunnerPID != 0
+	return r.Delegation != nil && (r.Delegation.RunnerPID != 0 || r.State == task.HandedOff)
 }
 
 // releaseDead clears the pid of a dead runner that reap left alone because the gate

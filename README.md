@@ -282,50 +282,21 @@ confirmed triage decisions before delegation.
      `fix/local-l-0000002a-fix-cache`.
 2. It launches a detached runner that logs to `~/.local/share/foreman/logs/`. The
    runner keeps going after you quit the dashboard.
-3. The runner has the agent implement the issue, run validation, push, and open a PR
-   with `gh pr create`. Foreman then checks with GitHub that the PR exists and targets
-   the right branch. When screenshots are requested or the agent captured them, the
-   opening agent attaches them in a PR comment after the PR exists, or reports why it
-   could not. It uses the repository's documented setup and sample data when taking
-   screenshots; Foreman does not create sample data. It leaves the PR description as
-   written for review.
-4. Each task has a planner, an implementer, and an adversarial reviewer. Self-review
-   runs by default. Each reviewer starts a fresh read-only session for each pass.
-   Reviewers read the full branch diff on the first pass and the verified fix
-   range on follow-ups. They can inspect surrounding code and tests.
-   Task requirements, plans, decisions, PR text, validation results, and earlier
-   findings stay out of both code review prompts.
-   Findings return to the implementer, then directly to the reviewer that raised
-   them. The implementer fixes or rejects each self-review finding with evidence;
-   adversarial findings require a clean adversarial review. Findings cannot be
-   waived because of quota or a fix limit. A missing session or uncertain launch
-   pauses the role until it is available or explicitly replaced. Retries resume
-   retained planner and implementer sessions. A review retry uses the pinned range
-   when it still matches the current revisions. Code changes need review.
-   The implementer runs the repository's full documented suite before the first
-   review and focused checks for each fix. Before handoff, Foreman needs a full-suite
-   result that covers the final commit or maintainer approval for a reproduced baseline failure. If a fix changed behavior or a validation
-   input since the last full run, the implementer runs the suite once more, and a fix
-   it commits then is reviewed again. A repository with no identifiable full suite is
-   handed off with the agent's explanation of what it could not verify.
-   Foreman has no `wait_for_pr` flag or config key: the first push and PR happen
-   before this review. Fixes found during review are committed and pushed to the
-   same PR before the next review pass.
-5. On the next GitHub refresh, foreman reads the PR's CI checks on
-   GitHub, the same list as at the bottom of the PR page. Once they finish, the task is
-   `READY_FOR_HUMAN`.
-   - Passing checks show as `✓ CI`. Failing checks are listed as `✗ CI: test`, with
-     links.
-   - CI belongs to the repo's owners, so foreman never runs or fixes it. You decide
-     whether a failure comes from the change or from CI itself.
-   - A repo with no checks shows `✓ CI (no checks)`.
-   - A merged PR marks the task DONE. A PR closed without merging marks it
-     `PR_CLOSED` and stops the run.
-6. Every review records the revision it covered. If the PR gets new commits
-   before `READY_FOR_HUMAN`, the next refresh sends the change through both
-   reviews again. Once the PR is ready, Foreman flags new commits for you.
-   If the runner crashes during review, restart the `FAILED` task from the inbox
-   to resume at review.
+3. The implementer follows the confirmed plan, runs the relevant repository checks,
+   and commits locally. It adds tests where existing coverage misses the change.
+   If a required check fails, the implementer compares it with the unchanged base.
+   A reproduced baseline failure is disclosed in the PR. A new failure or an
+   inconclusive comparison prevents publication.
+4. A fresh read-only reviewer checks the full pinned diff and the acceptance
+   criteria. Foreman records P0 through P4 findings in order. P0 through P2 go
+   back to the implementer for correction. P3 and P4 remain advisory.
+5. The task gets three automatic reviews by default. When blockers remain at
+   the limit, `NEEDS_DECISION` offers one more round or a private Markdown
+   handoff for another agent. Each extension grants exactly one review.
+6. With no blockers, the implementer opens a PR for the reviewed commit.
+   Foreman verifies the PR and shows CI status. Changes on an open PR are the
+   maintainer's to review. After a manual handoff, the task remains visible
+   with the handoff path under `HANDED_OFF`.
 
 ## Triage and planning
 
@@ -428,33 +399,19 @@ setting it started with, including when you restart it.
 
 ## When you close a PR
 
-Closing a delegated PR without merging it ends the task. On the next GitHub refresh,
-foreman stops the agent if one is still running, moves the task to `PR_CLOSED`, and
-drops it from DELEGATED WORK. Foreman keeps the task record, worktree, and branch.
-Closing the issue as well leaves the task `PR_CLOSED` rather than DONE, so the worktree
-is not cleaned up behind you.
-The run did not fail, so there is no failure notification.
-
-Reopen the PR and the task comes back on the following refresh. Foreman reads the PR's
-CI and uses the review it already has: a clean review of the PR's current head with
-finished CI makes the task `READY_FOR_HUMAN`, and with CI still running it waits in
-`WAITING_FOR_CI`. A clean review of an earlier head starts a run that reviews the PR again. Without a clean review, the task shows the stage it needs next and
-waits for a start.
-
-If the agent does not stop at once, the task is `PR_CLOSED` but keeps its runner, and
-every refresh tries again.
+Closing without a merge moves the task to `PR_CLOSED`. Foreman tracks a reopened
+PR's CI and merge status. It does not start agent work for the reopened PR.
 
 ## States
 
 | State | Meaning | Your move |
 |---|---|---|
-| `PLANNING` | The planner writes Requirements and the Implementation plan | Wait, or `c` on the task to stop it |
 | `IMPLEMENTING` | The implementer changes the branch: code, review fixes, answers, or a merge | Wait, or `c` on the task to stop it |
-| `SELF_REVIEW` | The implementer reviews its own change in a fresh session | Wait, or `c` on the task to stop it |
-| `ADVERSARIAL_REVIEW` | The competing agent reviews the change | Wait, or `c` on the task to stop it |
+| `ADVERSARIAL_REVIEW` | The reviewer checks the pinned candidate | Wait, or `c` on the task to stop it |
 | `OPENING_PR` | Foreman publishes the reviewed commit and verifies its PR | Wait, or `c` on the task to stop it |
-| `WAITING_FOR_CI` | The PR passed the adversarial review; foreman waits for CI | Wait |
-| `NEEDS_DECISION` | The agent asked a question | Enter on the task to answer |
+| `WAITING_FOR_CI` | The PR is open and CI is pending | Wait |
+| `NEEDS_DECISION` | The agent needs input or the review limit was reached | Enter on the task to answer |
+| `HANDED_OFF` | A private handoff is ready for another agent | Press `s` for the file path |
 | `READY_FOR_HUMAN` | Review clean, CI finished (✓ or ✗ shown) | Review and merge the PR |
 | `DONE` | PR merged or issue closed | Nothing |
 | `FAILED` | The agent failed, the run was cancelled, or the runner died | `s` on the task to see why, then Enter on it in the inbox to retry or `x` on the task to reset its local run |
@@ -511,23 +468,20 @@ has been installed. A key foreman does not know, such as a misspelling, stops it
 with an error that names the key and its line.
 
 The shipped `defaults/config.yaml` is installed by `make setup` only when you have
-no config. Its `models` block fixes the provider and model for planning,
-implementation, and adversarial review. Self-review uses the implementation target.
-Each task saves that resolved policy, so config edits affect new tasks only.
+no config. Its `models` block fixes the provider and model for triage
+(`planning`), implementation, and review (`adversarial_review`). Each task
+saves its policy, so config edits affect new tasks only.
 
 Built-in defaults:
 
 ```yaml
+max_review_rounds: 3
 triage_dir: ~/.local/share/foreman/triage
 tasks_dir: ~/.local/share/foreman/tasks # legacy Markdown task import
 worktrees_dir: ~/.local/share/foreman/worktrees
 repositories_dir: ~/.local/share/foreman/repositories # source checkouts for delegated work
 log_dir: ~/.local/share/foreman/logs
 knowledge_dir: ~/.local/share/foreman/knowledge # what foreman learns, per repository
-review_rounds: 1                     # complete diff passes per review call
-fix_rounds: 3                        # fixes asked by either review before foreman asks you
-review_before_pr: false              # open the PR before review; set true to review locally first
-skip_self_review: false              # set true to start new tasks with adversarial review
 mentions: true                       # show items found only because they mention you
 default_source: github               # dashboard issue source: github, local, or all
 refresh: 60                          # seconds between dashboard issue-source refreshes
@@ -570,15 +524,9 @@ cleanup:
 values beginning with `~/` expand to your home directory. Auto mode's on/off choice lives in
 `~/.local/share/foreman/state.json`, outside `config.yaml`.
 
-Each code reviewer gets one call per round. `review_rounds` controls how many
-passes that call makes over the complete diff and defaults to one. Foreman records
-B1 writing advice locally without adding a correction turn. Missing or unclear
-requirements still block planning.
-
-Foreman saves planning drafts and their checks in the host database. A restart can
-finish posting a checked draft without planning again. If a revision changes no
-planning text, Foreman asks for a decision before spending another check. PR title
-and description edits keep existing code reviews; empty descriptions block handoff.
+Each task saves `max_review_rounds` when it starts. The default is three and
+the value must be positive. The old review pass, fix, and self-review settings
+can stay in an existing config file, but no longer control new tasks.
 
 Runner limits live under `budgets`: `task_tokens` (2,000,000), `planning_tokens`
 (400,000), and `call_timeout_seconds` (1,800). Zero disables a limit. Token limits
@@ -601,9 +549,9 @@ ID like `L-0000002A`.
   Press `Esc` to return to the dashboard. `Shift+F` reopens the chat, even after a
   restart. Inside the chat, press `Ctrl+D` and confirm to discard it.
 - Run the standalone `foreman-triage` skill to take in an issue from an agent CLI.
-  Press `f` on an issue marked **Awaiting triage** to open the skill for that issue.
+  Press `f` on an issue marked **Awaiting triage** to confirm its implementation plan and start it.
   Press `c` in the dashboard to cancel a task.
-- Without confirmed triage a local issue cannot start. With it, delegate it like any
+- A local issue needs a confirmed plan. Use the same issue picker as for any
   issue: Foreman proposes a repository from `owner/repo` links in the issue and triage,
   or you enter one. Auto mode starts it only when triage is confirmed and one
   repository is allowed.

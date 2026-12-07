@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 
 	"github.com/brymartinez/foreman/internal/agent"
 	"github.com/brymartinez/foreman/internal/task"
@@ -42,7 +44,7 @@ func (a App) codeReview(ctx context.Context, rec *task.Record, kind task.ReviewK
 	if self {
 		model = models.Implementation
 	}
-	if d.Action != nil && d.Action.Kind == action.Kind &&
+	if rec.ConfirmedPlan == nil && d.Action != nil && d.Action.Kind == action.Kind &&
 		d.Action.Head == head && d.Action.BaseHead == base && d.Action.BaseRef == d.BaseRef &&
 		d.Action.FromHead != "" && d.Action.FromHead != head {
 		if paths, err := a.Worktrees.ChangedPaths(ctx, d.Worktree, d.Action.FromHead, head); err == nil && len(paths) > 0 {
@@ -53,13 +55,21 @@ func (a App) codeReview(ctx context.Context, rec *task.Record, kind task.ReviewK
 	if !self && rec.Delegation.FullSuiteGate && !rec.FullResult.Covers(head) && rec.FullResult != nil && rec.FullResult.Covered {
 		fullRevision = rec.FullResult.Revision
 	}
+	brief := agent.ReviewBrief{BaseHead: base, FromHead: action.FromHead, Head: head, Passes: a.reviewRounds(), FullSuiteRevision: fullRevision}
+	if p := rec.ConfirmedPlan; p != nil {
+		brief.Acceptance = p.Acceptance
+		if latest := rec.LatestCompeting(); latest != nil {
+			for _, finding := range latest.Findings {
+				if rank, ok := task.FindingPriority(finding.Severity); ok && rank <= 2 {
+					brief.PreviousBlockers = append(brief.PreviousBlockers, finding)
+				}
+			}
+		}
+	}
 	in := agent.StartInput{
 		Worktree: d.Worktree, Log: log, MaxBudgetUSD: a.ReviewerBudgetUSD,
 		Model: model.Model, ReasoningEffort: model.ReasoningEffort,
-		Prompt: agent.ReviewPrompt(agent.ReviewBrief{
-			BaseHead: base, FromHead: action.FromHead, Head: head, Passes: a.reviewRounds(),
-			FullSuiteRevision: fullRevision,
-		}),
+		Prompt:  agent.ReviewPrompt(brief),
 		Purpose: purpose, Step: agent.StepReview,
 	}
 	_, err = a.beginAction(ctx, rec, action)
@@ -74,6 +84,19 @@ func (a App) codeReview(ctx context.Context, rec *task.Record, kind task.ReviewK
 		if limitation.Blocking && err == nil {
 			err = fmt.Errorf("review incomplete for %s: %s", limitation.Behavior, limitation.Reason)
 		}
+	}
+	if rec.ConfirmedPlan != nil && err == nil {
+		out.Clean = true
+		for _, finding := range out.Findings {
+			rank, ok := task.FindingPriority(finding.Severity)
+			if !ok {
+				return out, fmt.Errorf("review finding needs a P0-P4 priority: %q", finding.Severity)
+			}
+			out.Clean = out.Clean && rank > 2
+		}
+		slices.SortStableFunc(out.Findings, func(a, b task.Finding) int {
+			return strings.Compare(a.Severity, b.Severity)
+		})
 	}
 	out.BaseRef, out.BaseHead, out.FromHead = d.BaseRef, base, action.FromHead
 	return out, err

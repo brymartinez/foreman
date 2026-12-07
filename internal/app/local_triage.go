@@ -46,7 +46,7 @@ func (a App) markLocalTriage(ctx context.Context, entries []InboxEntry) {
 			continue
 		}
 		e.LocalTriage = true
-		if a.RequireConfirmedPlan {
+		if a.MaxReviewRounds > 0 {
 			if e.Item.Key.Repo == "" {
 				continue
 			}

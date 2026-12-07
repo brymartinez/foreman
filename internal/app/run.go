@@ -508,6 +508,9 @@ func (r *taskRun) pickUpReview() (step, error) {
 // review checks the current change. A task starts with its configured review.
 // Findings go back to the implementer. A clean competing review advances the task.
 func (r *taskRun) review() (step, error) {
+	if r.rec.ConfirmedPlan != nil {
+		return r.boundedReview()
+	}
 	a := r.a
 	// Every change, including the first and one after a fix, is reviewed as a PR that
 	// merges cleanly into its latest base. Check before the first review of the change.

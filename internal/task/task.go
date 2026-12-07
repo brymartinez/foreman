@@ -51,6 +51,7 @@ const (
 	WaitingForCI  State = "WAITING_FOR_CI"
 	NeedsDecision State = "NEEDS_DECISION"
 	ReadyForHuman State = "READY_FOR_HUMAN"
+	HandedOff     State = "HANDED_OFF"
 	// Reviewed means the developer commented on the task's pull request and the agent
 	// has not answered yet. Resuming the task hands it those comments.
 	Reviewed State = "REVIEWED"
@@ -239,7 +240,14 @@ type PlanDraft struct {
 }
 
 // Delegation exists once the user has run start; tracked-only items have none.
+type ReviewBudget struct {
+	Limit int `yaml:"limit"`
+	Used  int `yaml:"used"`
+}
+
 type Delegation struct {
+	ReviewBudget   ReviewBudget
+	HandoffPath    string
 	LocalDocuments bool
 	TrackerTriage  bool // local planning with confirmed scope read from the tracker
 	LocalPlan      *LocalPlan
@@ -823,6 +831,14 @@ type Finding struct {
 }
 
 // ReviewKind tells the implementer's own review from the competing agent's.
+// FindingPriority reports the rank of a P0-P4 finding.
+func FindingPriority(severity string) (int, bool) {
+	if len(severity) == 2 && severity[0] == 'P' && severity[1] >= '0' && severity[1] <= '4' {
+		return int(severity[1] - '0'), true
+	}
+	return 0, false
+}
+
 type ReviewKind string
 
 const (

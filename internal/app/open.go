@@ -19,6 +19,19 @@ import (
 // against the review. Either way the run ends there and the gate takes over.
 func (r *taskRun) openPR() (step, error) {
 	a := r.a
+	if r.rec.ConfirmedPlan != nil {
+		next, err := r.publicationRevision()
+		if err != nil {
+			rec, saveErr := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+				failTask(cur, task.FailurePRVerification, err.Error(), a.Now())
+			}))
+			r.rec = rec
+			return stepDone, saveErr
+		}
+		if next != stepOpenPR {
+			return next, nil
+		}
+	}
 	if f := r.rec.FullResult; f.BaselineFor(r.rec.Delegation.LocalHead) && f.Baseline.Approved {
 		base, err := a.baselineBase(r.ctx, r.rec)
 		if err != nil {
@@ -34,6 +47,9 @@ func (r *taskRun) openPR() (step, error) {
 				return stepDone, err
 			}
 			r.rec = rec
+			if r.rec.ConfirmedPlan != nil {
+				return stepFinalCheck, nil
+			}
 		}
 	}
 	if r.rec.FinalCheckPending() {
@@ -76,7 +92,7 @@ func (r *taskRun) openPR() (step, error) {
 	}
 	defer os.Remove(bodyFile)
 	fmt.Fprintf(r.log, "foreman: the review of %s is clean; opening the PR\n", short(d.LocalHead))
-	if d.ScreenshotsRequested != nil && !*d.ScreenshotsRequested && len(r.rec.Undelivered()) == 0 {
+	if r.rec.ConfirmedPlan == nil && d.ScreenshotsRequested != nil && !*d.ScreenshotsRequested && len(r.rec.Undelivered()) == 0 {
 		pr, publishErr := r.publishReviewedPR(bodyFile)
 		r.rec, err = a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
 			if publishErr != nil {
@@ -124,6 +140,9 @@ func (a App) openTurn(ctx context.Context, rec *task.Record, adapter AgentAdapte
 	}
 	if f := rec.FullResult; f != nil {
 		brief.Unverified = f.Unverified
+	}
+	if rec.ConfirmedPlan != nil {
+		brief.BaseHead = rec.LatestCompeting().BaseHead
 	}
 	in.Prompt = agent.OpenPRPrompt(brief)
 	return a.callRole(ctx, rec, adapter, in, task.Action{Kind: task.PublishAction, Head: d.LocalHead})

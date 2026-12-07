@@ -67,6 +67,9 @@ func (a App) runTurn(ctx context.Context, rec *task.Record, req turnRequest, che
 	if err != nil {
 		return turnResult{turn: turn, err: err}
 	}
+	if rec.ConfirmedPlan != nil && (turn.Outcome.Status == agent.PlanRevision || turn.Outcome.Status == agent.Planned || turn.Outcome.Status == agent.ConfirmedPlan) {
+		return turnResult{turn: turn, err: errors.New("use a blocking question when the confirmed plan needs a material change")}
+	}
 	if turn.Outcome.Status == agent.Checkpoint {
 		if a.needsPlan(rec) || rec.Delegation.PR != 0 || req.findings != nil || len(req.feedback) > 0 || req.merge != nil || req.openBodyFile != "" || req.finalCheck != nil || rec.Delegation.ConflictPending {
 			return turnResult{turn: turn, err: fmt.Errorf("checkpoint is only allowed during initial implementation")}
@@ -233,6 +236,9 @@ func (a App) requireFullCheck(ctx context.Context, rec *task.Record, req turnReq
 	if res.err != nil || !finishesChange(status) || req.openBodyFile != "" {
 		return res
 	}
+	if rec.ConfirmedPlan != nil {
+		return a.checkConfirmedValidation(ctx, rec, res)
+	}
 	if !rec.Delegation.FullSuiteGate {
 		for _, c := range res.turn.Outcome.Validation {
 			if status == agent.ReviewReady && !c.Passed {
@@ -294,6 +300,26 @@ func (a App) requireFullCheck(ctx context.Context, rec *task.Record, req turnReq
 	}
 	if !res.full.Covers(res.head()) {
 		res.err = fmt.Errorf("the implementer returned %s for %s without a full-suite result that covers it, after one request for it: %s", status, short(res.head()), res.full.Gap(res.head()))
+	}
+	return res
+}
+
+// checkConfirmedValidation lets the implementer choose relevant repository checks.
+func (a App) checkConfirmedValidation(ctx context.Context, rec *task.Record, res turnResult) turnResult {
+	out := res.turn.Outcome
+	if len(out.Validation) == 0 {
+		res.err = errors.New("review_ready needs the validation that was run")
+		return res
+	}
+	res = a.checkFullReport(ctx, rec, res)
+	if res.err != nil || res.full.BaselineFor(res.head()) {
+		return res
+	}
+	for _, c := range out.Validation {
+		if !c.Passed {
+			res.err = fmt.Errorf("required validation did not pass: %s", c.Command)
+			break
+		}
 	}
 	return res
 }

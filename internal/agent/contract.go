@@ -199,7 +199,7 @@ func ParseOutcome(raw []byte) (Outcome, error) {
 			return Outcome{}, err
 		}
 		for _, check := range w.Validation {
-			if !check.Passed && (check.Scope != task.FullCheck || out.FullSuite == nil || out.FullSuite.Status != FullSuiteBaselineFailure) {
+			if !check.Passed && (out.FullSuite == nil || out.FullSuite.Status != FullSuiteBaselineFailure) {
 				return Outcome{}, fmt.Errorf("review_ready validation must pass: %s failed", check.Command)
 			}
 		}

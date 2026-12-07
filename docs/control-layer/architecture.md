@@ -797,7 +797,7 @@ the same commit. The commit message records why it changed.
   learner reads eligible task records and appends evaluations.
 - **Stage model policy is explicit:** `models.planning`, `models.implementation`,
   and `models.adversarial_review` each store an agent, model, and reasoning effort. All three
-  default to medium for Claude and Codex. Self-review shares the implementation target. Fixes, merges,
+  default to medium for Claude and Codex. Fixes, merges,
   final checks, and PR creation use that same target. Each task snapshots the resolved
   policy before its first call, and each task turn logs an `agent:model:step` line.
   Learning uses the task's saved planning target. Foreman looks up `claude` and
@@ -832,38 +832,12 @@ the same commit. The commit message records why it changed.
   task with the setting to change. `budgets.call_timeout_seconds` (1,800) cancels a
   call and its process group. Zero disables each limit; negative values are invalid.
   These limits use the current config. Knowledge export and ingest are separate commands.
-- **Validation is self-reported.** Foreman records what the agent ran and doesn't re-run
-  it, because that would run untrusted commands outside the sandbox. CI is the
-  independent check. Each check carries a scope, `focused` or `full` (absent reads as
-  focused). The implementer uses the repository's documented validation commands
-  and setup. Foreman decides which
-  turn requires the full suite. For local review, a `baseline_failure` report names
-  the exact tested head, unchanged review base, and evidence for each failed full
-  check. Focused checks must pass. Foreman compares the reported commits with Git
-  and keeps the failed result uncovered.
-- **Handoff needs a covering full-suite result or an explicit baseline exception.** `full_suite_gate` is
-  copied onto every task when it starts (the CLI always enables it); a restart keeps
-  it, and a task file without it keeps the workflow it started with. A `pr_opened` or
-  `review_ready` turn reports `fullSuite`: `run` with the revision the suite ran on and,
-  for each path changed since, documentation-only evidence; `unavailable` with an
-  explanation; `baseline_failure` as described above; or null. A clean local review
-  with a current baseline failure pauses for a maintainer decision. The maintainer
-  can request another full check or approve publishing the reviewed head with the
-  failed check disclosed in the PR. Approval belongs to the saved result and is
-  invalid before publication if the head or base changes. The failure stays
-  visible and CI follows its usual gate. Foreman verifies a `run` report against Git alone and stores
-  it as `full_result` with the head it was checked against. It covers that head when
-  the revision is a commit SHA (a ref such as HEAD or a branch moves, so it is refused)
-  and is the head or its ancestor, at least one `full` check ran and every one
-  passed, and every path `git diff --name-only <revision> <head>` lists (both sides of
-  a rename) has an exact entry with nonempty evidence. A turn that reuses an earlier
-  run lists only the checks it ran; when it names no full check, Foreman takes the
-  full checks it recorded for a run on that revision, and a revision it has no
-  passing run for covers nothing. Foreman cannot judge whether
-  evidence is sound. The implementer or clean adversarial reviewer can supply evidence
-  for reuse. Each path needs repository-specific evidence that it cannot affect
-  behavior or the supported suite. A name, extension, or directory alone is insufficient.
-  Absent or ambiguous evidence makes the path a validation input.
+- **The implementer reports repository checks.** Reuse coverage and add tests
+  for missing behavior. If a required check fails, the implementer compares
+  it against the unchanged base with the same command and setup. Foreman
+  verifies the reported candidate and base revisions before accepting a
+  `baseline_failure` and discloses it on the PR. Other failed checks prevent
+  publication.
 - **A stored result stops covering a head when the head moves.** A turn that reports
   no result keeps the old one, which then covers nothing until a new report passes the
   check. A merge of the base branch is judged by the same rule as any change, through
@@ -919,99 +893,39 @@ the same commit. The commit message records why it changed.
 
 ### Review
 
-- **Each task uses four roles.** The planner has one retained session. It receives
-  confirmed triage and returns Requirements and Implementation plan after checking both against
-  that scope. The implementer replaces its active session when it starts a new
-  review correction. Both reviewers use a fresh read-only session for each pass.
-  Foreman records the planner and
-  implementer sessions and each pending action. Retried reviews use the saved
-  diff range when it still matches the current revisions.
-- **Session uncertainty pauses safely.** If a session is missing, its launch is
-  uncertain, or its provider is unavailable, Foreman preserves progress and explains
-  the reason. Work resumes when the session is available or the user explicitly
-  replaces that role. Older task records remain readable; ambiguous recovery asks for
-  a dashboard decision.
-- **Both reviewers start broad, then check the fix.** The first pass reads the full
-  pinned `base...head` diff. After a fix, Foreman uses `reviewedHead..fixedHead` only
-  when Git verifies the earlier head is an ancestor and the base remains valid.
-  Retargets, rewritten history, and empty or missing ranges start a new full baseline. The
-  first pass in each review reads the full assigned diff. Later passes inspect only
-  paths and surrounding code flagged as risky on the first pass, while the final verdict
-  still covers the full assigned diff. Go supplies the verified diff command, pass
-  count, and review facts; the role's stage file supplies review guidance.
-  Reviewers can read relevant code. The plan, implementation transcript, and earlier
-  reviews stay outside their context.
-- **Findings return to their reviewer.** The correction session accounts for every
-  self-review finding as fixed or rejected with evidence tied to its round. The
-  self-reviewer checks the fix range. After an adversarial finding, the implementer
-  verifies that every finding is resolved before Foreman sends the fix diff directly
-  to a fresh adversarial reviewer.
-  A changed plan or invalidated base restarts review on the new baseline. A new
-  task captures `skip_self_review` from config and keeps it across restarts. When
-  enabled, the task starts each baseline with adversarial review. Only an explicit
-  clean adversarial verdict advances the task.
-- **No findings are waived.** Quota and fix limits pause work; they cannot skip a
-  review or accept unresolved adversarial findings. If final validation changes code,
-  the changed revision returns to the review that covers it. `review_rounds` (1) sets
-  passes over a review diff and `fix_rounds` (3) sets reviewed fix attempts before a
-  pause for the developer. If the developer chooses to stop, the runner writes a
-  private Markdown handoff from the task record beside the runner log and logs its
-  path. The handoff records the worktree, revision, plan, and unresolved findings for
-  manual continuation. A write error is logged and the stop still takes effect.
-  There are no automatic learning or diagnostic model calls during a task.
-- **Model choice is deterministic.** Foreman reads the saved task policy for
-  each role. A quota pause keeps that role and its pending review.
-- **Both reviewers are read-only.** Claude gets `Read, Grep, Glob` and read-only git.
-  Codex uses its read-only permission profile. Reviewers report concrete defects and
-  explicit limitations. A review that cannot inspect its assigned diff cannot advance.
-- **Confirmed scope and publication remain verified.** The planner validates the
-  documents against triage. Go checks the scope and issue description fingerprints
-  and saves the local plan in the locked task record. Existing tracker-backed runs
-  keep their comment publication path. Foreman checks the PR description separately.
-  Screenshots requested or captured are attached in a marked PR comment after the PR
-  exists, with retries checking for an existing comment first. Existing PR creation,
-  branch verification, and repository PR conventions remain unchanged.
-- **A code review covers a revision.** Foreman verifies review coverage before
-  handoff. Changed heads and retargeted PRs need adversarial review and follow the
-  task's self-review setting.
-  A changed checked scope or plan returns to the planner and implementer before
-  review. Foreman flags new commits on a `READY_FOR_HUMAN` PR for the developer. A
-  crash resumes the saved role and action.
-- **Conflicts are checked before every review** with `git merge-tree` on
-  `origin/<branch>` and `origin/<base>`, which writes nothing (needs git 2.38+).
-  The implementer merges the base, never rebases or force-pushes. After two turns that
-  still conflict, the developer is asked.
+- **One reviewer checks each candidate.** Every pass uses a fresh read-only
+  session with the pinned full base-to-head diff, the acceptance criteria,
+  and any prior blockers to recheck. Foreman stores the revisions, verdict,
+  and priority-ordered findings. The implementation transcript and PR prose
+  stay out of the reviewer brief.
+- **Priority sets the publication gate.** P0 through P2 return to the
+  implementer. The reviewer must confirm the new candidate. P3 and P4 can
+  accompany a clean gate and are disclosed in the PR.
+- **The run owns its review budget.** Foreman saves `max_review_rounds` on
+  delegation and increments the count with each accepted review report.
+  Invalid or interrupted reviews spend no round. A blocked run at the limit
+  enters `NEEDS_DECISION`. Each explicit continuation grants one more round.
+  Choosing handoff writes a private Markdown file and stops agent work.
+- **Publication targets the reviewed revision.** Foreman verifies the
+  current head and remote base before opening. If either moves, a fresh
+  review is required within the existing budget. A saved publish action and
+  branch lookup make an interrupted PR open retryable without cloning the PR.
+- **Conflicts are checked before review.** Foreman uses `git merge-tree` and
+  lets the implementer resolve a conflicting base. A review starts once the
+  candidate can merge. A merge turn does not spend a review.
+- **Unfinished older runs are handed off at upgrade.** Foreman keeps their
+  worktrees, saved documents and PR associations. An existing live runner is
+  left alone until it stops.
 
 ### CI and handover
 
-- **CI belongs to the repo owners.** Foreman reads `gh pr checks --json` and never runs,
-  configures, or fixes CI. Every check gates, not just required ones; failing beats
-  pending beats passing, and no checks passes as `✓ CI (no checks)`. A clean review
-  with finished CI hands over even when CI failed, with the failing checks listed.
-- **PR feedback replies are disabled.** Foreman leaves PR conversation comments and
-  review summaries for the developer to handle on GitHub. The runner does not start
-  a reply turn at handover or on restart, and the dashboard does not turn new PR
-  comments into REVIEWED tasks. A legacy REVIEWED task returns to READY_FOR_HUMAN on
-  refresh; a restarted task whose only pending work is old feedback returns to
-  WAITING_FOR_CI until CI finishes, without an agent turn. Reviews still read PR comments
-  as history.
-- **A handed-over PR that conflicts is repaired once per (PR head, base head) pair.**
-  If quota interrupts the repair, the task pauses with that pair still pending.
-  Foreman accepts a repair once the head moves, contains the base head, and every
-  reported check passes. Other repair failures ask the developer.
-- **Cleanup never loses work.** `git worktree remove` without `--force`, so a dirty
-  worktree stays. The local branch is deleted (`-D`, for squash merges) only when its PR
-  merged. If branch deletion fails after worktree removal, cleanup keeps the task pending
-  and retries deletion from its recorded repository checkout. A missing local branch
-  counts as deleted; an unknown or unusable checkout leaves cleanup pending and reports
-  that the worktree is gone but branch status is unknown. A branch checked out in
-  another worktree stays there until Git allows its deletion. The current
-  `cleanup.delete_merged_branches` setting controls each retry. Unless `cleanup.on_done`
-  is off, each refresh cleans the worktrees of DONE
-  and PR_CLOSED tasks once their runner has stopped. A PR_CLOSED task whose PR reopens or
-  merges gets its worktree back from the kept branch first, so a reopened PR can resume
-  and a merged one has its branch deleted by the next cleanup. A runner launched for a
-  task whose worktree was removed recreates it too. There is no manual cleanup: a FAILED worktree is the developer's to remove.
+- **GitHub owns CI.** Foreman observes check results, changes to the open PR,
+  and whether it closed or merged. Publication hands further code changes to
+  the maintainer. Refresh does not start a review, respond to comments, or
+  repair the published branch.
+- **Cleanup preserves unmerged work.** A handed-off worktree remains available
+  while external work continues. Cleanup requires a confirmed merge before
+  deleting its local branch. Dirty worktrees are retained.
 
 ### Inbox
 

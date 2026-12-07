@@ -91,7 +91,7 @@ func ParseReview(raw []byte) (ReviewOutcome, error) {
 	}
 	out := ReviewOutcome{Summary: w.Summary, DocOnly: w.DocOnly}
 	for _, f := range w.Findings {
-		if f.Severity != "blocking" && f.Severity != "should_fix" {
+		if _, priority := task.FindingPriority(f.Severity); !priority && f.Severity != "blocking" && f.Severity != "should_fix" {
 			return ReviewOutcome{}, fmt.Errorf("finding has unknown severity %q", f.Severity)
 		}
 		if strings.TrimSpace(f.Summary) == "" {
@@ -144,7 +144,10 @@ func ParseReview(raw []byte) (ReviewOutcome, error) {
 		}
 		// The implementer receives findings, not limitations, so a blocking limitation
 		// reaches it only through a blocking finding.
-		if blocked && !slices.ContainsFunc(out.Findings, func(f task.Finding) bool { return f.Severity == "blocking" }) {
+		if blocked && !slices.ContainsFunc(out.Findings, func(f task.Finding) bool {
+			rank, priority := task.FindingPriority(f.Severity)
+			return f.Severity == "blocking" || priority && rank <= 2
+		}) {
 			return ReviewOutcome{}, errors.New("review lists a blocking limitation but no blocking finding")
 		}
 	default:
@@ -160,6 +163,8 @@ type ReviewBrief struct {
 	Head              string
 	Passes            int
 	FullSuiteRevision string
+	Acceptance        string
+	PreviousBlockers  []task.Finding
 }
 
 // ReviewPrompt gives a fresh reviewer the pinned branch or fix diff.
@@ -173,7 +178,16 @@ func ReviewPrompt(b ReviewBrief) string {
 	} else {
 		fmt.Fprintf(&s, "Assigned diff command: `git diff --no-ext-diff --no-textconv --ignore-submodules=none %s...%s --`\n\n", b.BaseHead, b.Head)
 	}
-	fmt.Fprintf(&s, "Review passes: %d\n", b.Passes)
+	if b.Acceptance != "" {
+		s.WriteString("\nUse severity P0 for critical failure, P1 for serious failure, P2 for material correctness or requirements gaps, P3 for low-impact issues, and P4 for minor improvements. Return changes_requested when listing findings and clean when there are no findings.\n")
+		s.WriteString("\n## Acceptance criteria\n\n" + b.Acceptance + "\n\n")
+		if len(b.PreviousBlockers) > 0 {
+			s.WriteString("Check whether each of these previous blockers still applies to this revision. Report it again if unresolved.\n\n")
+			writeFindings(&s, b.PreviousBlockers)
+		}
+	} else {
+		fmt.Fprintf(&s, "Review passes: %d\n", b.Passes)
+	}
 	if b.FullSuiteRevision != "" {
 		fmt.Fprintf(&s, "Full suite revision: %s\n", b.FullSuiteRevision)
 	} else {

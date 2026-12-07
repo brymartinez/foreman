@@ -23,7 +23,7 @@ func (a App) evaluateFull(ctx context.Context, rec *task.Record, o agent.Outcome
 	}
 	res := &task.FullResult{Head: head, At: a.Now()}
 	for _, c := range o.Validation {
-		if c.Scope == task.FullCheck {
+		if c.Scope == task.FullCheck || rec.ConfirmedPlan != nil && report.Status == agent.FullSuiteBaselineFailure {
 			res.Checks = append(res.Checks, c)
 		}
 	}
@@ -36,15 +36,15 @@ func (a App) evaluateFull(ctx context.Context, rec *task.Record, o agent.Outcome
 		res.Reason = "the reported baseline failure does not match the current head and base, or has incomplete validation"
 		d := rec.Delegation
 		if o.Status != agent.ReviewReady || !d.BeforePR() || report.Revision != head || len(report.DocOnly) != 0 ||
-			strings.TrimSpace(report.Explanation) == "" || !validBaselineChecks(o.Validation, report.Explanation) {
+			strings.TrimSpace(report.Explanation) == "" || !validBaselineChecks(o.Validation, report.Explanation, rec.ConfirmedPlan != nil) {
 			return res
 		}
 		base, err := a.baselineBase(ctx, rec)
 		if err != nil || base == "" || report.BaseRevision != base || base == head {
 			return res
 		}
-		res.Baseline = &task.BaselineFailure{BaseRevision: base, Evidence: report.Explanation}
-		res.Reason = "required full checks also failed on the unchanged base"
+		res.Baseline = &task.BaselineFailure{BaseRevision: base, Evidence: report.Explanation, Approved: rec.ConfirmedPlan != nil}
+		res.Reason = "required checks also failed on the unchanged base"
 		return res
 	}
 	if len(res.Checks) == 0 {
@@ -55,19 +55,19 @@ func (a App) evaluateFull(ctx context.Context, rec *task.Record, o agent.Outcome
 	return res
 }
 
-func validBaselineChecks(checks []task.Check, evidence string) bool {
+func validBaselineChecks(checks []task.Check, evidence string, confirmed bool) bool {
 	var focused, failed bool
 	for _, c := range checks {
 		if c.Passed {
 			focused = focused || c.Scope != task.FullCheck
 			continue
 		}
-		if c.Scope != task.FullCheck || strings.TrimSpace(c.Command) == "" || !strings.Contains(evidence, c.Command) {
+		if (!confirmed && c.Scope != task.FullCheck) || strings.TrimSpace(c.Command) == "" || !strings.Contains(evidence, c.Command) {
 			return false
 		}
 		failed = true
 	}
-	return focused && failed
+	return (focused || confirmed) && failed
 }
 
 // recordedChecks are the full checks Foreman recorded for a run on revision, for a turn
@@ -173,7 +173,7 @@ func holdForFinalCheck(rec *task.Record) {
 func (r *taskRun) finalCheck() (step, error) {
 	a, d := r.a, r.rec.Delegation
 	head, _ := r.rec.CurrentChange()
-	if r.rec.LocalReview() && r.rec.FullResult.BaselineFor(head) && a.currentBaseline(r.ctx, r.rec) {
+	if r.rec.ConfirmedPlan == nil && r.rec.LocalReview() && r.rec.FullResult.BaselineFor(head) && a.currentBaseline(r.ctx, r.rec) {
 		rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
 			askBaselineDecision(cur, a.Now())
 		}))

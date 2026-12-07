@@ -154,7 +154,7 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 	}
 	localDocuments, trackerTriage := a.Triage != nil, true
 	confirmed := existing != nil && existing.ConfirmedPlan != nil && !existing.ConfirmedPlan.Stale
-	if a.RequireConfirmedPlan || confirmed {
+	if a.MaxReviewRounds > 0 || confirmed {
 		if !confirmed {
 			return nil, ErrAwaitingTriage
 		}
@@ -320,6 +320,9 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 				cur.Delegation.Planner = prev.Planner
 			}
 			cur.Delegation.Action = prev.Action
+			cur.Delegation.ReviewBudget = prev.ReviewBudget
+			cur.Delegation.HandoffPath = prev.HandoffPath
+			cur.Delegation.StartedAt = prev.StartedAt
 			cur.Delegation.Implementer.ID = prev.Implementer.ID
 			if !prev.LocalDocuments && !cur.PlanPosted() && prev.Planner.ID == "" && prev.Action == nil && prev.PR == 0 && prev.LocalHead == "" {
 				cur.Delegation.Planner = prev.Implementer
@@ -345,6 +348,12 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 			d := cur.Delegation
 			d.Planner = task.Session{}
 			d.ReviewBeforePR, d.SkipSelfReview = true, true
+			if d.ReviewBudget.Limit == 0 {
+				d.ReviewBudget.Limit = a.MaxReviewRounds
+				if d.ReviewBudget.Limit == 0 {
+					d.ReviewBudget.Limit = 3
+				}
+			}
 			d.ScopeDigest = task.Digest(plan.Brief())
 			d.PlanScopeDigest = d.ScopeDigest
 			d.PlanDigest = task.Digest(plan.Fingerprint + "\n" + plan.Brief())
@@ -367,7 +376,7 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 			cur.Reset = nil
 		}
 		if prev == nil {
-			cur.Delegation.FullSuiteGate = a.FullSuiteGate
+			cur.Delegation.FullSuiteGate = a.FullSuiteGate && !confirmed
 			// Documents a portable import restored are the saved plan. A start whose
 			// issue has changed since finds the fingerprint stale and plans again.
 			if imp := cur.Imported; localDocuments && imp != nil && imp.Fingerprint != "" && len(imp.Documents) == len(task.PlanDocs) {
@@ -642,6 +651,9 @@ func (a App) startable(rec *task.Record) error { return a.startableBy(rec, "") }
 func (a App) startableBy(rec *task.Record, owner string) error {
 	if rec == nil {
 		return nil
+	}
+	if rec.Delegation != nil && rec.Delegation.HandoffPath != "" {
+		return errors.New("this task was handed off for work outside Foreman")
 	}
 	ref := fmt.Sprintf("%s#%d", rec.Repo, rec.Number)
 	if a.resetting(rec) && (owner == "" || rec.Reset.Cleanup.Owner != owner) {

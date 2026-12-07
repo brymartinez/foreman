@@ -22,6 +22,27 @@ func (a App) gate(ctx context.Context, recs []*task.Record) (map[task.Key][]stri
 	checked := map[task.Key]bool{}
 	var warnings []error
 	for i, r := range recs {
+		if a.MaxReviewRounds > 0 && r.ConfirmedPlan == nil && r.Delegation != nil && r.State != task.Done {
+			updated, err := a.handoffLegacy(ctx, r)
+			if err != nil {
+				warnings = append(warnings, err)
+				continue
+			}
+			r = updated
+			recs[i] = r
+		}
+		if r.Delegation != nil && r.Delegation.PR != 0 && (r.ConfirmedPlan != nil || a.MaxReviewRounds > 0) {
+			if r.State != task.Done && !a.liveRunner(r) && !launching(r) {
+				updated, err := a.refreshHumanPR(ctx, r)
+				if err != nil {
+					warnings = append(warnings, fmt.Errorf("refresh %s: %w", taskRef(r), err))
+					continue
+				}
+				checked[r.Key] = true
+				recs[i] = updated
+			}
+			continue
+		}
 		if !watched(r) {
 			if r.State == task.Paused {
 				updated, err := a.resumeQuota(ctx, r)
