@@ -24,8 +24,8 @@
         "additionalProperties": false,
         "required": ["category", "severity", "file", "line", "summary", "detail"],
         "properties": {
-          "category": { "type": "string", "enum": ["defect", "writing_advice"] },
-          "severity": { "type": "string", "enum": ["P0", "P1", "P2", "P3", "P4", "blocking", "should_fix"] },
+          "category": { "type": "string", "enum": ["defect"] },
+          "severity": { "type": "string", "enum": ["P0", "P1", "P2", "P3", "P4"] },
           "file": { "type": ["string", "null"] },
           "line": { "type": ["integer", "null"] },
           "summary": { "type": "string" },

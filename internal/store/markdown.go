@@ -166,6 +166,7 @@ type frontmatter struct {
 	Title                     string                 `yaml:"title"`
 	URL                       string                 `yaml:"url"`
 	State                     task.State             `yaml:"state"`
+	MergeLesson               *task.MergeLesson      `yaml:"merge_lesson,omitempty"`
 	ConfirmedPlan             *task.ConfirmedPlan    `yaml:"confirmed_plan,omitempty"`
 	ImplementationAgent       task.Agent             `yaml:"implementation_agent,omitempty"`
 	Profile                   *task.Profile          `yaml:"profile,omitempty"`
@@ -539,6 +540,7 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 		}
 	}
 	rec.ConfirmedPlan = fm.ConfirmedPlan
+	rec.MergeLesson = fm.MergeLesson
 	rec.Attempts = fm.Attempts
 	rec.Imported = fm.Imported
 	if r := fm.Reset; r != nil {
@@ -575,6 +577,7 @@ func validState(s task.State) bool {
 func fromRecord(rec *task.Record) frontmatter {
 	fm := frontmatter{
 		ConfirmedPlan: rec.ConfirmedPlan,
+		MergeLesson:   rec.MergeLesson,
 		Repo:          string(rec.Repo),
 		Number:        rec.Number,
 		Source:        rec.Source,

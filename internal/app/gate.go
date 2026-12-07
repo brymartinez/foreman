@@ -31,6 +31,15 @@ func (a App) gate(ctx context.Context, recs []*task.Record) (map[task.Key][]stri
 			r = updated
 			recs[i] = r
 		}
+		if r.State == task.HandedOff && r.Delegation != nil && r.Delegation.PR == 0 {
+			updated, err := a.discoverHandoffPR(ctx, r)
+			if err != nil {
+				warnings = append(warnings, fmt.Errorf("reconcile handoff %s: %w", taskRef(r), err))
+				continue
+			}
+			r = updated
+			recs[i] = r
+		}
 		if r.Delegation != nil && r.Delegation.PR != 0 && (r.ConfirmedPlan != nil || a.MaxReviewRounds > 0) {
 			if r.State != task.Done && !a.liveRunner(r) && !launching(r) {
 				updated, err := a.refreshHumanPR(ctx, r)
@@ -39,7 +48,11 @@ func (a App) gate(ctx context.Context, recs []*task.Record) (map[task.Key][]stri
 					continue
 				}
 				checked[r.Key] = true
-				recs[i] = updated
+				r = updated
+				recs[i] = r
+			}
+			if err := a.recordMergeLesson(ctx, r); err != nil {
+				warnings = append(warnings, fmt.Errorf("merge lesson for %s: %w", taskRef(r), err))
 			}
 			continue
 		}

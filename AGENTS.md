@@ -26,11 +26,11 @@ Read these only when the task needs them:
 ## Commands
 
 ```bash
-go vet ./... && go test ./...   # full supported suite, with scripts/e2e.sh
+go vet ./... && go test ./...   # Go suite, separate from the shell end-to-end checks
 go test ./internal/app          # focused: the packages you changed
-scripts/e2e.sh full_check       # focused: the named scenarios you affected
+scripts/e2e.sh simplified       # current end-to-end workflow
 go build -o dist/foreman ./cmd/foreman
-make setup                # build, install to ~/.local/bin, copy default stage files
+make setup                # build, install to ~/.local/bin, copy default configuration
 scripts/e2e.sh            # built binary against a local origin, stand-in gh, stub agents
 scripts/probe-agents.sh   # re-verify agent CLIs (uses a few cents of model calls)
 ```

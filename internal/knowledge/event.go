@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,7 +23,8 @@ const (
 	// Ended is how a task that used learnings ended.
 	Ended EventType = "outcome"
 	// Decided is a maintainer's retire, restore, pin, unpin, or rewrite.
-	Decided EventType = "maintainer"
+	Decided      EventType = "maintainer"
+	MergedLesson EventType = "merged_pr_lesson"
 )
 
 // Result is how a task ended, for the learnings its prompts carried.
@@ -64,17 +66,27 @@ type Action struct {
 	Reason string `json:"reason"`
 }
 
-// Event is one entry of a repository's knowledge log. Exactly one payload is set,
-// the one its Type names. ID is a hash of everything else, so the same event
-// written on two hosts is one event, and a log is merged by taking the union.
+type MergeLesson struct {
+	Repository    string `json:"repository"`
+	PR            int    `json:"pr"`
+	URL           string `json:"url"`
+	ManualHandoff bool   `json:"manual_handoff,omitempty"`
+	WentWell      string `json:"went_well"`
+	WentWrong     string `json:"went_wrong"`
+	Feedback      string `json:"feedback,omitempty"`
+}
+
+// Event is one entry in the repository log. Merge lessons use the PR identity.
+// Other event IDs identify the canonical event content.
 type Event struct {
-	ID         string      `json:"id"`
-	Type       EventType   `json:"type"`
-	At         time.Time   `json:"at"`
-	Evaluation *Evaluation `json:"evaluation,omitempty"`
-	Use        *Use        `json:"use,omitempty"`
-	Outcome    *Outcome    `json:"outcome,omitempty"`
-	Action     *Action     `json:"action,omitempty"`
+	Merge      *MergeLesson `json:"merge_lesson,omitempty"`
+	ID         string       `json:"id"`
+	Type       EventType    `json:"type"`
+	At         time.Time    `json:"at"`
+	Evaluation *Evaluation  `json:"evaluation,omitempty"`
+	Use        *Use         `json:"use,omitempty"`
+	Outcome    *Outcome     `json:"outcome,omitempty"`
+	Action     *Action      `json:"action,omitempty"`
 }
 
 // Task is the task an event concerns, or empty for a maintainer action.
@@ -88,6 +100,14 @@ func (e Event) Task() string {
 		return e.Outcome.Task
 	}
 	return ""
+}
+
+// NewMergeLesson records the first lesson captured for an immutable GitHub PR.
+func NewMergeLesson(repo string, pr int, mergedAt time.Time, manual bool, well, wrong, feedback string) Event {
+	return seal(Event{Type: MergedLesson, At: mergedAt, Merge: &MergeLesson{
+		Repository: repo, PR: pr, URL: fmt.Sprintf("https://github.com/%s/pull/%d", repo, pr),
+		ManualHandoff: manual, WentWell: Redact(well), WentWrong: Redact(wrong), Feedback: Redact(feedback),
+	}})
 }
 
 // NewEvaluated records an evaluation, dated when the evaluation ran.
@@ -123,6 +143,11 @@ func seal(e Event) Event {
 }
 
 func eventID(e Event) string {
+	if e.Type == MergedLesson && e.Merge != nil {
+		key := "merged-pr:" + strings.ToLower(e.Merge.Repository) + "#" + strconv.Itoa(e.Merge.PR)
+		sum := sha256.Sum256([]byte(key))
+		return hex.EncodeToString(sum[:12])
+	}
 	e.ID = ""
 	raw, err := json.Marshal(e)
 	if err != nil {
@@ -145,7 +170,7 @@ func LearningID(text string) string {
 // an ID that matches the content.
 func (e Event) Validate() error {
 	set := 0
-	for _, ok := range []bool{e.Evaluation != nil, e.Use != nil, e.Outcome != nil, e.Action != nil} {
+	for _, ok := range []bool{e.Evaluation != nil, e.Use != nil, e.Outcome != nil, e.Action != nil, e.Merge != nil} {
 		if ok {
 			set++
 		}
@@ -179,6 +204,16 @@ func (e Event) Validate() error {
 		}
 		if r := e.Outcome.Result; r != Clean && r != FixLimit && r != Stopped {
 			return fmt.Errorf("unknown outcome %q", r)
+		}
+	case MergedLesson:
+		m := e.Merge
+		if m == nil || !ValidRepo(m.Repository) || m.PR <= 0 ||
+			m.URL != fmt.Sprintf("https://github.com/%s/pull/%d", m.Repository, m.PR) {
+			return errors.New("a merge lesson needs a GitHub pull request")
+		}
+		if m.WentWell == "" || m.WentWrong == "" || Redact(m.WentWell) != m.WentWell ||
+			Redact(m.WentWrong) != m.WentWrong || Redact(m.Feedback) != m.Feedback {
+			return errors.New("a merge lesson needs short redacted evidence")
 		}
 	case Decided:
 		if err := validAction(e.Action); err != nil {

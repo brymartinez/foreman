@@ -121,6 +121,9 @@ func (a App) LearningDue(rec *task.Record) (bool, error) {
 // learnable reports a task with evidence to learn from: a clean competing review, or
 // a self-review loop stalled on a missed practice.
 func learnable(rec *task.Record) bool {
+	if rec.ConfirmedPlan != nil || rec.Delegation != nil && rec.Delegation.HandoffPath != "" {
+		return false
+	}
 	for _, r := range rec.Reviews {
 		if r.Clean && r.Kind == task.CompetingReview {
 			return true

@@ -13,3 +13,10 @@ func TestReviewPromptProvidesPinnedDiffAndPassData(t *testing.T) {
 		}
 	}
 }
+
+func TestPriorityFindingCannotBeDiscardedAsWritingAdvice(t *testing.T) {
+	const raw = `{"verdict":"changes_requested","summary":"fix","findings":[{"category":"writing_advice","severity":"P2","summary":"failure","detail":"breaks retries"}]}`
+	if _, err := ParseReview([]byte(raw)); err == nil {
+		t.Fatal("review accepted P2 as writing advice")
+	}
+}

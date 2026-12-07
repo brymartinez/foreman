@@ -4,15 +4,12 @@ A local CLI that hands GitHub issues, and local issues saved in Foreman, to Clau
 PR back to you once it is ready for your review.
 
 ```
-foreman  →  pick issue #825 in the inbox, choose Claude
-        ↓
-  Claude plans and implements in its own worktree, pushes, and opens the PR
-        ↓
-  planning, implementation, self-review, and adversarial review use configured model targets
-        ↓
-  foreman reads the PR's CI checks on GitHub
-        ↓
-foreman  →  READY_FOR_HUMAN in delegated work
+Select issue → confirm triage plan → implement locally → review
+                                              ↑             │
+                                              └── fix P0–P2 ┘
+                                             no blockers → open PR
+                                         review limit → extend or hand off
+                         merged PR → append lesson on the next refresh
 ```
 
 You review and merge. Foreman never merges, and it doesn't run as a background service.
@@ -376,26 +373,10 @@ If the reset time is missing, unrecognized, or already past, Foreman waits 30
 minutes before trying again. A paused task frees its concurrency slot and needs a
 free slot to resume. The task resumes with the same provider and model.
 
-Set `skip_self_review: true` in `config.yaml` to send new tasks directly to
-adversarial review for their first review. Adversarial review remains required. A task keeps the setting it started
-with, including on restart. Both reviewers inspect the verified fix range
-on follow-ups. Each new set of findings starts a fresh correction session with the
-checked plan and the findings for that round. If the correction is interrupted or
-asks a question, Foreman resumes that session. The change then goes back to the
-reviewer that raised the findings. At the fix limit, choose another round or stop.
-If you stop, Foreman saves a private Markdown handoff beside the task log and logs
-its path. Give the handoff to another agent to continue manually in the saved
-worktree.
-
-With `review_before_pr: true`, a new task is reviewed before its PR opens, so
-automated reviews that run on new PRs see the finished change. The implementer
-commits locally and proposes a PR title and description. Reviewers read the
-local diff and fixes stay local. After a clean review, Foreman pushes the reviewed
-commit and opens the PR with the reviewed title and description. If the change
-needs screenshots, the implementer opens the PR and posts them in a comment.
-Foreman checks that the PR matches the review. If the fix limit is reached first,
-you choose whether to run another round or stop without a PR. A task keeps the
-setting it started with, including when you restart it.
+When the review limit is reached with blockers, choose **Continue one more
+round** or **Create handoff**. Each extension grants one review. The handoff
+file sits beside the runner log and tells another agent where to find the
+worktree, plan, validation, and unresolved findings.
 
 ## When you close a PR
 
@@ -426,26 +407,25 @@ The dashboard works directly from that database.
 For notes that sync with Foreman, configure the [Obsidian backend](#obsidian).
 For a one-way set of Markdown copies, run `foreman export markdown DIR`.
 
-## Learning
+## Merge lessons
 
-Foreman stores repository knowledge as an append-only event log in SQLite. An
-evaluator can propose or revise learnings after eligible tasks. Guidance ranks
-higher with recent maintainer-backed evidence and clean outcomes after use.
-Observations carry less weight, and support fades with age. The upgrade starts
-with an empty knowledge log and leaves legacy Markdown files on disk.
+After GitHub confirms a merge, Foreman records one short entry on what went
+well and what went wrong. It uses recorded review findings, checks, handoff
+details, and available human PR feedback. The next dashboard refresh catches
+up on PRs merged while Foreman was closed.
 
-Foreman renders active guidance in rank order in
-`<knowledge_dir>/<owner>/<repo>/knowledge.md`. Standalone triage can read this
-file. When self-review reaches its fix limit, the correction prompt can include
-relevant guidance. Foreman records the guidance it used and how the run ended.
+Foreman looks for PRs opened by another agent on the saved handoff branch.
+If the PR used a different branch or the match is ambiguous, attach it
+explicitly. Use `owner/repo#local:ID` for a local issue.
 
-Run `foreman knowledge list owner/repo` to see learning IDs, scores, and status.
-Use the ID with `retire`, `restore`, `pin`, or `unpin` and give a short
-`--reason`. Use `rewrite` with `--text` and `--reason` to revise the guidance
-while keeping its ID. Set `learning.enabled: false` to stop new evaluations.
+```bash
+foreman link-pr 'owner/repo#42' https://github.com/owner/repo/pull/53
+```
 
-In shared-store mode, refresh exchanges missing events with Notion or Obsidian.
-Foreman skips malformed log lines and continues syncing valid events.
+With Notion storage configured, refresh appends the lesson to the repository's
+knowledge log. If publication fails, Foreman retains the entry locally and
+retries it on refresh. Older guidance remains available through
+`foreman knowledge list owner/repo`.
 
 ### Moving knowledge between machines
 
@@ -506,7 +486,7 @@ models:
     reasoning_effort: medium
   implementation:
     agent: claude
-    model: claude-sonnet-5            # use claude-haiku-4-5-20251001 to change implementation and self-review together
+    model: claude-sonnet-5            # implementation and correction model
     reasoning_effort: medium
   adversarial_review:
     agent: codex
@@ -528,11 +508,10 @@ Each task saves `max_review_rounds` when it starts. The default is three and
 the value must be positive. The old review pass, fix, and self-review settings
 can stay in an existing config file, but no longer control new tasks.
 
-Runner limits live under `budgets`: `task_tokens` (2,000,000), `planning_tokens`
-(400,000), and `call_timeout_seconds` (1,800). Zero disables a limit. Token limits
+Runner limits live under `budgets`: `task_tokens` (2,000,000) and
+`call_timeout_seconds` (1,800). Zero disables a limit. Token limits
 count reported input and output, including cached input, and are checked between
-calls. One call can exceed the remaining tokens. Task totals survive restarts;
-planning totals use the saved call history. Older missing usage is not backfilled.
+calls. One call can exceed the remaining tokens. Task totals survive restarts. Older missing usage is not backfilled.
 Dollar limits apply to Claude only. The task record stores each runner call with its
 stage, model, usage, times, and error; the task view shows calls and tokens by stage.
 
@@ -599,64 +578,10 @@ storage:
 
 For a board, add a view of **Tasks** grouped by `Status`; Foreman creates no views.
 
-For a live read-back check, run `scripts/probe-notion.sh PAGE` on a disposable page
-shared with the integration. It reads the created task, its generated record, and
-its confirmed scope back from Notion. Use `scripts/probe-notion.sh --workflow PAGE`
-with an empty disposable page to drive queueing, two replies, and PR-link
-publication against live Notion using local stand-ins for GitHub and the agents.
-Both modes leave their test data on the disposable page.
-
-### Obsidian
-
-```yaml
-storage:
-  backend: obsidian
-  obsidian:
-    vault: ~/Documents/vault
-    folder: Foreman   # optional, the default
-```
-
-Tasks are notes in `<vault>/<folder>/Tasks/`, and knowledge is in
-`<vault>/<folder>/Repository Knowledge/<owner>/<repo>.md` (a leading or trailing dot in a name is written as `%2E`). Run `foreman storage check` to
-test it. Sync the vault to the host with whatever you already use.
-
-### Moving an existing workspace
-
-With a config that says `notion` or `obsidian`, an old database that still holds work is
-refused until you run `foreman storage move` on the machine that has it. Stop the
-dashboard and runners first. The move runs the check, copies every task, local issue,
-confirmed triage, and repository knowledge, reads everything back, and only then
-switches over. If anything differs it names the entries and stays on SQLite. Close
-other Foreman commands before the move. On retry, Foreman updates the earlier copies
-from SQLite and leaves the queue alone. Moving back to `sqlite` is not supported.
-
-### Working from the store
-
-- **Create** a page in Tasks (or a note in `Tasks/`). The next refresh gives it an
-  `L-` ID.
-- **Confirm scope** by filling `Confirmed triage` (Obsidian: a `## Confirmed triage`
-  section) and ticking `Scope confirmed`. In Obsidian, keep the hidden
-  `foreman:triage` line under the heading Foreman wrote. A note without it needs
-  exactly one such heading outside code blocks and HTML comments. Foreman leaves an
-  ambiguous note unread and says why in `workspace.log`. A Notion property holds at
-  most 200,000 characters; Foreman never cuts longer triage. It publishes the task
-  without it and says so in `workspace.log`.
-- **Queue** ticks start the task on the host at the next refresh, even with auto mode off.
-  The box clears when it starts. If it cannot start, it stays ticked and the Foreman
-  section says why. A task that has not started uses the `Repository` field, or the
-  links in its description and triage when the field is empty. A reset task has to be
-  started from the dashboard.
-- **Answer in Notion** by copying the code in brackets shown with the current
-  question into `Answer`, followed by a space and your reply. For example, if
-  `Question` reads `[0123456789ab] Which approach?`, enter `0123456789ab A`.
-  Foreman resumes the same run and leaves the last reply visible. Replace it
-  with the new question's code and reply when you answer again.
-- **Answer in Obsidian** by typing an option label or text into the `answer`
-  key. It resumes the same run and Foreman clears the field.
-- **Status, question, branch, and PR** update after every change on the host.
-
-Foreman writes only its own fields (Obsidian: `foreman_*` keys and the region between
-`<!-- foreman:begin -->` and `<!-- foreman:end -->`). Your other keys and text are kept.
+For a live read-back check, run `scripts/probe-notion.sh PAGE` on a disposable
+page shared with the integration. It reads a created task and its confirmed
+scope back from Notion. The local workflow smoke test is
+`scripts/e2e.sh simplified`.
 
 ## Storage and upgrading
 
@@ -709,8 +634,8 @@ automatic starts until both sources refresh successfully.
 
 ## Model policy
 
-The configured stage targets choose the providers and models for new tasks. Foreman
-uses the implementation target for code changes and self-review, the planning target
-for planning, and the adversarial-review target for the independent review. Each
-stage defaults to `reasoning_effort: medium` for Claude and Codex. A quota pause preserves the pending role and its provider. The resolved
-targets stay with the task across retries and config edits.
+The configured targets choose the providers and models. Foreman uses
+`models.planning` for triage, `models.implementation` for implementation and
+corrections, and `models.adversarial_review` for review. Each defaults to
+`reasoning_effort: medium`. The resolved implementation and review targets
+stay with the task across retries and config edits.

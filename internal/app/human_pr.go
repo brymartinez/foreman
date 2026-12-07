@@ -40,6 +40,19 @@ func (a App) refreshHumanPR(ctx context.Context, rec *task.Record) (*task.Record
 	if err != nil {
 		return rec, err
 	}
+	var feedback string
+	if pr.State == "merged" && rec.MergeLesson == nil {
+		if pr.MergedAt.IsZero() {
+			return rec, fmt.Errorf("PR #%d has no confirmed merge time", pr.Key.Number)
+		}
+		comments, err := a.feedbackBodies(ctx, rec)
+		switch {
+		case err != nil:
+			feedback = "Human PR feedback could not be read."
+		case len(comments) > 0:
+			feedback = comments[0]
+		}
+	}
 	var ci task.CIStatus
 	if pr.State == "open" {
 		ci, err = a.GitHub.CIStatus(ctx, pr.Key)
@@ -58,6 +71,9 @@ func (a App) refreshHumanPR(ctx context.Context, rec *task.Record) (*task.Record
 		switch pr.State {
 		case "merged":
 			if cur.Delegation.RunnerPID == 0 {
+				if cur.MergeLesson == nil {
+					cur.MergeLesson = summarizeMerge(cur, pr, feedback)
+				}
 				advance(cur, pr, ci, a.Now())
 			}
 		case "closed":

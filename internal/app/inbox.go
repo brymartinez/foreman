@@ -162,7 +162,9 @@ func (a App) inboxView(ctx context.Context, allRepos bool, source task.Source) (
 	if err := a.reap(ctx, recs, reapable(recs, dead, checked)); err != nil {
 		return InboxReport{}, err
 	}
-	a.startLearners(recs)
+	if a.MaxReviewRounds == 0 {
+		a.startLearners(recs)
+	}
 	items, truncated, sourceWarnings, available, err := a.discoverSources(ctx, source, allRepos)
 	if err != nil {
 		return InboxReport{}, err
@@ -393,7 +395,7 @@ func mergeObserved(cur, seen *task.Record) *task.Record {
 // does end a PR_CLOSED task: the branch stays unless its PR merged, so DONE loses no
 // work.
 func keepsState(r *task.Record) bool {
-	return r.Delegation != nil && (r.Delegation.RunnerPID != 0 || r.State == task.HandedOff)
+	return r.Delegation != nil && (r.Delegation.RunnerPID != 0 || r.ConfirmedPlan != nil || r.Delegation.HandoffPath != "")
 }
 
 // releaseDead clears the pid of a dead runner that reap left alone because the gate

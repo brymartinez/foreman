@@ -99,6 +99,9 @@ func ParseReview(raw []byte) (ReviewOutcome, error) {
 		}
 		switch f.Category {
 		case "writing_advice":
+			if _, priority := task.FindingPriority(f.Severity); priority {
+				return ReviewOutcome{}, errors.New("a P0-P4 finding must be a defect")
+			}
 			out.Advice = append(out.Advice, task.Advice{Summary: f.Summary, Detail: f.Detail})
 			continue
 		case "defect":

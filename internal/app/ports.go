@@ -82,8 +82,9 @@ type PullRequest struct {
 	Body  string
 	Title string
 	// ClosedAt and MergedAt are zero while the PR is open. A merged PR has both.
-	ClosedAt time.Time
-	MergedAt time.Time
+	CreatedAt time.Time
+	ClosedAt  time.Time
+	MergedAt  time.Time
 }
 
 const (

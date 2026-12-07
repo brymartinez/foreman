@@ -675,7 +675,20 @@ func (r *Record) Undelivered() []Decision {
 	return out
 }
 
+// MergeLesson is the exact evidence captured when refresh observes a verified
+// merge. Recorded tells refresh it has reached the repository knowledge log.
+type MergeLesson struct {
+	PR            int       `yaml:"pr"`
+	MergedAt      time.Time `yaml:"merged_at"`
+	ManualHandoff bool      `yaml:"manual_handoff,omitempty"`
+	WentWell      string    `yaml:"went_well"`
+	WentWrong     string    `yaml:"went_wrong"`
+	Feedback      string    `yaml:"feedback,omitempty"`
+	Recorded      bool      `yaml:"recorded,omitempty"`
+}
+
 type Record struct {
+	MergeLesson *MergeLesson
 	Key
 	Identifier     string
 	Kind           Kind

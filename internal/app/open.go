@@ -168,6 +168,15 @@ func (a App) checkOpenedPR(ctx context.Context, rec *task.Record, o agent.Outcom
 		return nil, err
 	}
 	d := rec.Delegation
+	if rec.ConfirmedPlan != nil {
+		head, err := a.Worktrees.Head(ctx, d.Worktree)
+		if err != nil {
+			return nil, fmt.Errorf("read the reviewed worktree after publication: %w", err)
+		}
+		if head != d.LocalHead {
+			return nil, errors.New("publication changed the reviewed worktree head")
+		}
+	}
 	switch {
 	case pr.HeadSHA != d.LocalHead:
 		err = fmt.Errorf("its head is %s, not the reviewed commit %s", short(pr.HeadSHA), short(d.LocalHead))

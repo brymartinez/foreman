@@ -349,3 +349,13 @@ func TestParseIssueImportAndExport(t *testing.T) {
 		t.Fatalf("export markdown = %+v, %v", got, err)
 	}
 }
+
+func TestLinkPRRestrictsURLToTaskRepository(t *testing.T) {
+	cmd, err := Parse([]string{"link-pr", "acme/web#local:L-0000002A", "https://github.com/acme/web/pull/42"})
+	if err != nil || cmd.Name != LinkPR || cmd.Source != task.Local || cmd.PR != 42 || cmd.ExternalID != "L-0000002A" {
+		t.Fatalf("link-pr = %+v, %v", cmd, err)
+	}
+	if _, err := Parse([]string{"link-pr", "acme/web#7", "https://github.com/acme/other/pull/42"}); err == nil {
+		t.Fatal("link-pr accepted another repository's PR")
+	}
+}

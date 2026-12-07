@@ -193,6 +193,13 @@ func run(argv []string) int {
 			fmt.Fprintf(log, "foreman: %v\n", err)
 			return 1
 		}
+	case cli.LinkPR:
+		key := task.Key{Repo: cmd.Repo, Number: cmd.Issue, Source: cmd.Source, ExternalID: cmd.ExternalID}
+		rec, err := a.LinkHandoffPR(ctx, key, cmd.PR)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Fprintf(os.Stdout, "Linked %s. The next dashboard refresh checks its merge.\n", rec.Delegation.PRURL)
 	case cli.Learn:
 		// Every learner shares learning.log, so each line names the task. A failure
 		// here is the log's alone: the task, its alerts, and its runner never see it.

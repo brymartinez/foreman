@@ -867,7 +867,7 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 		brief.Planning = true
 		fmt.Fprintf(log, "foreman: starting %s in %s to write the plan\n", adapter.Name(), d.Worktree)
 	} else {
-		if a.PRTemplate != nil {
+		if a.PRTemplate != nil && (rec.ConfirmedPlan == nil || !brief.Correction) {
 			brief.PRTemplate, err = a.PRTemplate(d.Worktree)
 			if err != nil {
 				return agent.Turn{}, err
@@ -1270,7 +1270,9 @@ func applyTurn(rec *task.Record, turn agent.Turn, pr *PullRequest, runErr error,
 		}
 		rec.Delegation.PR, rec.Delegation.PRURL, rec.Delegation.PRHead = pr.Key.Number, pr.URL, pr.HeadSHA
 		rec.Delegation.CheckpointNext = ""
-		rec.Validation = o.Validation
+		if rec.ConfirmedPlan == nil {
+			rec.Validation = o.Validation
+		}
 		rec.State = rec.ReviewStage()
 	case agent.Checkpoint, agent.ReviewReady:
 		// The step that follows enters its own stage before its turn.

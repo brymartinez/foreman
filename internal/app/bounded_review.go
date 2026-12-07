@@ -129,6 +129,16 @@ func (r *taskRun) publicationRevision() (step, error) {
 	if head == review.Head && base == review.BaseHead {
 		return stepOpenPR, nil
 	}
+	if head != review.Head {
+		candidate, err := a.Worktrees.ReviewHead(r.ctx, d.Worktree, d.Branch, d.CheckpointHead)
+		if err != nil {
+			return stepDone, fmt.Errorf("verify the changed candidate: %w", err)
+		}
+		if candidate != head {
+			return stepDone, fmt.Errorf("the worktree head changed while verifying the candidate")
+		}
+	}
+
 	rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
 		d := cur.Delegation
 		d.LocalHead = head

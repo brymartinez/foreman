@@ -76,6 +76,12 @@ func stopHandoff(rec *task.Record) string {
 	b.WriteString("1. Open the worktree and inspect its Git status and diff.\n" +
 		"2. Read the plan and decisions, then address the remaining findings.\n" +
 		"3. Check the repository's validation instructions and run the relevant checks.\n")
+	key := fmt.Sprintf("%s#%d", rec.Repo, rec.Number)
+	if rec.Source == task.Local {
+		key = fmt.Sprintf("%s#local:%s", rec.Repo, rec.ExternalID)
+	}
+	fmt.Fprintf(&b, "4. Open or update the PR. Link the original issue in its description. If the PR uses another branch, run `foreman link-pr %q <PR URL>` to attach it to the task.\n", key)
+
 	if rv := rec.LatestReview(); rv != nil && !rv.Accepted() {
 		fmt.Fprintf(&b, "\n## Open review findings\n\nRound %d by %s", rv.Round, rv.Reviewer)
 		if rv.Head != "" {

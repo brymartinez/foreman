@@ -26,7 +26,8 @@ const (
 	Run Name = "__run"
 	// Learn is the hidden verb the detached learner process executes. It takes the
 	// same task key as Run.
-	Learn Name = "__learn"
+	Learn  Name = "__learn"
+	LinkPR Name = "link-pr"
 	// KnowledgeExport and KnowledgeIngest move a repository's knowledge between
 	// machines.
 	KnowledgeExport Name = "knowledge export"
@@ -66,6 +67,7 @@ type Command struct {
 	Name       Name
 	Repo       task.Repo // set for __run and __learn, given as owner/repo#825
 	Issue      int
+	PR         int
 	ExternalID string
 	Auto       AutoMode
 	Mentions   MentionsMode
@@ -73,7 +75,7 @@ type Command struct {
 	// -s override: github, local, or config.SourceAll, and empty to use default_source.
 	Source task.Source
 	// File is the export's output path (empty for stdout) or the ingest's input.
-	File       string
+	File   string
 	Rebind bool
 	DryRun bool
 	// Decision, Learning, Text, and Reason are a knowledge decision's inputs.
@@ -90,6 +92,8 @@ const Usage = `foreman: delegate GitHub issues and local issues to Claude Code o
 Usage:
   foreman [launch overrides]  Open the dashboard: inbox, delegated work, and logs
   foreman -c                  Edit the configuration file
+  foreman link-pr owner/repo#N PULL_REQUEST_URL
+                              Link a manual handoff to an open or merged PR
   foreman knowledge export owner/repo [-o FILE]
                               Write the repository's learned knowledge to FILE or stdout
   foreman knowledge ingest FILE [--repo owner/repo [--rebind]] [--dry-run]
@@ -183,22 +187,24 @@ func Parse(argv []string) (Command, error) {
 		}
 		return Command{Name: Version}, nil
 	case string(Run), string(Learn):
-		verb := Name(name)
-		if len(rest) == 1 {
-			repoPart, id, found := strings.Cut(rest[0], "#local:")
-			if found {
-				repo, err := task.ParseRepo(repoPart)
-				if err != nil || !localIssueID.MatchString(id) {
-					return Command{}, usagef("%s needs owner/repo#local:ID", name)
-				}
-				return Command{Name: verb, Repo: repo, Source: task.Local, ExternalID: id}, nil
-			}
+		return parseTaskCommand(Name(name), rest)
+	case string(LinkPR):
+		if len(rest) != 2 {
+			return Command{}, usagef("link-pr needs one task and a GitHub pull request URL")
 		}
-		repo, n, err := issueArg(name, rest)
-		if err == nil && repo == "" {
-			err = usagef("%s needs owner/repo#N", name)
+		cmd, err := parseTaskCommand(LinkPR, rest[:1])
+		if err != nil {
+			return Command{}, err
 		}
-		return Command{Name: verb, Repo: repo, Issue: n}, err
+		id, ok := strings.CutPrefix(rest[1], "https://github.com/"+string(cmd.Repo)+"/pull/")
+		if !ok {
+			return Command{}, usagef("link-pr needs a pull request URL from %s", cmd.Repo)
+		}
+		cmd.PR, err = strconv.Atoi(id)
+		if err != nil || cmd.PR <= 0 {
+			return Command{}, usagef("link-pr needs a valid pull request number")
+		}
+		return cmd, nil
 	case "knowledge":
 		return parseKnowledge(rest)
 	case "storage":
@@ -212,6 +218,24 @@ func Parse(argv []string) (Command, error) {
 		return parseExport(rest)
 	}
 	return parseFlags(argv)
+}
+
+func parseTaskCommand(verb Name, rest []string) (Command, error) {
+	if len(rest) == 1 {
+		repoPart, id, found := strings.Cut(rest[0], "#local:")
+		if found {
+			repo, err := task.ParseRepo(repoPart)
+			if err != nil || !localIssueID.MatchString(id) {
+				return Command{}, usagef("%s needs owner/repo#local:ID", verb)
+			}
+			return Command{Name: verb, Repo: repo, Source: task.Local, ExternalID: id}, nil
+		}
+	}
+	repo, n, err := issueArg(string(verb), rest)
+	if err == nil && repo == "" {
+		err = usagef("%s needs owner/repo#N", verb)
+	}
+	return Command{Name: verb, Repo: repo, Issue: n}, err
 }
 
 // parseKnowledge reads `knowledge export REPO [-o FILE]` and `knowledge ingest FILE`
