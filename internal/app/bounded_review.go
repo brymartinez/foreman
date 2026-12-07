@@ -130,20 +130,20 @@ func (r *taskRun) publicationRevision() (step, error) {
 		return stepOpenPR, nil
 	}
 	if head != review.Head {
-		candidate, err := a.Worktrees.ReviewHead(r.ctx, d.Worktree, d.Branch, d.CheckpointHead)
-		if err != nil {
-			return stepDone, fmt.Errorf("verify the changed candidate: %w", err)
-		}
-		if candidate != head {
-			return stepDone, fmt.Errorf("the worktree head changed while verifying the candidate")
+		if err := r.verifyCandidateHead(head); err != nil {
+			return stepDone, err
 		}
 	}
 
+	needsValidation := head != review.Head || staleBaseline(r.rec, head, base)
 	rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
 		d := cur.Delegation
 		d.LocalHead = head
 		d.Action = &task.Action{Kind: task.AdversarialAction, Head: head}
 		cur.State = task.AdversarialReviewing
+		if needsValidation {
+			requireCandidateValidation(cur, head, base)
+		}
 		if d.ReviewBudget.Used >= d.ReviewBudget.Limit {
 			askReviewBudget(cur, "The reviewed commit or its base moved before publication.", a.Now())
 		}
@@ -155,7 +155,35 @@ func (r *taskRun) publicationRevision() (step, error) {
 	if rec.State == task.NeedsDecision {
 		return stepDone, nil
 	}
+	if needsValidation {
+		return stepFinalCheck, nil
+	}
 	return stepReview, nil
+}
+
+// verifyCandidateHead checks that a manually changed revision still belongs to
+// this task's clean branch and has not moved again while being checked.
+func (r *taskRun) verifyCandidateHead(head string) error {
+	d := r.rec.Delegation
+	candidate, err := r.a.Worktrees.ReviewHead(r.ctx, d.Worktree, d.Branch, d.CheckpointHead)
+	if err != nil {
+		return fmt.Errorf("verify the changed candidate: %w", err)
+	}
+	if candidate != head {
+		return fmt.Errorf("the worktree head changed while verifying the candidate")
+	}
+	return nil
+}
+
+func staleBaseline(rec *task.Record, head, base string) bool {
+	return rec.FullResult.BaselineFor(head) && rec.FullResult.Baseline.BaseRevision != base
+}
+
+func requireCandidateValidation(rec *task.Record, head, base string) {
+	rec.Delegation.Action = &task.Action{Kind: task.FinalCheckAction, Head: head, BaseHead: base}
+	rec.FullResult = nil
+	rec.Validation = nil
+	rec.State = task.Implementing
 }
 
 // priorityNotes keeps lower-priority findings visible on the PR opened after a

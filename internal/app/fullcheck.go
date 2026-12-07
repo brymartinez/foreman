@@ -171,6 +171,9 @@ func holdForFinalCheck(rec *task.Record) {
 // the change off without another review. A turn that commits a fix sends the new head
 // through review again.
 func (r *taskRun) finalCheck() (step, error) {
+	if r.rec.ConfirmedPlan != nil {
+		return r.validateCandidate()
+	}
 	a, d := r.a, r.rec.Delegation
 	head, _ := r.rec.CurrentChange()
 	if r.rec.ConfirmedPlan == nil && r.rec.LocalReview() && r.rec.FullResult.BaselineFor(head) && a.currentBaseline(r.ctx, r.rec) {
@@ -259,4 +262,73 @@ func fullSuiteResume(rec *task.Record, req turnRequest, resume string) string {
 		return resume + agent.FirstRunMessage
 	}
 	return resume + agent.FullSuiteMessage
+}
+
+// validateCandidate runs only the repository checks relevant to the pinned
+// commit. It never lets a check carry old validation onto a replacement head.
+func (r *taskRun) validateCandidate() (step, error) {
+	a := r.a
+	d := r.rec.Delegation
+	head, err := a.Worktrees.Head(r.ctx, d.Worktree)
+	if err != nil || head == "" {
+		return r.failCandidateValidation("pin candidate validation head", err)
+	}
+	base, err := a.baselineBase(r.ctx, r.rec)
+	if err != nil || base == "" {
+		return r.failCandidateValidation("pin candidate validation base", err)
+	}
+	if head != d.LocalHead {
+		if err := r.verifyCandidateHead(head); err != nil {
+			return r.failCandidateValidation("pin updated candidate", err)
+		}
+		rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+			cur.Delegation.LocalHead = head
+			requireCandidateValidation(cur, head, base)
+		}))
+		if err != nil {
+			return stepDone, err
+		}
+		r.rec = rec
+	}
+	if err := r.enter(task.Implementing); err != nil {
+		return stepDone, err
+	}
+	check := agent.FinalCheck{Head: head, BaseHead: base, Local: true}
+	res := a.runTurn(r.ctx, r.rec, turnRequest{finalCheck: &check}, a.verifiedPR(r.log), r.log)
+	rec, err := a.finishTurn(r.ctx, r.final, r.rec.Key, "validating the candidate", res, func(cur *task.Record) {
+		applyTurnResult(cur, res, a.Now())
+		if res.err != nil || res.turn.Outcome.Status != agent.ReviewReady {
+			return
+		}
+		review := cur.LatestCompeting()
+		if cur.OpenPending() && review.BaseHead == base {
+			cur.Delegation.Action = &task.Action{Kind: task.PublishAction, Head: head}
+			cur.State = task.OpeningPR
+			return
+		}
+		cur.Delegation.Action = &task.Action{Kind: task.AdversarialAction, Head: head}
+		cur.State = task.AdversarialReviewing
+	}, r.log)
+	if err != nil {
+		return stepDone, err
+	}
+	r.rec = rec
+	switch rec.State {
+	case task.OpeningPR:
+		return stepOpenPR, nil
+	case task.AdversarialReviewing:
+		return stepReview, nil
+	}
+	return stepDone, nil
+}
+
+func (r *taskRun) failCandidateValidation(summary string, err error) (step, error) {
+	if err != nil {
+		summary += ": " + err.Error()
+	}
+	rec, saveErr := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+		failTask(cur, task.FailureValidation, summary, r.a.Now())
+	}))
+	r.rec = rec
+	return stepDone, saveErr
 }

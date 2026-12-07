@@ -39,6 +39,10 @@ func (r *taskRun) openPR() (step, error) {
 		}
 		if base != f.Baseline.BaseRevision {
 			rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+				if cur.ConfirmedPlan != nil {
+					requireCandidateValidation(cur, cur.Delegation.LocalHead, base)
+					return
+				}
 				cur.FullResult.Baseline = nil
 				cur.FullResult.Reason = "the base moved after baseline validation was approved"
 				cur.Delegation.FinalChecks = 0

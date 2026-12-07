@@ -745,8 +745,10 @@ the same commit. The commit message records why it changed.
   verifies the reported candidate and base revisions before accepting a
   `baseline_failure` and discloses it on the PR. Other failed checks prevent
   publication.
-- **Check evidence applies to its revision.** A new candidate must report the
-  relevant checks. Opening verifies the current candidate and its base.
+- **Check evidence applies to its revision.** A moved candidate must report
+  new relevant checks before another review. A base-only move keeps passing
+  checks for the same candidate and invalidates a baseline exception tied to
+  the older base. Opening verifies the current candidate and its base.
 
 ### Agent briefs
 

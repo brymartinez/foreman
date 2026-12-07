@@ -143,6 +143,9 @@ func (a App) checkReviewReady(ctx context.Context, rec *task.Record, req turnReq
 	if err != nil {
 		return turnResult{turn: turn, err: fmt.Errorf("verify the change for review: %w", err)}
 	}
+	if req.finalCheck != nil && req.finalCheck.BaseHead != "" && head != req.finalCheck.Head {
+		return turnResult{turn: turn, err: fmt.Errorf("validation covered %s, expected candidate %s", short(head), short(req.finalCheck.Head))}
+	}
 	if head == d.CheckpointHead && d.LocalHead == "" && d.Checkpoints == 0 {
 		base, err := a.Worktrees.ReviewBase(ctx, d.Worktree, d.BaseRef)
 		if err != nil {

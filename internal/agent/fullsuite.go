@@ -57,6 +57,7 @@ func MissingFullCheckMessage(status Status, head, reason string) string {
 
 // FinalCheck is a change whose full-suite result does not cover it at handoff.
 type FinalCheck struct {
+	BaseHead string // set when revalidating a confirmed candidate
 	Head     string
 	Reason   string   // why the stored result does not cover Head
 	Revision string   // the commit of the last full run, if any
@@ -97,4 +98,14 @@ func short(sha string) string {
 		return sha[:7]
 	}
 	return sha
+}
+
+// CandidateValidationMessage asks for new check evidence on the exact candidate
+// after the approved revision or an applicable baseline exception changed.
+func CandidateValidationMessage(c FinalCheck, plan string) string {
+	var s strings.Builder
+	fmt.Fprintf(&s, "## Validate the current candidate\n\nRun the relevant checks for candidate %s against base %s. Verify that HEAD is the candidate. Keep the worktree and branch at that commit. Do not edit tracked files, switch the branch, commit, push, or open a PR.\n\n%s\n\n", c.Head, c.BaseHead, plan)
+	verificationSection(&s, true)
+	s.WriteString("End with review_ready if validation passes or a baseline failure was reproduced. Report the checks this turn ran and provide a PR title and description for this candidate. Return failed for new or inconclusive failures, or blocked with a question if you need a decision.\n")
+	return s.String()
 }

@@ -163,3 +163,93 @@ func TestInvalidReviewAndUnprovenValidationDoNotSpendRoundsOrPublish(t *testing.
 		})
 	}
 }
+
+func TestMovedHeadRequiresCandidateValidationBeforeAnotherReview(t *testing.T) {
+	f := newFixture()
+	key := confirmedReviewTask(t, &f, 3)
+	ctx := context.Background()
+	f.wt.head = "commit1"
+	f.wt.checkpointHeads = []string{"commit1", "commit2", "commit2"}
+	first := reviewReadyTurn("implementer", proposedBody)
+	moved := reviewReadyTurn("implementer", proposedBody)
+	moved.Outcome.Validation[0].Passed = false
+	f.claude.turns = []agent.Turn{first, moved}
+	f.codex.onReview = func() {
+		if len(f.codex.reviewed) == 1 {
+			f.wt.head = "commit2"
+			return
+		}
+		rec := f.store.recs[key]
+		if len(rec.Validation) != 1 || rec.Validation[0].Command != "go test ./retry" || !rec.Validation[0].Passed {
+			t.Errorf("second review started before the moved head had a new passing check: %v", rec.Validation)
+		}
+	}
+	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.store.recs[key]
+	if rec.State != task.Failed || rec.Delegation.LocalHead != "commit2" || rec.Delegation.Action == nil || rec.Delegation.Action.Kind != task.FinalCheckAction ||
+		len(rec.Validation) != 0 || rec.Delegation.ReviewBudget.Used != 1 || openTurns(f) != 0 {
+		t.Fatalf("moved head reused validation or spent a round: state=%s delegation=%+v checks=%v", rec.State, rec.Delegation, rec.Validation)
+	}
+	if len(f.claude.resumed) != 1 || !strings.Contains(f.claude.resumed[0], "candidate commit2 against base basehead") ||
+		strings.Contains(f.claude.resumed[0], "Run the repository's full supported suite") {
+		t.Fatalf("candidate validation prompt = %v", f.claude.resumed)
+	}
+	f.wt.head = "commit3"
+	if _, err := f.app.Start(ctx, StartRequest{Key: key, Repo: key.Repo}); err != nil {
+		t.Fatal(err)
+	}
+	f.wt.checkpointHeads = []string{"commit3", "commit3"}
+	moved.Outcome.Validation = []task.Check{{Command: "go test ./retry", Passed: true}}
+	f.claude.turns = []agent.Turn{moved, prTurn("implementer")}
+	opensPR(t, f, "commit3", proposedTitle, proposedBody, 2)
+	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec = f.store.recs[key]
+	if rec.State != task.WaitingForCI || rec.Delegation.PRHead != "commit3" || openTurns(f) != 1 {
+		t.Fatalf("verified moved revision was not published: state=%s delegation=%+v", rec.State, rec.Delegation)
+	}
+}
+
+func TestBaseMoveRechecksAnApplicableBaselineException(t *testing.T) {
+	f := newFixture()
+	key := confirmedReviewTask(t, &f, 3)
+	f.wt.head = "commit1"
+	f.wt.checkpointHeads = []string{"commit1", "commit1"}
+	first := reviewReadyTurn("implementer", proposedBody)
+	first.Outcome.Validation[0].Passed = false
+	first.Outcome.FullSuite = &agent.FullSuite{Status: agent.FullSuiteBaselineFailure, Revision: "commit1", BaseRevision: "basehead", Explanation: "go test ./... fails on both revisions"}
+	f.claude.turns = []agent.Turn{first, reviewReadyTurn("implementer", proposedBody), prTurn("implementer")}
+	f.codex.onReview = func() {
+		if len(f.codex.reviewed) == 1 {
+			f.wt.remoteHeads["main"] = "new-base"
+			f.wt.reviewBase = "new-base"
+		}
+	}
+	opensPR(t, f, "commit1", proposedTitle, proposedBody, 2)
+	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.store.recs[key]
+	if rec.State != task.WaitingForCI || rec.FullResult != nil || len(f.claude.resumed) < 2 ||
+		!strings.Contains(f.claude.resumed[0], "candidate commit1 against base new-base") ||
+		rec.Delegation.ReviewBudget != (task.ReviewBudget{Limit: 3, Used: 2}) {
+		t.Fatalf("baseline refresh: state=%s reviews=%+v turns=%v", rec.State, rec.Delegation.ReviewBudget, f.claude.resumed)
+	}
+}
+
+func TestClaimedLegacyLaunchHandsOffWithoutStartingAPlanner(t *testing.T) {
+	f := newFixture()
+	key := started(t, f, startReq(t))
+	f.app.MaxReviewRounds = 3
+	f.store.recs[key].Delegation.RunnerLog = filepath.Join(t.TempDir(), "issue.log")
+	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.store.recs[key]
+	if rec.State != task.HandedOff || rec.Delegation.HandoffPath == "" || f.claude.starts != 0 || len(f.codex.reviewed) != 0 {
+		t.Fatalf("legacy launch entered an agent turn: state=%s delegation=%+v", rec.State, rec.Delegation)
+	}
+}

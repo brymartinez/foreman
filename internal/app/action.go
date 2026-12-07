@@ -26,6 +26,9 @@ func sameAction(pending *task.Action, next task.Action) bool {
 	case task.SelfReviewRole, task.AdversarialRole:
 		return pending.BaseHead == next.BaseHead && pending.Head == next.Head && pending.FromHead == next.FromHead
 	}
+	if next.Kind == task.FinalCheckAction && next.BaseHead != "" {
+		return pending.Head == next.Head && pending.BaseHead == next.BaseHead
+	}
 	return !next.IsCorrection() || pending.ReviewRound == next.ReviewRound
 }
 

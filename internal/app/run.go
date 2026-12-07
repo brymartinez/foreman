@@ -59,6 +59,18 @@ func (a App) RunTask(ctx context.Context, key task.Key, pid int, token string, l
 		}
 		fmt.Fprintf(log, "foreman: runner %d finished: %s%s\n", pid, last.State, summary)
 	}()
+	if a.MaxReviewRounds > 0 && rec.ConfirmedPlan == nil {
+		_, err := a.update(final, key, existing(func(cur *task.Record) {
+			stamp := cur.Delegation.StartedAt
+			if stamp.IsZero() {
+				stamp = a.Now()
+			}
+			if err := a.saveManualHandoff(cur, stamp, a.Now()); err != nil {
+				failTask(cur, task.FailurePlanSources, err.Error(), a.Now())
+			}
+		}))
+		return err
+	}
 	if stop := pendingStopDecision(rec); stop != nil {
 		path, err := a.writeStopHandoff(rec, *stop)
 		if err != nil {
@@ -759,6 +771,14 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 	if req.finalCheck != nil {
 		action.Kind = task.FinalCheckAction
 		in.Purpose = "final_check"
+		if check := req.finalCheck; rec.ConfirmedPlan != nil && check.BaseHead != "" {
+			action.Head, action.BaseHead = check.Head, check.BaseHead
+			in.Prompt = agent.CandidateValidationMessage(*check, rec.ConfirmedPlan.Brief())
+			if decs := rec.Undelivered(); len(decs) > 0 {
+				in.Prompt += "\n" + agent.ResumeMessage(decs, nil, false, true)
+			}
+			return a.callRole(ctx, rec, adapter, in, action)
+		}
 	} else if !planning && findings != nil && merge == nil && !d.ConflictPending {
 		action.Kind, action.ReviewRound = task.FixSelfAction, findings.Round
 		if findings.Kind == task.CompetingReview {
