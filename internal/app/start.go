@@ -676,7 +676,7 @@ func (a App) startableBy(rec *task.Record, owner string) error {
 		}
 		return nil
 	case task.Paused:
-		return fmt.Errorf("%s is paused for provider quota; refresh to resume when it is due", ref)
+		return fmt.Errorf("%s is paused for provider quota; press t on the task to retry now", ref)
 	case task.NeedsDecision:
 		return fmt.Errorf("%s is waiting for your decision; answer it from the dashboard's delegated work", ref)
 	case task.Reviewed:

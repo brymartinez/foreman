@@ -721,8 +721,10 @@ the same commit. The commit message records why it changed.
   rejection to an error with the provider and reset time when available. The runner
   saves `PAUSED` with the prior stage and retry time and keeps the pending action,
   role session, and worktree. The inbox and status gates resume due tasks using a
-  launch claim and a concurrency slot. Foreman waits 30 minutes when the reset time
-  is missing, unrecognized, or in the past.
+  launch claim and a concurrency slot. A manual retry uses the same launch path
+  and skips the wait for the saved retry time. If the provider still rejects the
+  call, the runner records a new pause. Foreman waits 30 minutes when the reset
+  time is missing, unrecognized, or in the past.
 - **Dollar budgets cap Claude only.** Codex reports no cost and its tokens arrive only
   when a turn ends, so foreman records Codex tokens and never invents a price. The
   Codex log states that the per-call dollar setting is unsupported. Each headless implementation or review call

@@ -484,6 +484,13 @@ func (m *Model) browse(k Key) Action {
 		return m.openIntake()
 	case k.Kind == KeyRune && k.Rune == 'c':
 		return m.startCancel()
+	case k.Kind == KeyRune && k.Rune == 't' && m.Focus == TaskPane:
+		rec := m.Selected()
+		if rec != nil && rec.State == task.Paused && !m.starting[rec.Key] {
+			m.Message = fmt.Sprintf("Retrying %s…", recordRef(rec))
+			m.starting = mark(m.starting, rec.Key)
+			return Action{Kind: ActionResume, Resume: rec.Key}
+		}
 	case k.Kind == KeyRune && k.Rune == 'x':
 		return m.startReset()
 	case k.Kind == KeyEnter:

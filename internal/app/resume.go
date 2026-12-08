@@ -7,14 +7,15 @@ import (
 	"github.com/brymartinez/foreman/internal/task"
 )
 
-// Resume continues a REVIEWED task so its agent answers the comments on its pull
-// request. Unlike Start it rebuilds nothing: the branch, worktree, PR, and session all
-// stay, because answering a comment is the same run going on. The runner picks
-// the comments up from the task file.
+// Resume retries a quota-paused task or answers PR feedback on a reviewed task.
+// It keeps the branch, worktree, and agent session.
 func (a App) Resume(ctx context.Context, key task.Key) (*task.Record, error) {
 	rec, err := a.Store.Get(ctx, key)
 	if err != nil {
 		return nil, err
+	}
+	if rec != nil && rec.State == task.Paused {
+		return a.retryQuota(ctx, rec, true)
 	}
 	if err := a.resumable(key, rec); err != nil {
 		return nil, err

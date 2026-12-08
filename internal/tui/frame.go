@@ -369,7 +369,7 @@ func taskPane(m Model, width, body int) pane {
 		}
 		q := pendingQuestion(rec)
 		if rec.State == task.Paused && rec.LastOutcome != nil && rec.LastOutcome.QuotaPause != nil {
-			q = "retry after " + rec.LastOutcome.QuotaPause.RetryAt.Local().Format("Jan 2, 15:04 MST")
+			q = "t retry now · auto " + rec.LastOutcome.QuotaPause.RetryAt.Local().Format("Jan 2, 15:04 MST")
 		}
 		if len(rows) > 2 {
 			left := body - len(lines)
@@ -587,6 +587,7 @@ var helpKeys = []helpKey{
 	{"p", "open the PR history of merged and closed PRs; esc returns", "p PR history"},
 	{"ctrl-f/ctrl-b", "PR history: move a full page", "ctrl-f/b page"},
 	{"a", "turn auto mode on or off, kept for the next launch", "a auto"},
+	{"t", "retry the selected quota-paused task now", "t retry"},
 	{"r", "refresh selected issue sources", "r refresh"},
 	{"?", "show this help", "? help"},
 	{"q, ctrl-c", "quit; ctrl-c again stops a command that does not finish", "q quit"},

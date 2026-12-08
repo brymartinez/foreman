@@ -741,6 +741,18 @@ func TestEnterOnReviewedResumesInsteadOfAsking(t *testing.T) {
 	}
 }
 
+func TestRetryKeyResumesSelectedPausedTaskOnce(t *testing.T) {
+	key := task.Key{Repo: "a/b", Number: 7}
+	m := Model{Focus: TaskPane, Tasks: []*task.Record{{Key: key, State: task.Paused}}}
+	retry := Key{Kind: KeyRune, Rune: 't'}
+	if got := m.Key(retry); got.Kind != ActionResume || got.Resume != key {
+		t.Fatalf("action = %+v", got)
+	}
+	if got := m.Key(retry); got.Kind != ActionNone {
+		t.Fatalf("duplicate retry = %+v", got)
+	}
+}
+
 func TestEnterOnAnUndelegatedIssueStillAsksForAnAgent(t *testing.T) {
 	m := Model{Width: 100, Height: 30, Inbox: []app.InboxEntry{
 		{Item: app.InboxItem{Key: task.Key{Repo: "a/b", Number: 8}, Kind: task.Issue, Title: "New"}},

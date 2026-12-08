@@ -80,6 +80,31 @@ func TestAdversarialQuotaPausesReviewWithoutWaivingIt(t *testing.T) {
 	}
 }
 
+func TestManualQuotaRetryBeforeResetKeepsPendingAction(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	key := started(t, f, startReq(t))
+	postedPlan(f, f.store.recs[key])
+	f.claude.turn = prTurn("s1")
+	f.claude.err = &agent.QuotaError{Agent: task.Claude, ResetAt: now.Add(time.Hour)}
+	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	paused := f.store.recs[key]
+	actionID := paused.Delegation.Action.ID
+	spawned := len(f.runners.spawned)
+
+	f.app.ReplyToPRFeedback = false
+	rec, err := f.app.Resume(ctx, key)
+	if err != nil {
+		t.Fatalf("manual quota retry before reset: %v", err)
+	}
+	if rec.State != task.Implementing || len(f.runners.spawned) != spawned+1 ||
+		rec.Delegation.Action.ID != actionID || rec.Delegation.Implementer.ID != "s1" {
+		t.Fatalf("state=%s launches=%d action=%+v implementer=%+v", rec.State, len(f.runners.spawned), rec.Delegation.Action, rec.Delegation.Implementer)
+	}
+}
+
 func TestConflictRepairPausesWithItsAttemptStillPending(t *testing.T) {
 	f := newFixture()
 	key := repairing(t, f)
