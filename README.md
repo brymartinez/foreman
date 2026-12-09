@@ -372,8 +372,8 @@ decisions, and outstanding findings. The answer also appears in the PR descripti
 When Claude or Codex reports that its usage limit is exhausted, Foreman saves the
 task as `PAUSED` with its pending action, session, and worktree. The dashboard or
 `foreman status` retries it on the next refresh after the reported reset time.
-If the reset time is missing, unrecognized, or already past, Foreman waits 30
 To retry sooner, select the paused task in Delegated Work and press `t`.
+If the reset time is missing, unrecognized, or already past, Foreman waits 30
 minutes before trying again. A paused task frees its concurrency slot and needs a
 free slot to resume. The task resumes with the same provider and model.
 
