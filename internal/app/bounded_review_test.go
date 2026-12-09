@@ -22,7 +22,7 @@ func confirmedReviewTask(t *testing.T, f *fixture, rounds int) task.Key {
 	f.app.Models = legacyModelPolicy(task.Claude, nil)
 	key := task.Key{Repo: "testorg/example", Number: 825}
 	plan := task.ConfirmedPlan{Text: "Change the retry client.", Acceptance: "Retry only 5xx."}
-	if _, err := f.app.ConfirmPlan(context.Background(), key, task.DescriptionFingerprint(f.gh.issue.Body), plan); err != nil {
+	if _, err := f.app.ConfirmPlan(context.Background(), key, task.DescriptionFingerprint(f.gh.issue.Body), plan, ""); err != nil {
 		t.Fatal(err)
 	}
 	f.wt.remoteHeads = map[string]string{"main": "basehead"}

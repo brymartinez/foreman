@@ -4,7 +4,7 @@ Foreman displays and selects issues as it does today. The triage agent interview
 
 ## Triage owns the plan
 
-Keep the existing issue list, filters, selection, and interactive triage entry point. Give the triage agent the selected issue. The agent reads the issue description and asks questions in rounds until the remaining choices would no longer change the work. It shows the maintainer the plan. On confirmation, Foreman saves the plan with the issue identity and description revision and starts the implementation runner. Refresh and retry must reuse the same task and avoid starting a second runner.
+Keep the existing issue list, filters, selection, and interactive triage entry point. For a new task, confirm the branch in the dashboard before opening triage. Give the triage agent the selected issue. The agent reads the issue description and asks questions in rounds until the remaining choices would no longer change the work. It shows the maintainer the plan. On confirmation, Foreman saves the plan with the issue identity and description revision and starts the implementation runner on the selected branch. Refresh and retry must reuse the same task and avoid starting a second runner.
 
 The plan contains the decisions that affect implementation, ordered steps, and the behavior to verify. Use the task record to keep the interview answers. Foreman gives the implementer the plan and the worktree details. Remove the separate planner call and requirements document. If an issue edit changes the scope before implementation, return it to triage for confirmation.
 

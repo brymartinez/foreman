@@ -4,12 +4,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/brymartinez/foreman/internal/task"
 )
 
-// TriageIssue reads the selected issue before the interactive interview.
+// IssueForPlanning reads the selected issue and its existing GitHub triage decisions.
+func (a App) IssueForPlanning(ctx context.Context, key task.Key) (Issue, string, error) {
+	issue, err := a.TriageIssue(ctx, key)
+	if err != nil || key.Source == task.Local || !slices.Contains(issue.Labels, "triaged") {
+		return issue, "", err
+	}
+	decisions, err := a.trackerTriageDecisions(ctx, key)
+	return issue, decisions, err
+}
+
+// TriageIssue reads the selected issue and checks that it is open.
 func (a App) TriageIssue(ctx context.Context, key task.Key) (Issue, error) {
 	issue, err := a.issue(ctx, key)
 	if err == nil && issue.State != "open" {
@@ -20,9 +31,12 @@ func (a App) TriageIssue(ctx context.Context, key task.Key) (Issue, error) {
 
 // ConfirmPlan saves the confirmed plan before starting the task. If starting
 // fails, the dashboard can retry it with the saved plan.
-func (a App) ConfirmPlan(ctx context.Context, key task.Key, fingerprint string, plan task.ConfirmedPlan) (*task.Record, error) {
+func (a App) ConfirmPlan(ctx context.Context, key task.Key, fingerprint string, plan task.ConfirmedPlan, branch string) (*task.Record, error) {
 	if key.Repo == "" || strings.TrimSpace(plan.Text) == "" || strings.TrimSpace(plan.Acceptance) == "" {
 		return nil, errors.New("confirmation needs a repository, an implementation plan, and acceptance criteria")
+	}
+	if branch != "" && !task.ValidBranchName(branch) {
+		return nil, fmt.Errorf("invalid branch name %q", branch)
 	}
 	issue, err := a.TriageIssue(ctx, key)
 	if err != nil {
@@ -32,6 +46,7 @@ func (a App) ConfirmPlan(ctx context.Context, key task.Key, fingerprint string, 
 		return nil, errors.New("the issue description changed during triage; confirm the plan against the new description")
 	}
 	plan.Fingerprint = fingerprint
+	plan.BranchName = branch
 	var retry bool
 	rec, err := a.update(ctx, key, func(cur *task.Record) (*task.Record, error) {
 		if cur == nil {

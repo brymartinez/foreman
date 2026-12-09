@@ -782,6 +782,7 @@ func (d PlanDoc) Title() string {
 // ConfirmedPlan is the single local artifact approved during interactive triage.
 type ConfirmedPlan struct {
 	Fingerprint string `yaml:"description_fingerprint" json:"-"`
+	BranchName  string `yaml:"branch_name,omitempty" json:"-"`
 	Text        string `yaml:"text" json:"plan"`
 	Acceptance  string `yaml:"acceptance" json:"acceptance"`
 	Decisions   string `yaml:"decisions,omitempty" json:"decisions"`

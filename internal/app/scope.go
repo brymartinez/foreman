@@ -31,9 +31,23 @@ func (a App) readScope(ctx context.Context, key task.Key) (confirmedScope, error
 	if !slices.Contains(issue.Labels, "triaged") {
 		return confirmedScope{}, fmt.Errorf("%s no longer has the triaged label; restore it before restarting", issueLabel(key, issue.Identifier))
 	}
+	text, err := a.trackerTriageDecisions(ctx, key)
+	if err != nil {
+		return confirmedScope{}, err
+	}
+	if text == "" {
+		if strings.TrimSpace(issue.Body) == "" || issue.URL == "" {
+			return confirmedScope{}, fmt.Errorf("%s has no readable confirmed scope in triage comments or description", issueLabel(key, issue.Identifier))
+		}
+		text = fmt.Sprintf("Source: %s\n%s", issue.URL, strings.TrimSpace(issue.Body))
+	}
+	return confirmedScope{text: text, digest: task.Digest(text)}, nil
+}
+
+func (a App) trackerTriageDecisions(ctx context.Context, key task.Key) (string, error) {
 	comments, err := a.issueComments(ctx, key)
 	if err != nil {
-		return confirmedScope{}, fmt.Errorf("reading triage comments: %w", err)
+		return "", fmt.Errorf("reading triage comments: %w", err)
 	}
 	var parts []string
 	for _, c := range comments {
@@ -44,18 +58,11 @@ func (a App) readScope(ctx context.Context, key task.Key) (confirmedScope, error
 		}
 		_, decision, hasDecision := strings.Cut(body, "\n")
 		if !hasDecision || strings.TrimSpace(decision) == "" || c.URL == "" {
-			return confirmedScope{}, fmt.Errorf("triage comment %s has no readable decision or source URL", c.ID)
+			return "", fmt.Errorf("triage comment %s has no readable decision or source URL", c.ID)
 		}
 		parts = append(parts, fmt.Sprintf("Source: %s\n%s", c.URL, body))
 	}
-	if len(parts) == 0 {
-		if strings.TrimSpace(issue.Body) == "" || issue.URL == "" {
-			return confirmedScope{}, fmt.Errorf("%s has no readable confirmed scope in triage comments or description", issueLabel(key, issue.Identifier))
-		}
-		parts = append(parts, fmt.Sprintf("Source: %s\n%s", issue.URL, strings.TrimSpace(issue.Body)))
-	}
-	text := strings.Join(parts, "\n\n")
-	return confirmedScope{text: text, digest: task.Digest(text)}, nil
+	return strings.Join(parts, "\n\n"), nil
 }
 
 func planDigest(texts map[task.PlanDoc]string) string {

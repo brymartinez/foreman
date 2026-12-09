@@ -30,9 +30,13 @@ func (m *Model) SetAuto(a Auto) {
 	}
 }
 
-// awaitingTriage reports whether the issue still needs an interview.
+// awaitingTriage reports whether the issue still needs a planning session.
 func awaitingTriage(e app.InboxEntry) bool {
 	return (autoCandidate(e) || e.LocalTriage && e.Item.Kind == task.Issue && e.Item.State == "open") && !triaged(e)
+}
+
+func hasTrackerTriage(e app.InboxEntry) bool {
+	return e.Item.Key.Source != task.Local && slices.Contains(e.Item.Labels, "triaged")
 }
 
 // autoCandidate is an open issue assigned to the developer that foreman has

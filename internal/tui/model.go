@@ -72,7 +72,8 @@ const (
 
 // TriageRequest asks for a session to triage an existing issue.
 type TriageRequest struct {
-	Key task.Key
+	Key        task.Key
+	BranchName string
 	// Title names the issue in the session's first message.
 	Title string
 }
@@ -177,6 +178,8 @@ type Model struct {
 	// RouteOn means routing.yaml is in use: auto mode routes each new issue, and
 	// the agent choice offers routing for an issue never delegated.
 	RouteOn bool
+
+	pendingTriage *TriageRequest // the interview to open after the branch choice
 
 	pending      app.StartRequest // the delegation being collected
 	pendingLocal bool
@@ -393,6 +396,7 @@ func (m *Model) Key(k Key) Action {
 	case ResolvingRepository:
 		if k.Kind == KeyEscape {
 			m.Mode = Browsing
+			m.pendingTriage = nil
 		}
 		return Action{}
 	case TypingRepository:
@@ -405,6 +409,7 @@ func (m *Model) Key(k Key) Action {
 		if k.Kind == KeyEscape {
 			delete(m.starting, requestKey(m.pending))
 			m.Mode, m.Input = Browsing, ""
+			m.pendingTriage = nil
 		}
 		return Action{}
 	case TypingBranch:
@@ -637,7 +642,11 @@ func (m *Model) enter() Action {
 			return Action{}
 		}
 		if e.LocalTriage && !e.Triaged {
-			m.Message = "Awaiting triage. Press f to triage it here, then refresh."
+			if hasTrackerTriage(*e) {
+				m.Message = "Awaiting plan. Press f to plan using the existing triage decisions."
+			} else {
+				m.Message = "Awaiting triage. Press f to triage it here, then refresh."
+			}
 			return Action{}
 		}
 		return m.continueStart()
@@ -657,13 +666,12 @@ func (m *Model) enter() Action {
 	return Action{}
 }
 
-// triageSelected starts an interactive triage session for the selected open issue
-// that is marked Awaiting triage. Anything else says why it cannot.
+// triageSelected starts a planning session for an open issue that needs one.
 func (m *Model) triageSelected() Action {
 	e := m.selectedEntry()
 	switch {
 	case m.Focus != InboxPane || e == nil:
-		m.Message = "Select an open issue in INBOX that is awaiting triage, then press f. Shift+F opens local issue intake."
+		m.Message = "Select an open issue in INBOX awaiting triage or a plan, then press f. Shift+F opens local issue intake."
 	case e.Item.Kind != task.Issue || e.Item.State != "open" || (e.Delegated && e.State != task.Failed):
 		m.Message = "f triages an open issue that has not been delegated."
 	case e.TriageError != "":
@@ -672,17 +680,27 @@ func (m *Model) triageSelected() Action {
 		m.Message = "This issue is already triaged. Enter delegates it."
 	default:
 		m.Message = ""
-		return Action{Kind: ActionTriage, Triage: TriageRequest{Key: e.Item.Key, Title: e.Item.Title}}
+		req := TriageRequest{Key: e.Item.Key, Title: e.Item.Title}
+		if e.Delegated {
+			return Action{Kind: ActionTriage, Triage: req}
+		}
+		m.pendingTriage = &req
+		m.pending = app.StartRequest{Key: req.Key, Repo: req.Key.Repo, Issue: req.Key.Number}
+		m.pendingNew = true
+		return m.continueStart()
 	}
 	return Action{}
 }
 
-// continueStart resolves the repository before choosing an implementation agent.
+// continueStart resolves the repository before preparing triage or choosing an agent.
 func (m *Model) continueStart() Action {
 	if m.pending.Key.Source == task.Local && m.pending.Key.Repo == "" {
 		m.Mode, m.Input = ResolvingRepository, ""
 		m.proposalSeq++
 		return Action{Kind: ActionRepository, Start: m.pending, ProposalSeq: m.proposalSeq}
+	}
+	if m.pendingTriage != nil {
+		return m.prepareBranch(m.pending)
 	}
 	m.Mode, m.Input = ChoosingAgent, ""
 	return Action{}
@@ -892,6 +910,7 @@ func (m *Model) typeBranch(k Key) Action {
 	case KeyEscape:
 		delete(m.starting, requestKey(m.pending))
 		m.Mode, m.Input = Browsing, ""
+		m.pendingTriage = nil
 		m.BranchCursor = 0
 		m.BranchReason, m.BranchUncertain, m.BranchTop = "", false, 0
 	case KeyUp:
@@ -935,6 +954,13 @@ func (m *Model) typeBranch(k Key) Action {
 		m.Mode, m.Input, m.manualTask = Browsing, "", false
 		m.BranchCursor = 0
 		m.BranchReason, m.BranchUncertain, m.BranchTop = "", false, 0
+		if m.pendingTriage != nil {
+			triage := *m.pendingTriage
+			triage.Key, triage.BranchName = requestKey(req), name
+			m.pendingTriage = nil
+			delete(m.starting, triage.Key)
+			return Action{Kind: ActionTriage, Triage: triage}
+		}
 		return m.startPending(req)
 	}
 	return Action{}

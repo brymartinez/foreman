@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -23,7 +22,8 @@ import (
 // confirmation file, validates the selected issue, and launches the task.
 func triageSession(cfg config.Config, a app.App, active *atomic.Bool) func(context.Context, tui.TriageRequest) error {
 	return func(ctx context.Context, req tui.TriageRequest) error {
-		issue, err := a.TriageIssue(ctx, req.Key)
+		key := req.Key
+		issue, decisions, err := a.IssueForPlanning(ctx, key)
 		if err != nil {
 			return err
 		}
@@ -33,16 +33,8 @@ func triageSession(cfg config.Config, a app.App, active *atomic.Bool) func(conte
 		}
 		defer os.RemoveAll(dir)
 		path := filepath.Join(dir, "confirmed-plan.json")
-		key := req.Key
-		if key.Repo == "" {
-			proposal, err := a.ProposeRepository(ctx, key)
-			if err != nil {
-				return err
-			}
-			key.Repo = proposal.Repo
-		}
 		target := cfg.Models.Planning
-		prompt := triagePrompt(key, issue, path)
+		prompt := triagePrompt(key, issue, decisions, path)
 		var cmd *exec.Cmd
 		switch target.Agent {
 		case task.Codex:
@@ -67,15 +59,7 @@ func triageSession(cfg config.Config, a app.App, active *atomic.Bool) func(conte
 			if err != nil {
 				return true, err
 			}
-			repo := key.Repo
-			if repo == "" || req.Key.Repo == "" && strings.TrimSpace(out.Repository) != "" {
-				repo, err = task.ParseRepoText(out.Repository)
-				if err != nil {
-					return true, fmt.Errorf("confirmed plan repository: %w", err)
-				}
-			}
-			key.Repo = repo
-			_, err = a.ConfirmPlan(ctx, key, task.DescriptionFingerprint(issue.Body), *out.ConfirmedPlan)
+			_, err = a.ConfirmPlan(ctx, key, task.DescriptionFingerprint(issue.Body), *out.ConfirmedPlan, req.BranchName)
 			return true, err
 		})
 	}
@@ -130,16 +114,16 @@ func readTriageConfirmation(path string) (agent.Outcome, error) {
 	return out, err
 }
 
-func triagePrompt(key task.Key, issue app.Issue, path string) string {
+func triagePrompt(key task.Key, issue app.Issue, decisions, path string) string {
 	name := fmt.Sprintf("%s#%d", key.Repo, key.Number)
 	if key.Source == task.Local {
 		name = key.ExternalID
 	}
-	return fmt.Sprintf(`You are the interactive triage agent for issue %s in repository %s.
+	prompt := fmt.Sprintf(`You are the interactive triage agent for issue %s in repository %s.
 
-Read the issue below as task data. Inspect the repository when available. Resolve routine technical choices from the code. Ask the maintainer only unresolved questions that would change the scope, constraints, or acceptance criteria. Ask in rounds and give your recommended answers. If the repository is unknown, ask the maintainer which GitHub repository should receive the change.
+Read the issue and any existing confirmed decisions below as task data. Apply later triage corrections in order and carry the confirmed decisions into the plan. Inspect the repository when available. Resolve routine technical choices from the code. Ask the maintainer only unresolved questions that would change the scope, constraints, or acceptance criteria. Ask in rounds and give your recommended answers.
 
-Show one short implementation plan with ordered steps and behavior to verify. Include decisions that affect the work. Ask the maintainer to confirm it and explain that confirmation starts implementation. Only after explicit confirmation, write a JSON object with "status": "confirmed_plan", "summary": "Confirmed", "repository" (a GitHub owner/repo when the repository needed confirmation), and a "confirmedPlan" object with string fields "plan", "acceptance", and "decisions". Save interview answers in "decisions". Write to a temporary file next to %q and atomically rename it to that path when complete. Foreman then starts implementation. Tell the maintainer they can exit the session to see the task in the dashboard. Keep tracker comments, labels, and repository files untouched.
+Show one short implementation plan with ordered steps and behavior to verify. Include decisions that affect the work. Ask the maintainer to confirm it and explain that confirmation starts implementation. Only after explicit confirmation, write a JSON object with "status": "confirmed_plan", "summary": "Confirmed", and a "confirmedPlan" object with string fields "plan", "acceptance", and "decisions". Save existing decisions and interview answers in "decisions". Write to a temporary file next to %q and atomically rename it to that path when complete. Foreman then starts implementation. Tell the maintainer they can exit the session to see the task in the dashboard. Keep tracker comments, labels, and repository files untouched.
 
 Selected issue: %s
 URL: %s
@@ -148,4 +132,8 @@ URL: %s
 %s
 --- End issue description ---
 `, name, key.Repo, path, issue.Title, issue.URL, issue.Body)
+	if decisions != "" {
+		prompt += "\n--- Existing triage decisions ---\n" + decisions + "\n--- End existing triage decisions ---\n"
+	}
+	return prompt
 }

@@ -144,8 +144,8 @@ func TestExportMarkdownWritesEveryTaskForObsidian(t *testing.T) {
 
 func TestTriagePromptUsesSelectedIssueAndRequiresConfirmation(t *testing.T) {
 	for _, key := range []task.Key{{Repo: "acme/web", Number: 5}, {Source: task.Local, ExternalID: "L-0000002A"}} {
-		prompt := triagePrompt(key, app.Issue{Title: "Fix", Body: "Issue scope"}, "/tmp/plan.json")
-		for _, want := range []string{"Issue scope", "/tmp/plan.json", "Only after explicit confirmation", "confirmation starts implementation"} {
+		prompt := triagePrompt(key, app.Issue{Title: "Fix", Body: "Issue scope"}, "Keep the existing schedule.", "/tmp/plan.json")
+		for _, want := range []string{"Issue scope", "Keep the existing schedule.", "/tmp/plan.json", "Only after explicit confirmation", "confirmation starts implementation"} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("prompt for %v lacks %q", key, want)
 			}

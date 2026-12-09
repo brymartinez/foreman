@@ -1723,7 +1723,7 @@ scenario_notion_live() {
 
 triage_42() {
 	assign 42
-	dash -- refreshed 'pick=acme/widgets#42' 'keys=f' 'wait=Triage session ended'
+	dash -- refreshed 'pick=acme/widgets#42' 'keys=f' confirm-branch 'wait=Triage session ended'
 }
 
 scenario_simplified() {

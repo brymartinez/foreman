@@ -300,11 +300,15 @@ confirmed triage decisions before delegation.
 
 ## Triage and planning
 
-Select an issue marked **Awaiting triage** and press `f`. The interactive
-triage agent reads that issue, asks you the questions that affect the work,
-and proposes one short implementation plan with acceptance criteria. Confirm
-it to save the plan and start the implementation runner. Exit the session to
-return to the dashboard. Use `s` on the task to see its plan.
+Select an issue marked **Awaiting triage** or **Awaiting plan** and press `f`.
+For a new task, review the proposed branch name, edit it if needed, and press
+Enter to open the triage session. If a local issue has no repository, choose
+the repository first. A task you triage again keeps its existing branch.
+The agent reads the issue and any existing GitHub triage decisions and corrections
+on a GitHub issue labeled `triaged`. It asks about open decisions that affect
+the work and proposes a short implementation plan with acceptance criteria.
+Confirm the plan to save it and start the implementation runner. Exit the
+session to return to the dashboard. Use `s` on the task to see its plan.
 
 A changed issue description before implementation requires a new confirmation.
 A legacy triage label or decisions-only record does not count as a plan.

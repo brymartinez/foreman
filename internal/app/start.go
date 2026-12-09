@@ -205,6 +205,9 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 		branch = prior.HeadRefName
 	} else {
 		branch = req.BranchName
+		if branch == "" && confirmed {
+			branch = existing.ConfirmedPlan.BranchName
+		}
 		if branch == "" {
 			proposal := proposeBranch(req.BranchType, key, issue)
 			if proposal.Uncertain {

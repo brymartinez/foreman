@@ -47,6 +47,7 @@ implementation plan. The runner's implementer and review turns are headless.
 
 ```
 Dashboard triage or saved plan
+  ├─ for new tasks, confirm the repository and branch in the dashboard
   ├─ read the selected issue and verify the confirmed description revision
   ├─ save the confirmed plan and read the managed repository's default branch
   ├─ ensure the worktree and record the launch claim
@@ -115,8 +116,8 @@ foreman [-a|--auto|--no-auto] [-s github|local|all] [--mentions|--no-mentions]
                          R -> switch the open log between cleaned and raw lines
                          u, pgup, ctrl-u past the oldest loaded line -> read an
                            older chunk of the log file; g -> read back to its start
-                         f on an open inbox issue marked Awaiting triage -> hand the
-                           terminal to an interactive triage session for that
+                         f on an open inbox issue awaiting triage or a plan -> confirm
+                           the branch for a new task, then hand the terminal to a session for that
                            GitHub or local issue (Claude or Codex, per models.planning).
                            The dashboard leaves raw mode and the alternate screen, takes the session's
                            stdin back from its key reader, ignores SIGINT meant for the
@@ -696,8 +697,10 @@ the same commit. The commit message records why it changed.
   or uncertain session pauses the role with progress preserved. Other provider
   errors stop the turn.
 - **The triage agent writes the plan.** It interviews the maintainer about the
-  selected issue and saves the confirmed plan, acceptance criteria, and answers
-  in the task record. The issue description fingerprint guards the first turn.
+  selected issue and uses existing triage decision and correction comments on
+  GitHub issues labeled `triaged`. Foreman saves the confirmed plan, acceptance criteria,
+  decisions, and chosen branch in the task record. The issue description fingerprint
+  guards the first turn.
   Foreman uses the existing launch claim to start once confirmation is saved.
   The implementer receives the confirmed plan. A material scope change returns
   a blocking question to the maintainer.
@@ -826,8 +829,9 @@ the same commit. The commit message records why it changed.
 - **Every new run requires a confirmed plan.** The selected issue supplies its
   source-qualified key and description. Triage confirmation saves one local
   plan and launches the task. Auto mode still operates on the same inbox and
-  consumes ready plans through the same issue reservation. A legacy triage
-  label or decisions-only record remains visible and needs a plan before start.
+  consumes ready plans through the same issue reservation. The inbox shows a GitHub
+  issue labeled `triaged` as awaiting a plan until it has a current confirmation.
+  A decisions-only record still needs a plan before start.
   Local tasks keep their stable issue IDs and GitHub tasks their issue numbers.
 - **Runner issue source.** A runner reads the issue through the source stored on
   the task. A local task still opens its PR on GitHub; the implementation prompt
@@ -902,6 +906,8 @@ the same commit. The commit message records why it changed.
   pins the cursor to the task, so a new delegation cannot move it mid-answer.
 - **Manual branch proposals use a focused prompt.** The model keeps the complete
   rationale, uncertainty, scroll position, and rune-index branch cursor separately.
+  New tasks started through triage use the same prompt before the interview.
+  Confirming the plan starts implementation on the selected branch.
   The frame wraps the rationale across the available columns and shows its line range
   above a fixed branch field and action hint. Up/Down and PageUp/PageDown scroll the
   rationale. Left/Right, Home/End, Backspace/Delete, and typed runes edit the name at

@@ -49,6 +49,9 @@ func (a App) ProposeBranch(ctx context.Context, req StartRequest) (BranchProposa
 		return BranchProposal{}, err
 	}
 	p := proposeBranch(req.BranchType, key, issue)
+	if rec != nil && rec.ConfirmedPlan != nil && !rec.ConfirmedPlan.Stale && rec.ConfirmedPlan.BranchName != "" {
+		p = BranchProposal{Name: rec.ConfirmedPlan.BranchName, Reason: "branch chosen during triage"}
+	}
 	if !p.Uncertain {
 		if taken := priorBranch(prior, p.Name); taken != nil {
 			p.Uncertain, p.Reason = true, taken.Error()
