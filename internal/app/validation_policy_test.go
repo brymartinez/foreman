@@ -62,11 +62,11 @@ func TestPinnedCandidateUsesTaskValidationPolicy(t *testing.T) {
 		f := newFixture()
 		f.app.FullSuiteGate = fullSuite
 		key := confirmedReviewTask(t, &f, 3)
-		f.wt.checkpointHeads = []string{"commit1"}
+		f.wt.checkpointHeads = []string{"commit1", "commit1"}
 		f.claude.turn = reviewReadyTurn("implementer", proposedBody)
 		if fullSuite {
-			f.claude.turn.Outcome.Validation = []task.Check{{Command: "scripts/e2e.sh", Passed: true, Scope: task.FullCheck}}
-			f.claude.turn.Outcome.FullSuite = fullRun("commit1")
+			full := withFullRun(reviewReadyTurn("implementer", proposedBody), fullRun("commit1"))
+			f.claude.turns = []agent.Turn{f.claude.turn, full}
 		}
 		rec := f.store.recs[key]
 		req := turnRequest{finalCheck: &agent.FinalCheck{Head: "commit1", BaseHead: "basehead", Local: true}}
@@ -81,5 +81,27 @@ func TestPinnedCandidateUsesTaskValidationPolicy(t *testing.T) {
 		if got := strings.Contains(prompt, agent.ChangedTestsMessage); got == fullSuite {
 			t.Fatalf("changed-tests prompt present = %t, full suite = %t", got, fullSuite)
 		}
+		if fullSuite {
+			if len(f.claude.resumed) != 1 || !strings.Contains(f.claude.resumed[0], "Keep HEAD at that commit") ||
+				strings.Contains(f.claude.resumed[0], "Commit any code fixes") {
+				t.Fatalf("retry must retain pinned validation: %v", f.claude.resumed)
+			}
+		}
+	}
+}
+
+func TestFocusedBaselineCannotSatisfyFullSuite(t *testing.T) {
+	f := newFixture()
+	f.app.FullSuiteGate = true
+	key := confirmedReviewTask(t, &f, 3)
+	f.wt.checkpointHeads = []string{"commit1", "commit1"}
+	f.claude.turn = baselineTurn("commit1", "basehead")
+	f.claude.turn.Outcome.Validation[1].Scope = task.FocusedCheck
+
+	rec := f.store.recs[key]
+	res := f.app.runTurn(context.Background(), rec, turnRequest{}, f.app.verifiedPR(io.Discard), io.Discard)
+	if res.err == nil || !strings.Contains(res.err.Error(), "the baseline report has no full-suite check") ||
+		len(f.claude.resumed) != 1 || res.full.AllowsHandoff("commit1") {
+		t.Fatalf("focused baseline was accepted: result=%+v retry=%v", res, f.claude.resumed)
 	}
 }

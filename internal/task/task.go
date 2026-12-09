@@ -404,9 +404,10 @@ func (d *Delegation) LastConflict() ConflictAttempt {
 
 // Check is one validation command the implementation agent ran, as it reported it.
 type Check struct {
-	Command string     `json:"command" yaml:"command"`
-	Passed  bool       `json:"passed" yaml:"passed"`
-	Scope   CheckScope `json:"scope" yaml:"scope,omitempty"`
+	Command          string     `json:"command" yaml:"command"`
+	Passed           bool       `json:"passed" yaml:"passed"`
+	Scope            CheckScope `json:"scope" yaml:"scope,omitempty"`
+	BaselineEvidence string     `json:"baselineEvidence" yaml:"baseline_evidence,omitempty"`
 }
 
 // CheckScope tells a focused check from one in the repository's full supported suite.
@@ -458,9 +459,22 @@ func (f *FullResult) BaselineFor(head string) bool {
 	return f != nil && f.Baseline != nil && head != "" && f.Head == head
 }
 
-// AllowsHandoff accepts passing validation or a maintainer-approved baseline failure.
+// HasFullCheck reports whether the result includes a check from the full suite.
+func (f *FullResult) HasFullCheck() bool {
+	if f == nil {
+		return false
+	}
+	for _, check := range f.Checks {
+		if check.Scope == FullCheck {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowsHandoff accepts full-suite coverage or an approved exception with a full check.
 func (f *FullResult) AllowsHandoff(head string) bool {
-	return f.Covers(head) || f.BaselineFor(head) && f.Baseline.Approved
+	return f.Covers(head) || f.BaselineFor(head) && f.Baseline.Approved && f.HasFullCheck()
 }
 
 // Covers reports whether the result lets head be handed off: a verified run of head,

@@ -773,7 +773,7 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 		in.Purpose = "final_check"
 		if check := req.finalCheck; rec.ConfirmedPlan != nil && check.BaseHead != "" {
 			action.Head, action.BaseHead = check.Head, check.BaseHead
-			in.Prompt = agent.CandidateValidationMessage(*check, rec.ConfirmedPlan.Brief())
+			in.Prompt = agent.CandidateValidationMessage(*check, rec.ConfirmedPlan.Brief()) + req.baselineMessage
 			if decs := rec.Undelivered(); len(decs) > 0 {
 				in.Prompt += "\n" + agent.ResumeMessage(decs, nil, false, true)
 			}
@@ -842,7 +842,7 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 				resume += "\n" + agent.KnowledgeIntro + guidance
 			}
 		}
-		in.Prompt = resume
+		in.Prompt = resume + req.baselineMessage
 		return a.callRole(ctx, rec, adapter, in, action)
 	}
 	brief, err := a.brief(ctx, rec, log)
@@ -898,7 +898,7 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 	if brief.ReviewLimitReached {
 		brief.Knowledge = a.repoKnowledge(rec, Issue{Title: brief.Title, Body: brief.PlanText}, log)
 	}
-	in.Prompt = agent.ImplementationPrompt(brief)
+	in.Prompt = agent.ImplementationPrompt(brief) + req.baselineMessage
 	if planning {
 		if d.LocalDocuments && d.PlanRevision != "" {
 			in.Prompt += "\n## Implementation plan revision requested\n\n" + d.PlanRevision + "\n"

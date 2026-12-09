@@ -35,7 +35,14 @@ func (a App) currentBaseline(ctx context.Context, rec *task.Record) bool {
 }
 
 func baselineDecisionContext(f *task.FullResult) string {
-	return baselineDisclosure(f) + "\n\n" + f.Baseline.Evidence
+	var context strings.Builder
+	context.WriteString(baselineDisclosure(f) + "\n\n" + f.Baseline.Evidence)
+	for _, check := range f.Checks {
+		if !check.Passed && check.BaselineEvidence != "" {
+			fmt.Fprintf(&context, "\n\n%s\n%s", check.Command, check.BaselineEvidence)
+		}
+	}
+	return context.String()
 }
 
 func baselineDisclosure(f *task.FullResult) string {

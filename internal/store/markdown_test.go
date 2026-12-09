@@ -853,7 +853,10 @@ func TestOldReviewPhaseMarksStillLoad(t *testing.T) {
 func TestStoreRoundTripsTheFullResultAndCheckScopes(t *testing.T) {
 	s := Markdown{Dir: t.TempDir()}
 	want := delegated()
-	want.Validation = []task.Check{{Command: "go test ./internal/app", Passed: true, Scope: task.FocusedCheck}, {Command: "go test ./...", Passed: true, Scope: task.FullCheck}}
+	want.Validation = []task.Check{
+		{Command: "go test ./internal/app", Passed: true, Scope: task.FocusedCheck},
+		{Command: "go test ./...", Scope: task.FullCheck, BaselineEvidence: "The same timeout appears in candidate.log and base.log."},
+	}
 	want.FullResult = &task.FullResult{
 		Head: "c0ffee2", Revision: "c0ffee1", Checks: []task.Check{{Command: "go test ./...", Passed: true, Scope: task.FullCheck}},
 		DocOnly: []task.DocOnlyPath{{Path: "docs/guide.md", Evidence: "no test or build reads docs/"}},

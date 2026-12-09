@@ -58,7 +58,8 @@
         "required": [
           "command",
           "passed",
-          "scope"
+          "scope",
+          "baselineEvidence"
         ],
         "properties": {
           "command": {
@@ -73,6 +74,10 @@
               "focused",
               "full"
             ]
+          },
+          "baselineEvidence": {
+            "type": ["string", "null"],
+            "description": "For a reproduced baseline failure, the matching failure on both commits and where to find each run's output. Null otherwise."
           }
         }
       }

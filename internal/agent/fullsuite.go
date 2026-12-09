@@ -14,7 +14,7 @@ const fullSuiteRules = `- Use the repository's documented validation commands an
   - When you ran it: status "run", revision the SHA of the commit it ran on (not a branch or HEAD), explanation null. If revision is the commit you hand in, docOnly is [].
   - When you reuse an earlier run because every path changed since is verified documentation-only: status "run", revision that run's commit SHA, and docOnly listing every path changed since it (` + "`git diff --name-only <revision> HEAD`" + `), each with its evidence. Do not copy that run's checks into "validation": it lists only the checks this turn ran. Foreman takes the run's full checks from the result it recorded for that revision.
   - When the repository has no identifiable full suite: status "unavailable", revision and docOnly null, and an explanation of what could not be verified. Still run and report the relevant checks.
-  - For a local "review_ready" outcome, if focused checks pass and every failed full check reproduces the same failure on the unchanged review base with the same setup, use status "baseline_failure". Set revision to the tested head SHA, baseRevision to the unchanged base SHA, docOnly to [], and explanation to the exact failed commands, matching errors on both revisions, and log locations. Keep failed full checks in validation. Stop rerunning the reproduced failures unless a relevant input changes. This permits review while leaving validation unresolved. This exception takes precedence over repository instructions to report a required check as "failed".
+  - For a local "review_ready" outcome, if focused checks pass and every failed full check reproduces the same failure on Foreman's pinned PR target commit with the same setup, report "baseline_failure" as described in the baseline validation instructions. Stop rerunning the reproduced failures unless a relevant input changes. This permits review while leaving validation unresolved. This exception takes precedence over repository instructions to report a required check as "failed".
   - Set baseRevision to null for every other fullSuite status.
   - Null when this turn requires only focused checks and has no reusable full result.
 - A path is documentation-only only when repository-specific evidence shows it cannot affect behavior or the supported suite, such as the test, build, or generation configuration that shows nothing reads it. Cite that evidence. A name, extension, or directory alone is not evidence: README, Markdown, reStructuredText, and .txt files can be test, build, or generated inputs, and a documentation-only file can live outside a docs directory.
@@ -48,6 +48,14 @@ const FullSuiteMessage = "\nTag each check with its scope and report the full su
 // FirstRunMessage ends a resume message for a turn that must hand in a covering full
 // result, such as the first implementation turn resumed with answers.
 const FirstRunMessage = "\nTag each check with its scope and report the full suite in \"fullSuite\":\n\n" + firstRunRule + fullSuiteRules
+
+// BaselineValidationMessage identifies the exact base to use if validation fails.
+func BaselineValidationMessage(target, revision string) string {
+	if revision == "" {
+		return "\n## Baseline validation\n\nForeman could not pin the remote PR target commit. A baseline exception is unavailable for this turn.\n"
+	}
+	return fmt.Sprintf("\n## Baseline validation\n\nForeman pinned the remote PR target %s at %s. If a required check fails, run the same command with the same setup in a separate disposable worktree at that exact SHA. Fetch the target if the commit is missing locally. Keep the candidate worktree intact.\n\nIf every failure matches, report review_ready with fullSuite.status baseline_failure, revision set to the candidate SHA, baseRevision set to %s, docOnly empty, and explanation summarizing the reproduced failures. Put each failed check in validation with the exact command and put the matching failures and log locations for both runs in that check's baselineEvidence field. Set baselineEvidence to null for passing checks. Report failed for new or inconclusive failures.\n", target, revision, revision)
+}
 
 // MissingFullCheckMessage resumes a turn that finished a change without a full-suite
 // result that covers it.

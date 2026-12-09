@@ -25,7 +25,9 @@ type turnRequest struct {
 	openBodyFile string
 	// finalCheck is set for the turn that supplies the full-suite result a cleanly
 	// reviewed change needs before handoff.
-	finalCheck *agent.FinalCheck
+	finalCheck      *agent.FinalCheck
+	pinnedBase      string
+	baselineMessage string
 }
 
 // turnResult is a finished implementer turn. pr is the verified PR when the turn
@@ -36,6 +38,7 @@ type turnResult struct {
 	checkpointHead string
 	localHead      string           // the verified commit of a review_ready turn
 	full           *task.FullResult // the turn's verified full-suite report, if it sent one
+	repairBaseline bool
 	err            error
 }
 
@@ -62,6 +65,21 @@ func (a App) runTurn(ctx context.Context, rec *task.Record, req turnRequest, che
 	if err := a.checkAccount(ctx, rec); err != nil {
 		return turnResult{err: err}
 	}
+	d := rec.Delegation
+	if d.BeforePR() && !a.needsPlan(rec) && !req.forcePlan && req.openBodyFile == "" &&
+		(rec.ConfirmedPlan != nil || d.FullSuiteGate) {
+		if req.finalCheck != nil && req.finalCheck.BaseHead != "" {
+			req.pinnedBase = req.finalCheck.BaseHead
+		} else {
+			base, err := a.baselineBase(ctx, rec)
+			if err == nil {
+				req.pinnedBase = base
+			} else {
+				fmt.Fprintf(log, "foreman: could not pin %s for baseline validation: %v\n", d.BaseRef, err)
+			}
+		}
+		req.baselineMessage = agent.BaselineValidationMessage(d.BaseRef, req.pinnedBase)
+	}
 	turn, err := a.implement(ctx, rec, req, log)
 	turn, err = a.repairFailedCheckpoint(ctx, rec, req, turn, err, log)
 	if err != nil {
@@ -82,6 +100,12 @@ func (a App) runTurn(ctx context.Context, rec *task.Record, req turnRequest, che
 		return turnResult{turn: turn, checkpointHead: head}
 	}
 	res := a.requireFullCheck(ctx, rec, req, a.checkChange(ctx, rec, req, turn, check, log), check, log)
+	if res.repairBaseline {
+		res = a.repairBaselineReport(ctx, rec, req, res, check, log)
+		if res.err == nil && d.FullSuiteGate && needsFullResult(rec, req) && res.fullCheckGap() != "" {
+			res.err = fmt.Errorf("baseline report for %s has no full-suite check", short(res.head()))
+		}
+	}
 	if res.err == nil {
 		res.err = validateReviewAssessment(rec, res)
 	}
@@ -213,7 +237,7 @@ func (a App) repairFailedCheckpoint(ctx context.Context, rec *task.Record, req t
 		fmt.Fprintf(log, "foreman: checkpoint validation failed; resuming %s session %s for repair (%d/%d)\n", adapter.Name(), turn.Session.ID, attempt+1, maxCheckpointValidationRepairs)
 		in := agent.StartInput{
 			Worktree: rec.Delegation.Worktree,
-			Prompt:   "Your checkpoint reported failed validation: " + strings.Join(failed.Failed, ", ") + ". Fix the underlying problem, rerun the failed checks, and continue the implementation. Report a checkpoint only when every validation check passes. If you cannot repair it, report why with status failed.",
+			Prompt:   "Your checkpoint reported failed validation: " + strings.Join(failed.Failed, ", ") + ". Fix the underlying problem, rerun the failed checks, and continue the implementation. Report a checkpoint only when every validation check passes. If you cannot repair it, report why with status failed." + req.baselineMessage,
 			Stage:    task.StageImplement, Step: agent.StepImplement,
 			Log: log, MaxBudgetUSD: a.ImplementerBudgetUSD, Profile: rec.Delegation.Profile,
 		}
@@ -243,7 +267,7 @@ func (a App) requireFullCheck(ctx context.Context, rec *task.Record, req turnReq
 		return res
 	}
 	if rec.ConfirmedPlan != nil && !rec.Delegation.FullSuiteGate {
-		return a.checkConfirmedValidation(ctx, rec, res)
+		return a.checkConfirmedValidation(ctx, rec, req, res)
 	}
 	if !rec.Delegation.FullSuiteGate {
 		for _, c := range res.turn.Outcome.Validation {
@@ -254,14 +278,11 @@ func (a App) requireFullCheck(ctx context.Context, rec *task.Record, req turnReq
 		}
 		return res
 	}
-	res = a.checkFullReport(ctx, rec, res)
-	if res.err != nil || res.full.BaselineFor(res.head()) {
+	res = a.checkFullReport(ctx, rec, req, res)
+	if res.err != nil || !needsFullResult(rec, req) || res.fullCheckGap() == "" {
 		return res
 	}
-	if !needsFullResult(rec, req) || res.full.Covers(res.head()) {
-		return res
-	}
-	reason := res.full.Gap(res.head())
+	reason := res.fullCheckGap()
 	d := rec.Delegation
 	adapter := a.Agents[d.Implementer.Agent]
 	if adapter == nil || res.turn.Session.ID == "" {
@@ -273,8 +294,12 @@ func (a App) requireFullCheck(ctx context.Context, rec *task.Record, req turnReq
 		return res
 	}
 	fmt.Fprintf(log, "foreman: %s returned %s without a covering full-suite result (%s); resuming session %s for it\n", adapter.Name(), status, reason, res.turn.Session.ID)
+	prompt := agent.MissingFullCheckMessage(status, res.head(), reason)
+	if req.finalCheck != nil && req.finalCheck.BaseHead != "" {
+		prompt = fmt.Sprintf("Your outcome for pinned candidate %s is missing full-suite coverage: %s. Keep HEAD at that commit. Do not edit tracked files, commit, push, or open a PR. Return the same outcome with the full-suite result.", res.head(), reason) + agent.FullCandidateChecksMessage
+	}
 	in := agent.StartInput{
-		Worktree: d.Worktree, Prompt: agent.MissingFullCheckMessage(status, res.head(), reason),
+		Worktree: d.Worktree, Prompt: prompt + req.baselineMessage,
 		Stage: task.StageImplement, Step: agent.StepImplement,
 		Log: log, MaxBudgetUSD: a.ImplementerBudgetUSD, Profile: d.Profile,
 	}
@@ -300,24 +325,34 @@ func (a App) requireFullCheck(ctx context.Context, rec *task.Record, req turnReq
 	if res.err != nil {
 		return res
 	}
-	res = a.checkFullReport(ctx, rec, res)
-	if res.err != nil || res.full.BaselineFor(res.head()) {
+	res = a.checkFullReport(ctx, rec, req, res)
+	if res.err != nil {
 		return res
 	}
-	if !res.full.Covers(res.head()) {
-		res.err = fmt.Errorf("the implementer returned %s for %s without a full-suite result that covers it, after one request for it: %s", status, short(res.head()), res.full.Gap(res.head()))
+	if gap := res.fullCheckGap(); gap != "" {
+		res.err = fmt.Errorf("the implementer returned %s for %s without a full-suite result that covers it, after one request for it: %s", status, short(res.head()), gap)
 	}
 	return res
 }
 
+func (r turnResult) fullCheckGap() string {
+	if r.full.BaselineFor(r.head()) {
+		if r.full.HasFullCheck() {
+			return ""
+		}
+		return "the baseline report has no full-suite check"
+	}
+	return r.full.Gap(r.head())
+}
+
 // checkConfirmedValidation lets the implementer choose relevant repository checks.
-func (a App) checkConfirmedValidation(ctx context.Context, rec *task.Record, res turnResult) turnResult {
+func (a App) checkConfirmedValidation(ctx context.Context, rec *task.Record, req turnRequest, res turnResult) turnResult {
 	out := res.turn.Outcome
 	if len(out.Validation) == 0 {
 		res.err = errors.New("review_ready needs the validation that was run")
 		return res
 	}
-	res = a.checkFullReport(ctx, rec, res)
+	res = a.checkFullReport(ctx, rec, req, res)
 	if res.err != nil || res.full.BaselineFor(res.head()) {
 		return res
 	}
@@ -330,13 +365,75 @@ func (a App) checkConfirmedValidation(ctx context.Context, rec *task.Record, res
 	return res
 }
 
-func (a App) checkFullReport(ctx context.Context, rec *task.Record, res turnResult) turnResult {
+func (a App) checkFullReport(ctx context.Context, rec *task.Record, req turnRequest, res turnResult) turnResult {
 	out := res.turn.Outcome
-	res.full = a.evaluateFull(ctx, rec, out, res.head())
-	if out.FullSuite != nil && out.FullSuite.Status == agent.FullSuiteBaselineFailure && !res.full.BaselineFor(res.head()) {
+	if out.FullSuite == nil || out.FullSuite.Status != agent.FullSuiteBaselineFailure {
+		res.full = a.evaluateFull(ctx, rec, out, res.head())
+		return res
+	}
+	res.full, res.repairBaseline = a.evaluateBaseline(ctx, rec, out, res.head(), req.pinnedBase)
+	if !res.full.BaselineFor(res.head()) {
 		res.err = fmt.Errorf("cannot accept the baseline failure for %s: %s", short(res.head()), res.full.Gap(res.head()))
 	}
 	return res
+}
+
+func (a App) repairBaselineReport(ctx context.Context, rec *task.Record, req turnRequest, res turnResult, check prCheck, log io.Writer) turnResult {
+	res.repairBaseline = false
+	d := rec.Delegation
+	adapter := a.Agents[d.Implementer.Agent]
+	if adapter == nil || res.turn.Session.ID == "" {
+		return res
+	}
+	if err := a.checkAccount(ctx, rec); err != nil {
+		res.err = err
+		return res
+	}
+	fmt.Fprintf(log, "foreman: %s; requesting one baseline evidence correction\n", res.full.Reason)
+	in := agent.StartInput{
+		Worktree: d.Worktree,
+		Prompt:   fmt.Sprintf("Foreman rejected the baseline report for candidate %s. %s. Return the same review_ready outcome and fill the missing baselineEvidence fields with the matching failures and log locations from runs already performed at candidate %s and base %s. Keep both revisions, commands and check results unchanged. Do not edit files, commit, push, open a PR, or rerun checks. If existing runs cannot supply the evidence, report failed.", res.head(), res.full.Reason, res.head(), req.pinnedBase),
+		Stage:    task.StageImplement, Step: agent.StepImplement,
+		Log: log, MaxBudgetUSD: a.ImplementerBudgetUSD, Profile: d.Profile,
+	}
+	model := a.modelPolicy(d).Implementation
+	in.Model, in.ReasoningEffort = model.Model, model.ReasoningEffort
+	next, err := adapter.Resume(ctx, res.turn.Session, in)
+	addUsage(&res.turn.Usage, next.Usage)
+	if next.Session.ID != "" {
+		res.turn.Session = next.Session
+	}
+	if err != nil {
+		res.err = fmt.Errorf("correct baseline report: %w", err)
+		return res
+	}
+	prior := res.turn.Outcome
+	report := next.Outcome.FullSuite
+	if next.Outcome.Status != agent.ReviewReady || report == nil || report.Status != agent.FullSuiteBaselineFailure ||
+		report.Revision != prior.FullSuite.Revision || report.BaseRevision != prior.FullSuite.BaseRevision ||
+		len(next.Outcome.Validation) != len(prior.Validation) {
+		return res
+	}
+	checks := append([]task.Check(nil), prior.Validation...)
+	for i, c := range next.Outcome.Validation {
+		old := &checks[i]
+		if c.Command != old.Command || c.Passed != old.Passed || c.Scope != old.Scope {
+			return res
+		}
+		if strings.TrimSpace(old.BaselineEvidence) == "" && !old.Passed {
+			old.BaselineEvidence = c.BaselineEvidence
+		}
+	}
+	res.turn.Outcome.Validation = checks
+	verified := a.checkChange(ctx, rec, req, res.turn, check, log)
+	if verified.err != nil {
+		return verified
+	}
+	if verified.head() != res.head() {
+		verified.err = fmt.Errorf("baseline report correction changed candidate from %s to %s", res.head(), verified.head())
+		return verified
+	}
+	return a.checkFullReport(ctx, rec, req, verified)
 }
 
 // needsFullResult reports a turn that must hand in a covering full result: the first

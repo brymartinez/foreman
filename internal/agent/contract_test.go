@@ -419,8 +419,10 @@ func TestOutcomeSchemaRequiresANullableFullSuiteAndCheckScopes(t *testing.T) {
 			t.Errorf("fullSuite does not require %s", field)
 		}
 	}
-	if !slices.Contains(schema.Properties["validation"].Items.Required, "scope") {
-		t.Error("a check does not require scope")
+	for _, field := range []string{"scope", "baselineEvidence"} {
+		if !slices.Contains(schema.Properties["validation"].Items.Required, field) {
+			t.Errorf("a check does not require %s", field)
+		}
 	}
 }
 
@@ -456,11 +458,12 @@ func TestParseOutcomeAcceptsAllFindingsFixedAssessment(t *testing.T) {
 
 func TestReviewReadyAllowsOnlyReportedBaselineFailures(t *testing.T) {
 	const payload = `{"status":"review_ready","summary":"s","prTitle":"feat: x","prBody":"Closes #7",
-	"validation":[{"command":"go test ./...","passed":false,"scope":"full"}],
+	"validation":[{"command":"go test ./...","passed":false,"scope":"full","baselineEvidence":"The candidate and base logs show the same failure"}],
 	"fullSuite":{"status":"baseline_failure","revision":"1234567","baseRevision":"7654321",
 	"docOnly":[],"explanation":"go test ./... failed identically on the unchanged base"}}`
 	got, err := ParseOutcome([]byte(payload))
-	if err != nil || got.FullSuite == nil || got.FullSuite.BaseRevision != "7654321" || got.Validation[0].Passed {
+	if err != nil || got.FullSuite == nil || got.FullSuite.BaseRevision != "7654321" || got.Validation[0].Passed ||
+		got.Validation[0].BaselineEvidence != "The candidate and base logs show the same failure" {
 		t.Fatalf("baseline failure = %+v, %v", got, err)
 	}
 	for name, input := range map[string]string{

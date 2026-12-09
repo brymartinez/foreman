@@ -745,10 +745,13 @@ the same commit. The commit message records why it changed.
   for missing behavior. By default the implementer runs only tests it added or
   changed. If there are none, it reports how it checked the change for tests.
   `run_full_suite: true` makes new tasks require the repository's full suite,
-  including its local end-to-end checks. If a required check fails, the implementer compares
-  it against the unchanged base with the same command and setup. Foreman
-  verifies the reported candidate and base revisions before accepting a
-  `baseline_failure` and discloses it on the PR. Other failed checks prevent
+  including its local end-to-end checks. Foreman gives the implementer the remote
+  PR target's exact commit. If a required check fails, the implementer runs the
+  same command with the same setup at that commit and attaches any matching
+  failure and its log locations to the failed check. Foreman verifies the
+  candidate and rechecks the remote target before accepting a `baseline_failure`.
+  Foreman can ask once for missing evidence from runs already reported. It
+  discloses accepted baseline failures on the PR. Other failed checks prevent
   publication.
 - **Check evidence applies to its revision.** A moved candidate must report
   new relevant checks before another review. A base-only move keeps passing

@@ -122,7 +122,8 @@ func TestConfirmedValidationAcceptsAReproducedFocusedFailure(t *testing.T) {
 	f.wt.head = "commit1"
 	f.wt.checkpointHeads = []string{"commit1"}
 	out := reviewReadyTurn("implementer", proposedBody)
-	out.Outcome.Validation = []task.Check{{Command: "go test ./...", Scope: task.FocusedCheck, Passed: false}}
+	out.Outcome.Validation = []task.Check{{Command: "go test ./...", Scope: task.FocusedCheck, Passed: false,
+		BaselineEvidence: "The same config is missing in branch.log and base.log."}}
 	out.Outcome.FullSuite = &agent.FullSuite{Status: agent.FullSuiteBaselineFailure, Revision: "commit1",
 		BaseRevision: "basehead", Explanation: "go test ./... fails on both revisions with the same missing config error"}
 	f.claude.turns = []agent.Turn{out, prTurn("implementer")}
@@ -220,6 +221,7 @@ func TestBaseMoveRechecksAnApplicableBaselineException(t *testing.T) {
 	f.wt.checkpointHeads = []string{"commit1", "commit1"}
 	first := reviewReadyTurn("implementer", proposedBody)
 	first.Outcome.Validation[0].Passed = false
+	first.Outcome.Validation[0].BaselineEvidence = "The same config is missing in branch.log and base.log."
 	first.Outcome.FullSuite = &agent.FullSuite{Status: agent.FullSuiteBaselineFailure, Revision: "commit1", BaseRevision: "basehead", Explanation: "go test ./... fails on both revisions"}
 	f.claude.turns = []agent.Turn{first, reviewReadyTurn("implementer", proposedBody), prTurn("implementer")}
 	f.codex.onReview = func() {

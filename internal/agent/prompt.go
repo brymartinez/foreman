@@ -356,7 +356,7 @@ func planningTestRule(s *strings.Builder) {
 func verificationSection(s *strings.Builder, confirmed bool) {
 	s.WriteString("## Tests\n\nFollow the repository's check instructions. Reuse tests that already cover the change. Add only the tests needed to cover missing behavior. Run the relevant checks and report what you verified.\n\n")
 	if confirmed {
-		s.WriteString("If a required check fails, rerun it on the unchanged base with the same command and setup in a separate disposable worktree. If every failure matches, return review_ready with fullSuite.status baseline_failure, revision set to the candidate commit SHA, baseRevision set to the unchanged base SHA, docOnly empty, and explanation naming failed commands, matching errors, and where to find the evidence. Keep failed checks in validation. Report failed for new or inconclusive failures.\n\n")
+		s.WriteString("For a required check that fails, follow the baseline validation instructions using Foreman's pinned PR target commit. Report failed for new or inconclusive failures.\n\n")
 	}
 }
 
