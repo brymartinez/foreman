@@ -850,11 +850,12 @@ func (r *Record) SetPlanComment(c PlanComment) {
 }
 
 type Finding struct {
-	Severity string `json:"severity" yaml:"severity"` // blocking, should_fix
-	File     string `json:"file" yaml:"file,omitempty"`
-	Line     int    `json:"line" yaml:"line,omitempty"`
-	Summary  string `json:"summary" yaml:"summary"`
-	Detail   string `json:"detail" yaml:"detail,omitempty"`
+	BlockerID string `json:"blockerId,omitempty" yaml:"blocker_id,omitempty"`
+	Severity  string `json:"severity" yaml:"severity"` // blocking, should_fix
+	File      string `json:"file" yaml:"file,omitempty"`
+	Line      int    `json:"line" yaml:"line,omitempty"`
+	Summary   string `json:"summary" yaml:"summary"`
+	Detail    string `json:"detail" yaml:"detail,omitempty"`
 }
 
 // ReviewKind tells the implementer's own review from the competing agent's.
@@ -886,6 +887,9 @@ type Limitation struct {
 }
 
 type Review struct {
+	ResolvedBlockers  []BlockerResolution
+	BlockerCorrection *BlockerCorrection
+
 	// Skipped records a controller waiver for an exhausted adversarial provider.
 	Skipped bool
 

@@ -20,3 +20,25 @@ func TestPriorityFindingCannotBeDiscardedAsWritingAdvice(t *testing.T) {
 		t.Fatal("review accepted P2 as writing advice")
 	}
 }
+
+func TestReviewAndCorrectionDecodeBlockerFields(t *testing.T) {
+	review, err := ParseReview([]byte(`{
+		"verdict": "changes_requested", "summary": "retry issue",
+		"findings": [{"category": "defect", "severity": "P2", "summary": "timeout retried", "blockerId": "R1-B1"}],
+		"resolvedBlockers": [{"id": "R1-B2", "status": "invalid", "evidence": "Reproduces on base"}]
+	}`))
+	if err != nil || len(review.Findings) != 1 || review.Findings[0].BlockerID != "R1-B1" ||
+		len(review.ResolvedBlockers) != 1 || review.ResolvedBlockers[0].ID != "R1-B2" {
+		t.Fatalf("review = %+v, %v", review, err)
+	}
+
+	correction, err := ParseOutcome([]byte(`{
+		"status": "review_ready", "summary": "fixed retries",
+		"prTitle": "fix: retry 5xx", "prBody": "Retry server responses only.",
+		"validation": [{"command": "go test ./retry", "passed": true}],
+		"blockerEvidence": [{"id": "R1-B1", "original": "404 test passed", "recurrence": "Timeout test passed"}]
+	}`))
+	if err != nil || len(correction.BlockerEvidence) != 1 || correction.BlockerEvidence[0].Recurrence != "Timeout test passed" {
+		t.Fatalf("correction = %+v, %v", correction, err)
+	}
+}

@@ -14,9 +14,36 @@
     "prBody",
     "screenshotsRequested",
     "fullSuite",
-    "reviewAssessment"
+    "reviewAssessment",
+    "blockerEvidence"
   ],
   "properties": {
+    "blockerEvidence": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "original",
+          "recurrence"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "original": {
+            "type": "string"
+          },
+          "recurrence": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "status": {
       "type": "string",
       "enum": [

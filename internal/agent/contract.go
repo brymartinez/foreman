@@ -38,6 +38,7 @@ type Check = task.Check
 // Outcome is how every implementation turn ends. For pr_opened, PRNumber may be 0
 // when the agent could not report it; foreman then looks the PR up by branch.
 type Outcome struct {
+	BlockerEvidence  []task.BlockerEvidence
 	ConfirmedPlan    *task.ConfirmedPlan
 	Repository       string
 	ReviewAssessment *task.ReviewAssessment
@@ -93,6 +94,7 @@ type wireDocuments struct {
 }
 
 type wireOutcome struct {
+	BlockerEvidence      []task.BlockerEvidence `json:"blockerEvidence"`
 	ConfirmedPlan        *task.ConfirmedPlan    `json:"confirmedPlan"`
 	Repository           string                 `json:"repository"`
 	ReviewAssessment     *task.ReviewAssessment `json:"reviewAssessment"`
@@ -150,7 +152,10 @@ func ParseOutcome(raw []byte) (Outcome, error) {
 			seen[f.Finding] = true
 		}
 	}
-	out := Outcome{Status: w.Status, Summary: w.Summary, ReviewAssessment: w.ReviewAssessment}
+	if len(w.BlockerEvidence) > 0 && w.Status != ReviewReady {
+		return Outcome{}, errors.New("blockerEvidence requires review_ready")
+	}
+	out := Outcome{BlockerEvidence: w.BlockerEvidence, Status: w.Status, Summary: w.Summary, ReviewAssessment: w.ReviewAssessment}
 	var err error
 	switch w.Status {
 	case ConfirmedPlan:

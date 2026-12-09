@@ -343,6 +343,9 @@ elif [[ " $* " == *" --resume "* || "$2" == *"You are correcting the latest revi
 				echo '{"type":"result","session_id":"s1","subtype":"success","structured_output":{"status":"review_ready","summary":"Committed the correction but returned an invalid assessment","reviewAssessment":{"round":0,"rejected":[]}}}'
 				exit 0
 			fi
+			if [[ "$2" == *"## Recurring blockers and their original cases"* && -f "$E2E_STATE/priority-blocker" ]]; then
+				assessment+=',"blockerEvidence":[{"id":"R1-B1","original":"404 check passed","recurrence":"Retry guard trace recorded"}]'
+			fi
 			# focused-fixes: the fix runs focused checks only and reports no full result.
 			v=$(full)
 			[ ! -f "$E2E_STATE/focused-fixes" ] || v='"validation":[{"command":"go test ./widgets","passed":true,"scope":"focused"}],"fullSuite":null'
@@ -512,7 +515,9 @@ echo "$$" >"$E2E_STATE/review-agent.pid"
 sleep "${E2E_REVIEW_SLEEP:-0}"
 echo '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":20,"reasoning_output_tokens":5}}'
 if [ -f "$E2E_STATE/priority-blocker" ]; then
-  echo '{"verdict":"changes_requested","summary":"Retry guard still missing","findings":[{"category":"defect","severity":"P2","file":"widgets.go","line":2,"summary":"Retried non-5xx responses","detail":"A 404 must return without retrying."}]}' >"$last"
+  blocker_id=null
+  [[ "$prompt" != *"R1-B1"* ]] || blocker_id='"R1-B1"'
+  printf '{"verdict":"changes_requested","summary":"Retry guard still missing","findings":[{"category":"defect","severity":"P2","file":"widgets.go","line":2,"summary":"Retried non-5xx responses","detail":"A 404 must return without retrying.","blockerId":%s}]}\n' "$blocker_id" >"$last"
   exit 0
 fi
 if { [ "$review_role" = adversarial-review ] && [ -f "$E2E_STATE/findings-once" ]; } || { [ "$review_role" = self-review ] && [ -f "$E2E_STATE/self-findings-once" ]; }; then

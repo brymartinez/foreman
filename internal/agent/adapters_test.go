@@ -545,7 +545,7 @@ func TestReviewAdaptersAreReadOnlyAndDisposable(t *testing.T) {
 	if err := json.Unmarshal([]byte(argValue(got.Args, "--json-schema")), &schema); err != nil {
 		t.Fatalf("decode Claude review schema: %v", err)
 	}
-	if want := []string{"verdict", "summary", "docOnly"}; !slices.Equal(schema.Required, want) {
+	if want := []string{"verdict", "summary", "docOnly", "resolvedBlockers"}; !slices.Equal(schema.Required, want) {
 		t.Errorf("Claude review schema requires %v, want %v", schema.Required, want)
 	}
 	for _, field := range []string{"findings", "limitations"} {

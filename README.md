@@ -286,7 +286,10 @@ confirmed triage decisions before delegation.
    inconclusive comparison prevents publication.
 4. A fresh read-only reviewer checks the full pinned diff and the acceptance
    criteria. Foreman records P0 through P4 findings in order. P0 through P2 go
-   back to the implementer for correction. P3 and P4 remain advisory.
+   back to the implementer for correction and stay open under stable IDs until
+   the reviewer records evidence that they are fixed or invalid. Recurring
+   blockers need verification of both the original and latest case before
+   another review. P3 and P4 remain advisory.
 5. The task gets three automatic reviews by default. When blockers remain at
    the limit, `NEEDS_DECISION` offers one more round or a private Markdown
    handoff for another agent. Each extension grants exactly one review.

@@ -56,14 +56,12 @@ func (a App) codeReview(ctx context.Context, rec *task.Record, kind task.ReviewK
 		fullRevision = rec.FullResult.Revision
 	}
 	brief := agent.ReviewBrief{BaseHead: base, FromHead: action.FromHead, Head: head, Passes: a.reviewRounds(), FullSuiteRevision: fullRevision}
+	previous := rec.LatestCompeting()
 	if p := rec.ConfirmedPlan; p != nil {
 		brief.Acceptance = p.Acceptance
-		if latest := rec.LatestCompeting(); latest != nil {
-			for _, finding := range latest.Findings {
-				if rank, ok := task.FindingPriority(finding.Severity); ok && rank <= 2 {
-					brief.PreviousBlockers = append(brief.PreviousBlockers, finding)
-				}
-			}
+		brief.PreviousBlockers = previous.OpenBlockers()
+		if previous != nil && previous.BlockerCorrection != nil && previous.BlockerCorrection.Head == head {
+			brief.CorrectionEvidence = previous.BlockerCorrection.Evidence
 		}
 	}
 	in := agent.StartInput{
@@ -85,15 +83,8 @@ func (a App) codeReview(ctx context.Context, rec *task.Record, kind task.ReviewK
 			err = fmt.Errorf("review incomplete for %s: %s", limitation.Behavior, limitation.Reason)
 		}
 	}
-	if rec.ConfirmedPlan != nil && err == nil {
-		out.Clean = true
-		for _, finding := range out.Findings {
-			rank, ok := task.FindingPriority(finding.Severity)
-			if !ok {
-				return out, fmt.Errorf("review finding needs a P0-P4 priority: %q", finding.Severity)
-			}
-			out.Clean = out.Clean && rank > 2
-		}
+	if rec.ConfirmedPlan != nil && !self && err == nil {
+		err = reconcileBlockers(&out, previous, len(rec.Reviews)+1)
 		slices.SortStableFunc(out.Findings, func(a, b task.Finding) int {
 			return strings.Compare(a.Severity, b.Severity)
 		})

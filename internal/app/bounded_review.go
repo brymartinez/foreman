@@ -47,6 +47,16 @@ func (r *taskRun) boundedReview() (step, error) {
 		return stepDone, err
 	}
 	r.rec = rec
+	latest := rec.LatestCompeting()
+	if head, _ := rec.CurrentChange(); len(rec.RecurringBlockers(latest)) > 0 &&
+		(latest.BlockerCorrection == nil || latest.BlockerCorrection.Head != head) {
+		rec, err := a.update(r.final, rec.Key, existing(func(cur *task.Record) {
+			cur.Delegation.Action = &task.Action{Kind: task.FixAdverseAction, Head: head, ReviewRound: latest.Round}
+			cur.State = task.Implementing
+		}))
+		r.rec, r.findings = rec, latest
+		return stepImplement, err
+	}
 	if err := r.enter(task.AdversarialReviewing); err != nil {
 		return stepDone, err
 	}

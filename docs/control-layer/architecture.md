@@ -779,9 +779,13 @@ the same commit. The commit message records why it changed.
   and any prior blockers to recheck. Foreman stores the revisions, verdict,
   and priority-ordered findings. The implementation transcript and PR prose
   stay out of the reviewer brief.
-- **Priority sets the publication gate.** P0 through P2 return to the
-  implementer. The reviewer must confirm the new candidate. P3 and P4 can
-  accompany a clean gate and are disclosed in the PR.
+- **Priority sets the publication gate.** P0 through P2 receive stable IDs and
+  remain open until a reviewer explicitly resolves them with evidence on the
+  pinned candidate. Omitting a blocker keeps it open. A correction for a
+  recurring blocker must report evidence for both the original and the latest
+  failing case on the verified commit. Foreman asks for a decision if evidence
+  is missing. The reviewer independently checks the evidence and the new
+  candidate. P3 and P4 can accompany a clean gate and are disclosed in the PR.
 - **The run owns its review budget.** Foreman saves `max_review_rounds` on
   delegation and increments the count with each accepted review report.
   Invalid or interrupted reviews spend no round. A blocked run at the limit

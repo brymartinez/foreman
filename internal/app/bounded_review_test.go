@@ -35,10 +35,18 @@ func TestBoundedReviewCountsCompletedPassesAndRepeatsDecision(t *testing.T) {
 	ctx := context.Background()
 	for i := 1; i <= 4; i++ {
 		f.wt.checkpointHeads = append(f.wt.checkpointHeads, fmt.Sprintf("commit%d", i))
-		f.claude.turns = append(f.claude.turns, reviewReadyTurn(fmt.Sprintf("sid-%d", i), proposedBody))
+		turn := reviewReadyTurn(fmt.Sprintf("sid-%d", i), proposedBody)
+		if i >= 3 {
+			turn.Outcome.BlockerEvidence = []task.BlockerEvidence{{ID: "R1-B2", Original: "404 check passed", Recurrence: "Timeout check passed"}}
+		}
+		f.claude.turns = append(f.claude.turns, turn)
+		var blockerID string
+		if i > 1 {
+			blockerID = "R1-B2"
+		}
 		f.codex.reviews = append(f.codex.reviews, agent.ReviewOutcome{Summary: "retry concern", Findings: []task.Finding{
 			{Severity: "P4", Summary: "Comment is stale"},
-			{Severity: "P2", Summary: "4xx retried", File: "retry.go", Line: 40},
+			{BlockerID: blockerID, Severity: "P2", Summary: "4xx retried", File: "retry.go", Line: 40},
 		}})
 	}
 	if err := f.run(ctx, key, 4242, io.Discard); err != nil {

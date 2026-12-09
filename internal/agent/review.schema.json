@@ -1,8 +1,38 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["verdict", "summary", "findings", "limitations", "docOnly"],
+  "required": ["verdict", "summary", "findings", "limitations", "docOnly", "resolvedBlockers"],
   "properties": {
+    "resolvedBlockers": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "evidence"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "invalid"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "verdict": { "type": "string", "enum": ["clean", "changes_requested"] },
     "summary": { "type": "string" },
     "docOnly": {
@@ -22,8 +52,9 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["category", "severity", "file", "line", "summary", "detail"],
+        "required": ["category", "severity", "file", "line", "summary", "detail", "blockerId"],
         "properties": {
+          "blockerId": { "type": ["string", "null"] },
           "category": { "type": "string", "enum": ["defect"] },
           "severity": { "type": "string", "enum": ["P0", "P1", "P2", "P3", "P4"] },
           "file": { "type": ["string", "null"] },

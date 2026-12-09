@@ -56,7 +56,8 @@ func claudeReviewSchema() ([]byte, error) {
 }
 
 type ReviewOutcome struct {
-	Skipped bool // Controller-only: adversarial provider has confirmed exhausted quota.
+	ResolvedBlockers []task.BlockerResolution
+	Skipped          bool // Controller-only: adversarial provider has confirmed exhausted quota.
 	// These fields are set by the runner, never parsed from model output.
 	BaseRef  string
 	BaseHead string
@@ -73,15 +74,17 @@ type ReviewOutcome struct {
 
 func ParseReview(raw []byte) (ReviewOutcome, error) {
 	var w struct {
-		Verdict  string `json:"verdict"`
-		Summary  string `json:"summary"`
-		Findings []struct {
-			Category string  `json:"category"`
-			Severity string  `json:"severity"`
-			File     *string `json:"file"`
-			Line     *int    `json:"line"`
-			Summary  string  `json:"summary"`
-			Detail   string  `json:"detail"`
+		ResolvedBlockers []task.BlockerResolution `json:"resolvedBlockers"`
+		Verdict          string                   `json:"verdict"`
+		Summary          string                   `json:"summary"`
+		Findings         []struct {
+			BlockerID string  `json:"blockerId"`
+			Category  string  `json:"category"`
+			Severity  string  `json:"severity"`
+			File      *string `json:"file"`
+			Line      *int    `json:"line"`
+			Summary   string  `json:"summary"`
+			Detail    string  `json:"detail"`
 		} `json:"findings"`
 		Limitations []task.Limitation  `json:"limitations"`
 		DocOnly     []task.DocOnlyPath `json:"docOnly"`
@@ -89,7 +92,7 @@ func ParseReview(raw []byte) (ReviewOutcome, error) {
 	if err := json.Unmarshal(raw, &w); err != nil {
 		return ReviewOutcome{}, fmt.Errorf("review is not valid JSON: %w", err)
 	}
-	out := ReviewOutcome{Summary: w.Summary, DocOnly: w.DocOnly}
+	out := ReviewOutcome{Summary: w.Summary, DocOnly: w.DocOnly, ResolvedBlockers: w.ResolvedBlockers}
 	for _, f := range w.Findings {
 		if _, priority := task.FindingPriority(f.Severity); !priority && f.Severity != "blocking" && f.Severity != "should_fix" {
 			return ReviewOutcome{}, fmt.Errorf("finding has unknown severity %q", f.Severity)
@@ -108,7 +111,7 @@ func ParseReview(raw []byte) (ReviewOutcome, error) {
 		default:
 			return ReviewOutcome{}, fmt.Errorf("finding has unknown category %q", f.Category)
 		}
-		tf := task.Finding{Severity: f.Severity, Summary: f.Summary, Detail: f.Detail}
+		tf := task.Finding{BlockerID: f.BlockerID, Severity: f.Severity, Summary: f.Summary, Detail: f.Detail}
 		if f.File != nil {
 			tf.File = *f.File
 		}
@@ -161,13 +164,14 @@ func ParseReview(raw []byte) (ReviewOutcome, error) {
 
 // ReviewBrief pins the code under review to two Git revisions.
 type ReviewBrief struct {
-	BaseHead          string
-	FromHead          string
-	Head              string
-	Passes            int
-	FullSuiteRevision string
-	Acceptance        string
-	PreviousBlockers  []task.Finding
+	BaseHead           string
+	FromHead           string
+	Head               string
+	Passes             int
+	FullSuiteRevision  string
+	Acceptance         string
+	PreviousBlockers   []task.Finding
+	CorrectionEvidence []task.BlockerEvidence
 }
 
 // ReviewPrompt gives a fresh reviewer the pinned branch or fix diff.
@@ -182,11 +186,14 @@ func ReviewPrompt(b ReviewBrief) string {
 		fmt.Fprintf(&s, "Assigned diff command: `git diff --no-ext-diff --no-textconv --ignore-submodules=none %s...%s --`\n\n", b.BaseHead, b.Head)
 	}
 	if b.Acceptance != "" {
-		s.WriteString("\nUse severity P0 for critical failure, P1 for serious failure, P2 for material correctness or requirements gaps, P3 for low-impact issues, and P4 for minor improvements. Return changes_requested when listing findings and clean when there are no findings.\n")
+		s.WriteString("\nUse null blockerId for new findings and an empty resolvedBlockers list if none were closed.\nUse severity P0 for critical failure, P1 for serious failure, P2 for material correctness or requirements gaps, P3 for low-impact issues, and P4 for minor improvements. Return changes_requested when listing findings and clean when there are no findings.\n")
 		s.WriteString("\n## Acceptance criteria\n\n" + b.Acceptance + "\n\n")
 		if len(b.PreviousBlockers) > 0 {
-			s.WriteString("Check whether each of these previous blockers still applies to this revision. Report it again if unresolved.\n\n")
+			s.WriteString("Account for every open blocker on this revision. If the underlying behavior still fails, report the current failing case with its existing blockerId, even if the steps or location changed. Use resolvedBlockers with the ID, fixed or invalid status, and concrete evidence when closing a blocker. An omitted blocker stays open.\n\n")
 			writeFindings(&s, b.PreviousBlockers)
+			for _, e := range b.CorrectionEvidence {
+				fmt.Fprintf(&s, "\nImplementer evidence for %s (verify independently):\n- Original case: %s\n- Recurring case: %s\n", e.ID, e.Original, e.Recurrence)
+			}
 		}
 	} else {
 		fmt.Fprintf(&s, "Review passes: %d\n", b.Passes)
@@ -239,7 +246,11 @@ func reviewerName(r task.Review) string {
 
 func writeFindings(s *strings.Builder, findings []task.Finding) {
 	for i, f := range findings {
-		fmt.Fprintf(s, "%d. [%s] %s\n", i+1, f.Severity, f.Summary)
+		fmt.Fprintf(s, "%d. [%s] %s", i+1, f.Severity, f.Summary)
+		if f.BlockerID != "" {
+			fmt.Fprintf(s, " (%s)", f.BlockerID)
+		}
+		s.WriteByte('\n')
 		if f.File != "" {
 			if f.Line > 0 {
 				fmt.Fprintf(s, "   %s:%d\n", f.File, f.Line)
@@ -265,9 +276,21 @@ func assessmentInstructions(s *strings.Builder, r task.Review) {
 	if r.Kind == task.SelfReview {
 		fmt.Fprintf(s, "Always account for self-review findings in reviewAssessment when returning a correction. For rejected self-review findings, set reviewAssessment to {\"round\": %d, \"rejected\": [{\"finding\": 1, \"reason\": \"concrete evidence\"}]}, using the one-based finding numbers above. Omit fixed findings from rejected; an empty rejected list means all findings were fixed and still requires review. Rejecting every finding without changing the reviewed commit ends self-review early. Otherwise the new commit gets another independent self-review.\n", r.Round)
 	} else {
-		s.WriteString("The next adversarial reviewer starts fresh and checks the fix diff. Before returning a successful correction, verify that every finding is resolved on the resulting revision. If any finding remains unresolved, return blocked and explain what is needed. Set reviewAssessment to null. A clean adversarial re-review is required.\n")
+		s.WriteString("The next adversarial reviewer starts fresh and checks the assigned diff. Before returning a successful correction, verify that every finding is resolved on the resulting revision. If any finding remains unresolved, return blocked and explain what is needed. Set reviewAssessment to null. A clean adversarial re-review is required.\n")
 	}
 }
 
 // SelfReviewLimitInstruction keeps a resumed or rebuilt assessor within the fix limit.
 const SelfReviewLimitInstruction = "\nThe self-review fix limit is reached. Assess the remaining findings without changing code. Reject invalid findings with reviewAssessment and concrete evidence, or return blocked with your question about how to proceed. Do not make another correction until the developer answers.\n"
+
+// BlockerEvidenceInstructions supplies the original repro alongside the latest one.
+func BlockerEvidenceInstructions(originals []task.Finding) string {
+	if len(originals) == 0 {
+		return ""
+	}
+	var s strings.Builder
+	s.WriteString("\n## Recurring blockers and their original cases\n\n")
+	writeFindings(&s, originals)
+	s.WriteString("\nFor each listed ID, include blockerEvidence with id, original, and recurrence when returning review_ready. For each case, give the focused check or reproducible trace, the observed result, and what it proves on the committed candidate. If the case is invalid, give concrete evidence of why. If you cannot verify either case or the intended behavior is unclear, return blocked with the specific decision or evidence needed.\n")
+	return s.String()
+}

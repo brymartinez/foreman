@@ -33,13 +33,14 @@ type turnRequest struct {
 // turnResult is a finished implementer turn. pr is the verified PR when the turn
 // reported pr_opened and the check passed; err is the turn's or the check's error.
 type turnResult struct {
-	turn           agent.Turn
-	pr             *PullRequest
-	checkpointHead string
-	localHead      string           // the verified commit of a review_ready turn
-	full           *task.FullResult // the turn's verified full-suite report, if it sent one
-	repairBaseline bool
-	err            error
+	blockerCorrection *task.BlockerCorrection
+	turn              agent.Turn
+	pr                *PullRequest
+	checkpointHead    string
+	localHead         string           // the verified commit of a review_ready turn
+	full              *task.FullResult // the turn's verified full-suite report, if it sent one
+	repairBaseline    bool
+	err               error
 }
 
 const maxCheckpointValidationRepairs = 2
@@ -126,7 +127,7 @@ func (a App) runTurn(ctx context.Context, rec *task.Record, req turnRequest, che
 			res.err = errors.New("self-review fix limit reached: ask the developer before another correction")
 		}
 	}
-	return res
+	return checkBlockerEvidence(rec, req.findings, res)
 }
 
 // checkChange verifies the change a review_ready or pr_opened turn reports.

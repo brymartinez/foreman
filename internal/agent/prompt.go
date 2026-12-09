@@ -31,7 +31,8 @@ type TaskBrief struct {
 	// Decisions the developer already answered; a fresh turn must honor them.
 	Decisions []task.Decision
 	// OpenFindings are the findings a fresh implementation turn must address.
-	OpenFindings []task.Finding
+	OpenFindings      []task.Finding
+	RecurringBlockers []task.Finding
 	// Planning makes the turn write the planning documents instead of code.
 	Planning bool
 	// Plan is the planning documents already posted on the issue.
@@ -242,6 +243,7 @@ func correctionPrompt(b TaskBrief) string {
 	if b.FindingsReview != nil {
 		assessmentInstructions(&s, *b.FindingsReview)
 	}
+	s.WriteString(BlockerEvidenceInstructions(b.RecurringBlockers))
 	if b.ReviewLimitReached {
 		s.WriteString(SelfReviewLimitInstruction)
 		knowledgeSection(&s, b.Knowledge)

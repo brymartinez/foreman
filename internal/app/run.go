@@ -821,6 +821,9 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 	if atSelfReviewLimit {
 		resume += agent.SelfReviewLimitInstruction
 	}
+	if resume != "" && rec.ConfirmedPlan != nil && findings != nil && findings.Kind == task.CompetingReview {
+		resume += agent.BlockerEvidenceInstructions(rec.RecurringBlockers(findings))
+	}
 	if resume != "" && !planning {
 		if d.LocalDocuments {
 			resume += "\nKeep working documents local. Follow the checked Implementation plan and verify its requirements. If it must change, return plan_revision with the affected step and reason.\n"
@@ -871,6 +874,10 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 	brief.Merge = merge
 	brief.LocalReview = d.BeforePR()
 	brief.ConfirmedPlan = rec.ConfirmedPlan != nil
+	if brief.ConfirmedPlan && brief.Correction && review.Kind == task.CompetingReview {
+		brief.OpenFindings = review.OpenBlockers()
+		brief.RecurringBlockers = rec.RecurringBlockers(review)
+	}
 	brief.FullSuite, brief.FinalCheck = d.FullSuiteGate, req.finalCheck
 	brief.FocusedOnly = d.FullSuiteGate && !needsFullResult(rec, req)
 	brief.PR, brief.Feedback, brief.Conflict = d.PR, feedbackItems(feedback), conflict
@@ -1324,6 +1331,9 @@ func applyTurnResult(rec *task.Record, res turnResult, now time.Time) {
 	if res.err != nil || res.turn.Outcome.Status != agent.ReviewReady {
 		return
 	}
+	if latest := rec.LatestCompeting(); res.blockerCorrection != nil && latest != nil {
+		latest.BlockerCorrection = res.blockerCorrection
+	}
 	o, d := res.turn.Outcome, rec.Delegation
 	d.LocalHead, d.ProposedTitle, d.ProposedBody = res.localHead, o.PRTitle, o.PRBody
 	d.ScreenshotsRequested = o.ScreenshotsRequested
@@ -1374,21 +1384,22 @@ func applyReview(rec *task.Record, kind task.ReviewKind, reviewer task.Agent, r 
 	head, proposal := rec.CurrentChange()
 	review := task.Review{
 		BaseRef: r.BaseRef, BaseHead: r.BaseHead, FromHead: r.FromHead,
-		Round:       len(rec.Reviews) + 1,
-		Kind:        kind,
-		Decisions:   task.DecisionsDigest(rec.Decisions),
-		Reviewer:    reviewer,
-		PR:          rec.Delegation.PR,
-		Head:        head,
-		Proposal:    proposal,
-		Clean:       r.Clean,
-		Skipped:     r.Skipped,
-		Summary:     r.Summary,
-		Limitations: r.Limitations,
-		Findings:    r.Findings,
-		At:          now,
-		Scope:       rec.Delegation.ScopeDigest,
-		Plan:        rec.Delegation.PlanDigest,
+		Round:            len(rec.Reviews) + 1,
+		Kind:             kind,
+		Decisions:        task.DecisionsDigest(rec.Decisions),
+		Reviewer:         reviewer,
+		PR:               rec.Delegation.PR,
+		Head:             head,
+		Proposal:         proposal,
+		Clean:            r.Clean,
+		Skipped:          r.Skipped,
+		Summary:          r.Summary,
+		Limitations:      r.Limitations,
+		ResolvedBlockers: r.ResolvedBlockers,
+		Findings:         r.Findings,
+		At:               now,
+		Scope:            rec.Delegation.ScopeDigest,
+		Plan:             rec.Delegation.PlanDigest,
 	}
 	rec.Reviews = append(rec.Reviews, review)
 	if r.Clean {
