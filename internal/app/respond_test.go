@@ -147,6 +147,9 @@ func TestRespondWaitsForEveryQuestionThenResumesOnce(t *testing.T) {
 	if first.State != task.NeedsDecision || first.Pending().Question.Issue != "Cap the retry count?" || len(f.runners.spawned) != 0 {
 		t.Fatalf("after one answer: state %s pending %+v spawned %d", first.State, first.Pending(), len(f.runners.spawned))
 	}
+	if len(f.notes.alerts) != 2 {
+		t.Errorf("got %d decision alerts, want one for each pending question", len(f.notes.alerts))
+	}
 	second, err := f.app.Respond(context.Background(), rec.Key, "")
 	if err != nil {
 		t.Fatal(err)

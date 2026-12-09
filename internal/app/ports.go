@@ -330,13 +330,17 @@ type Runners interface {
 	SpawnLearn(key task.Key) error
 }
 
-// Alert is one announcement to the developer: a task moved into a state that needs
-// them. URL is the PR when the task has one, else the issue, and may be empty.
+// Alert describes a task interruption or handoff. URL is the PR when the task has
+// one, else the issue, and may be empty.
 type Alert struct {
 	State         task.State
 	Cancelled     bool // a FAILED run that was stopped rather than failing on its own
 	PreviousState task.State
 	FailureReason task.FailureReason
+	RetryAt       time.Time
+	Decision      string // Foreman-authored action for Discord
+	PendingCount  int
+	CIFailed      bool
 	Key           task.Key
 	URL           string
 }
@@ -352,7 +356,12 @@ func (a Alert) Label() string {
 		}
 		return "Run failed"
 	case task.ReadyForHuman:
+		if a.CIFailed {
+			return "PR checks failed"
+		}
 		return "Ready for human review"
+	case task.Paused:
+		return "Paused for provider quota"
 	case task.Reviewed:
 		return "PR feedback to answer"
 	}

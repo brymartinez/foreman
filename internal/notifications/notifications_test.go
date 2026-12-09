@@ -95,6 +95,34 @@ func TestDiscordDisablesMentions(t *testing.T) {
 	}
 }
 
+func TestDiscordPostsQuotaRetryTime(t *testing.T) {
+	d, posts := webhook(t, http.StatusNoContent)
+	if err := d.Notify(app.Alert{
+		State: task.Paused, Key: key, PreviousState: task.AdversarialReviewing,
+		FailureReason: task.FailureQuota, RetryAt: time.Unix(1_800_000_000, 0),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := "**Paused for provider quota** · acme/widgets#42 (PAUSED)\n" +
+		"Phase: Adversarial review\nReason: The agent provider's usage limit was reached.\n" +
+		"Eligible to retry <t:1800000000:R> (<t:1800000000:f>)."
+	if len(*posts) != 1 || (*posts)[0].Content != want {
+		t.Errorf("posts = %+v, want one with %q", *posts, want)
+	}
+}
+
+func TestDiscordPostsDecisionActionAndCount(t *testing.T) {
+	d, posts := webhook(t, http.StatusNoContent)
+	const decision = "Choose whether to keep or revise the plan."
+	if err := d.Notify(app.Alert{State: task.NeedsDecision, Key: key, Decision: decision, PendingCount: 2}); err != nil {
+		t.Fatal(err)
+	}
+	want := "**Needs your decision** · acme/widgets#42 (NEEDS_DECISION)\n" + decision + "\n2 questions awaiting answers."
+	if len(*posts) != 1 || (*posts)[0].Content != want {
+		t.Errorf("posts = %+v, want one with %q", *posts, want)
+	}
+}
+
 func TestDiscordNon2xxIsLoggedWithoutURL(t *testing.T) {
 	d, _ := webhook(t, http.StatusInternalServerError)
 	err := d.Notify(app.Alert{State: task.Reviewed, Key: key})

@@ -42,6 +42,9 @@ func TestBaselineFailurePausesAfterReviewAndRequiresApprovalToPublish(t *testing
 				!strings.Contains(rec.Pending().Question.Context, "branch.log and base.log") {
 				t.Fatalf("missing pinned base or check evidence: %q, %q", f.claude.prompt, rec.Pending().Question.Context)
 			}
+			if len(f.notes.alerts) != 1 || !strings.Contains(f.notes.alerts[0].Decision, "rerun validation or open the reviewed PR") {
+				t.Fatalf("expected one alert with the baseline decision, got %+v", f.notes.alerts)
+			}
 			body := proposedBody
 			if answer == "A" {
 				f.claude.turns = []agent.Turn{withFullRun(readyTurn(), fullRun("commit1")), prTurn("sid-1")}

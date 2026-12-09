@@ -519,6 +519,8 @@ const (
 	FailureProviderSetup  FailureReason = "provider_setup"
 	FailureTokenBudget    FailureReason = "token_budget"
 	FailureValidation     FailureReason = "validation"
+	FailureNoValidation   FailureReason = "missing_validation"
+	FailurePlanChange     FailureReason = "plan_change_needs_decision"
 	FailurePlanSources    FailureReason = "plan_sources"
 	FailurePlanDocuments  FailureReason = "plan_documents"
 	FailurePlanPost       FailureReason = "plan_post"

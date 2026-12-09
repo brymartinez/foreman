@@ -87,7 +87,7 @@ func (a App) runTurn(ctx context.Context, rec *task.Record, req turnRequest, che
 		return turnResult{turn: turn, err: err}
 	}
 	if rec.ConfirmedPlan != nil && (turn.Outcome.Status == agent.PlanRevision || turn.Outcome.Status == agent.Planned || turn.Outcome.Status == agent.ConfirmedPlan) {
-		return turnResult{turn: turn, err: errors.New("use a blocking question when the confirmed plan needs a material change")}
+		return turnResult{turn: turn, err: errPlanChangeNeedsDecision}
 	}
 	if turn.Outcome.Status == agent.Checkpoint {
 		if a.needsPlan(rec) || rec.Delegation.PR != 0 || req.findings != nil || len(req.feedback) > 0 || req.merge != nil || req.openBodyFile != "" || req.finalCheck != nil || rec.Delegation.ConflictPending {
@@ -346,11 +346,16 @@ func (r turnResult) fullCheckGap() string {
 	return r.full.Gap(r.head())
 }
 
+var (
+	errMissingValidation       = errors.New("review_ready needs the validation that was run")
+	errPlanChangeNeedsDecision = errors.New("use a blocking question when the confirmed plan needs a material change")
+)
+
 // checkConfirmedValidation lets the implementer choose relevant repository checks.
 func (a App) checkConfirmedValidation(ctx context.Context, rec *task.Record, req turnRequest, res turnResult) turnResult {
 	out := res.turn.Outcome
 	if len(out.Validation) == 0 {
-		res.err = errors.New("review_ready needs the validation that was run")
+		res.err = errMissingValidation
 		return res
 	}
 	res = a.checkFullReport(ctx, rec, req, res)
@@ -504,6 +509,10 @@ func turnFailureReason(err error) task.FailureReason {
 		return task.FailureTokenBudget
 	case errors.Is(err, context.DeadlineExceeded):
 		return task.FailureTimeout
+	case errors.Is(err, errMissingValidation):
+		return task.FailureNoValidation
+	case errors.Is(err, errPlanChangeNeedsDecision):
+		return task.FailurePlanChange
 	case errors.As(err, &validation):
 		return task.FailureValidation
 	default:

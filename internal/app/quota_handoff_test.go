@@ -35,6 +35,9 @@ func TestImplementationPausesAndResumesSameSessionAfterReset(t *testing.T) {
 		active[0].State != task.Paused || len(f.runners.spawned) != spawned {
 		t.Fatalf("status before reset: tasks=%v warnings=%v err=%v launches=%d", active, warnings, err, len(f.runners.spawned))
 	}
+	if len(f.notes.alerts) != 1 || f.notes.alerts[0].PreviousState != task.Implementing || !f.notes.alerts[0].RetryAt.Equal(reset) {
+		t.Fatalf("expected one quota alert with the implementation phase and retry time, got %+v", f.notes.alerts)
+	}
 
 	clock = reset
 	if _, warnings, err := f.app.Status(ctx); err != nil || len(warnings) != 0 || len(f.runners.spawned) != spawned+1 {

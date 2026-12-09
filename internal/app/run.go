@@ -1084,14 +1084,19 @@ func addUsage(total *task.Usage, turn task.Usage) {
 	}
 }
 
-// update is Store.Update plus the developer's notification: a task that moves into
-// a state that needs them announces it, whichever command or runner moved it. It also
-// marks a phase change on the task's attempt in the same write.
+// update records the attempt phase in the same write and announces interruptions
+// and handoffs after the write succeeds.
 func (a App) update(ctx context.Context, key task.Key, fn func(cur *task.Record) (*task.Record, error)) (*task.Record, error) {
 	var before task.State
+	var pendingBefore string
+	var ciFailedBefore bool
 	rec, err := a.Store.Update(ctx, key, func(cur *task.Record) (*task.Record, error) {
 		if cur != nil {
 			before = cur.State
+			if before == task.NeedsDecision {
+				pendingBefore = QuestionKey(cur)
+			}
+			ciFailedBefore = cur.CI != nil && cur.CI.State == task.CIFailing
 		}
 		next, err := fn(cur)
 		if err == nil && next != nil {
@@ -1105,10 +1110,14 @@ func (a App) update(ctx context.Context, key task.Key, fn func(cur *task.Record)
 	if err == nil && rec != nil && !(rec.Delegation != nil && rec.Delegation.Launch != nil && rec.Delegation.Launch.PID == os.Getpid()) {
 		a.publish(ctx, rec.Key)
 	}
-	if err == nil && rec != nil && rec.State != before {
-		a.notify(key, before, rec)
+	if err == nil && rec != nil {
+		if rec.State != before ||
+			rec.State == task.NeedsDecision && QuestionKey(rec) != pendingBefore ||
+			rec.State == task.ReadyForHuman && !ciFailedBefore && rec.CI != nil && rec.CI.State == task.CIFailing {
+			a.notify(key, before, rec)
+		}
 		// Finished work closes its local issue, which keeps it out of the inbox.
-		if rec.State == task.Done && key.Source == task.Local && a.LocalIssues != nil {
+		if rec.State == task.Done && before != task.Done && key.Source == task.Local && a.LocalIssues != nil {
 			_ = a.LocalIssues.Complete(ctx, key)
 		}
 	}
@@ -1119,23 +1128,59 @@ func (a App) notify(key task.Key, before task.State, rec *task.Record) {
 	if a.Notifier == nil {
 		return
 	}
+	alert := Alert{State: rec.State, PreviousState: before, Key: key, URL: rec.URL}
 	switch rec.State {
-	case task.NeedsDecision, task.Failed, task.ReadyForHuman, task.Reviewed:
-	default:
-		return
-	}
-	alert := Alert{State: rec.State, Key: key, URL: rec.URL}
-	if rec.State == task.Failed {
-		alert.PreviousState = before
+	case task.Failed:
 		if o := rec.LastOutcome; o != nil {
 			alert.Cancelled = o.Status == Cancelled
 			alert.FailureReason = o.FailureReason
 		}
+	case task.Paused:
+		if rec.LastOutcome == nil || rec.LastOutcome.QuotaPause == nil {
+			return
+		}
+		pause := rec.LastOutcome.QuotaPause
+		alert.PreviousState = pause.Stage
+		alert.RetryAt = pause.RetryAt
+		alert.FailureReason = task.FailureQuota
+	case task.NeedsDecision:
+		alert.Decision = decisionNotice(rec)
+		alert.PendingCount = rec.PendingCount()
+	case task.ReadyForHuman:
+		alert.CIFailed = rec.CI != nil && rec.CI.State == task.CIFailing
+	case task.Reviewed:
+	default:
+		return
 	}
 	if rec.Delegation != nil && rec.Delegation.PRURL != "" {
 		alert.URL = rec.Delegation.PRURL
 	}
 	_ = a.Notifier.Notify(alert)
+}
+
+func decisionNotice(rec *task.Record) string {
+	d := rec.Pending()
+	if d == nil {
+		return ""
+	}
+	switch {
+	case d.BaselineValidation:
+		return "A required check also failed on the unchanged base. Choose whether to rerun validation or open the reviewed PR with the failure disclosed."
+	case d.Question.Issue == reviewBudgetQuestion:
+		return "Choose whether to run one more review round or create a handoff for another agent."
+	case d.Question.Issue == replaceSessionQuestion:
+		return "The agent session is unavailable. Choose whether to replace it or pause the run."
+	case d.Question.Issue == planConflictIssue:
+		return "The issue changed after the plan was written. Choose whether to keep or revise the plan."
+	case rec.LastOutcome != nil && rec.LastOutcome.Status == "conflict_unresolved":
+		return "The agent could not repair the merge conflict. Choose whether to retry or have Foreman verify your resolution."
+	case d.Diagnosis != nil && d.Diagnosis.Kind == task.DiagnosedConflict:
+		return "Self-review found conflicting instructions. Choose which instruction to follow, continue fixing, or stop."
+	case d.Diagnosis != nil:
+		return "Self-review still has findings at the fix limit. Choose whether to continue fixing or stop."
+	default:
+		return "Open the task in Foreman to answer the pending question."
+	}
 }
 
 // brief gathers the durable task context the implementation prompt is built from.

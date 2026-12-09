@@ -170,9 +170,8 @@ foreman -c            -> open the config in $VISUAL, $EDITOR, or vi, before the 
 Nothing runs in the background except the runner working on a task and a learner
 evaluating a finished one. The readiness and liveness checks happen on each dashboard
 refresh. Every task write goes through
-`App.update`, which posts an alert to the Discord webhook when a task enters
-NEEDS_DECISION, FAILED, READY_FOR_HUMAN, or REVIEWED, and marks a phase change on the
-task's attempt.
+`App.update`, which marks phase changes on the task's attempt and posts Discord alerts
+for interruptions and handoffs.
 
 ## Design rules
 
@@ -995,10 +994,13 @@ the same commit. The commit message records why it changed.
 - **Alerts go to a Discord webhook** (`notifications.webhook_url`). The URL is a secret:
   foreman never prints it, and errors never contain it. Delivery
   errors go to `<log_dir>/notifications.log` and never change a task or an exit code.
-  An alert for a failed or cancelled run includes the previous workflow phase when
-  known and points to local details. Each failure path records a reason with its
-  local outcome. Discord renders fixed text for that reason. Raw errors, validation
-  commands, and agent summaries stay in the local record and run logs.
+  Alerts cover FAILED, READY_FOR_HUMAN, REVIEWED, and quota pauses. Foreman also
+  alerts when a different question becomes pending or checks turn red on a PR
+  already ready for human review. Failure alerts show the phase and render the
+  recorded reason as fixed text. Quota alerts show the saved retry time, and
+  decisions Foreman generates describe the action due. Agent-written questions,
+  raw errors, validation commands, and run summaries stay in the local record
+  and run logs.
   Native desktop notifications were dropped because they never reach a phone.
 
 ### Tooling
