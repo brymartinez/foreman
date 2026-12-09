@@ -30,6 +30,7 @@ type Config struct {
 	// KnowledgeDir holds what foreman learns, one directory per repository.
 	KnowledgeDir    string `yaml:"knowledge_dir"`
 	MaxReviewRounds int    `yaml:"max_review_rounds"`
+	RunFullSuite    bool   `yaml:"run_full_suite"`
 	// Keep retired settings readable so existing config files still load.
 	ReviewRounds   int  `yaml:"review_rounds,omitempty"`
 	FixRounds      int  `yaml:"fix_rounds,omitempty"`

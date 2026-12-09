@@ -65,6 +65,27 @@ func TestSettingsOverlayDefaults(t *testing.T) {
 	}
 }
 
+func TestFullSuiteIsOptIn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	t.Setenv("FOREMAN_CONFIG", path)
+	for _, tt := range []struct {
+		yaml string
+		want bool
+	}{
+		{yaml: "{}"},
+		{yaml: "run_full_suite: false"},
+		{yaml: "run_full_suite: true", want: true},
+	} {
+		if err := os.WriteFile(path, []byte(tt.yaml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load()
+		if err != nil || cfg.RunFullSuite != tt.want {
+			t.Errorf("%s: RunFullSuite = %t, err = %v", tt.yaml, cfg.RunFullSuite, err)
+		}
+	}
+}
+
 func TestTaskEffortDefaultsAndOverrides(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	t.Setenv("FOREMAN_CONFIG", path)

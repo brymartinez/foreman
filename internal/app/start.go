@@ -376,7 +376,7 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 			cur.Reset = nil
 		}
 		if prev == nil {
-			cur.Delegation.FullSuiteGate = a.FullSuiteGate && !confirmed
+			cur.Delegation.FullSuiteGate = a.FullSuiteGate
 			// Documents a portable import restored are the saved plan. A start whose
 			// issue has changed since finds the fingerprint stale and plans again.
 			if imp := cur.Imported; localDocuments && imp != nil && imp.Fingerprint != "" && len(imp.Documents) == len(task.PlanDocs) {

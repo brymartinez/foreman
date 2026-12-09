@@ -55,7 +55,7 @@ type App struct {
 	// ReplyToPRFeedback is disabled in the CLI. It remains available to exercise
 	// the older feedback flow in tests while stored tasks are migrated.
 	ReplyToPRFeedback bool
-	FullSuiteGate     bool // enabled in the CLI; every task copies it when it starts
+	FullSuiteGate     bool // copied from run_full_suite when a task starts
 	LocalIssues       LocalIssues
 	// Workspace is the shared store in notion or obsidian mode; nil in sqlite mode.
 	Workspace Workspace

@@ -4,6 +4,7 @@ worktrees_dir: ~/.local/share/foreman/worktrees
 repositories_dir: ~/.local/share/foreman/repositories
 log_dir: ~/.local/share/foreman/logs
 max_review_rounds: 3
+run_full_suite: false
 refresh: 60
 mentions: false
 default_source: github

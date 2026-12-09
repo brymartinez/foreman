@@ -120,7 +120,7 @@ func run(argv []string) int {
 	codex := agent.Codex{Bin: "codex", Exec: agent.RunCommand}
 	a := app.App{
 		ReplyToPRFeedback:    false,
-		FullSuiteGate:        true,
+		FullSuiteGate:        cfg.RunFullSuite,
 		Store:                st.Tasks,
 		Triage:               st.Triage,
 		GitHub:               github.New(),

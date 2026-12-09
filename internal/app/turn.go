@@ -217,6 +217,9 @@ func (a App) repairFailedCheckpoint(ctx context.Context, rec *task.Record, req t
 			Stage:    task.StageImplement, Step: agent.StepImplement,
 			Log: log, MaxBudgetUSD: a.ImplementerBudgetUSD, Profile: rec.Delegation.Profile,
 		}
+		if !rec.Delegation.FullSuiteGate {
+			in.Prompt += agent.ChangedTestsMessage
+		}
 		model := a.modelPolicy(rec.Delegation).Implementation
 		in.Model, in.ReasoningEffort = model.Model, model.ReasoningEffort
 		next, resumeErr := adapter.Resume(ctx, turn.Session, in)
@@ -239,7 +242,7 @@ func (a App) requireFullCheck(ctx context.Context, rec *task.Record, req turnReq
 	if res.err != nil || !finishesChange(status) || req.openBodyFile != "" {
 		return res
 	}
-	if rec.ConfirmedPlan != nil {
+	if rec.ConfirmedPlan != nil && !rec.Delegation.FullSuiteGate {
 		return a.checkConfirmedValidation(ctx, rec, res)
 	}
 	if !rec.Delegation.FullSuiteGate {

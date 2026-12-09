@@ -453,10 +453,15 @@ no config. Its `models` block fixes the provider and model for triage
 (`planning`), implementation, and review (`adversarial_review`). Each task
 saves its policy, so config edits affect new tasks only.
 
+Set `run_full_suite: true` to require the repository's full validation suite,
+including its local end-to-end checks. By default Foreman asks the implementer
+to run the tests it adds or changes. Tasks capture this setting when they start.
+
 Built-in defaults:
 
 ```yaml
 max_review_rounds: 3
+run_full_suite: false
 triage_dir: ~/.local/share/foreman/triage
 tasks_dir: ~/.local/share/foreman/tasks # legacy Markdown task import
 worktrees_dir: ~/.local/share/foreman/worktrees

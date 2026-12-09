@@ -742,7 +742,10 @@ the same commit. The commit message records why it changed.
   call and its process group. Zero disables each limit; negative values are invalid.
   These limits use the current config. Knowledge export and ingest are separate commands.
 - **The implementer reports repository checks.** Reuse coverage and add tests
-  for missing behavior. If a required check fails, the implementer compares
+  for missing behavior. By default the implementer runs only tests it added or
+  changed. If there are none, it reports how it checked the change for tests.
+  `run_full_suite: true` makes new tasks require the repository's full suite,
+  including its local end-to-end checks. If a required check fails, the implementer compares
   it against the unchanged base with the same command and setup. Foreman
   verifies the reported candidate and base revisions before accepting a
   `baseline_failure` and discloses it on the PR. Other failed checks prevent
