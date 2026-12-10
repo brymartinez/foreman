@@ -825,7 +825,9 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 		resume += agent.BlockerEvidenceInstructions(rec.RecurringBlockers(findings))
 	}
 	if resume != "" && !planning {
-		if d.LocalDocuments {
+		if rec.ConfirmedPlan != nil {
+			resume += "\nKeep working documents local. Follow the confirmed implementation plan and the developer's decisions. If another material plan change is needed, return blocked with questions that name the affected step and explain why it must change.\n"
+		} else if d.LocalDocuments {
 			resume += "\nKeep working documents local. Follow the checked Implementation plan and verify its requirements. If it must change, return plan_revision with the affected step and reason.\n"
 		} else {
 			resume += agent.RequirementsValidationInstruction

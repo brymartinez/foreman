@@ -44,7 +44,15 @@ func (a App) codeReview(ctx context.Context, rec *task.Record, kind task.ReviewK
 	if self {
 		model = models.Implementation
 	}
-	if rec.ConfirmedPlan == nil && d.Action != nil && d.Action.Kind == action.Kind &&
+	previous := rec.LatestCompeting()
+	if rec.ConfirmedPlan != nil && !self {
+		if previous != nil && !previous.Skipped && previous.Head != "" &&
+			previous.BaseRef == action.BaseRef && previous.BaseHead == base {
+			if _, err := a.Worktrees.ChangedPaths(ctx, d.Worktree, previous.Head, head); err == nil {
+				action.FromHead = previous.Head
+			}
+		}
+	} else if rec.ConfirmedPlan == nil && d.Action != nil && d.Action.Kind == action.Kind &&
 		d.Action.Head == head && d.Action.BaseHead == base && d.Action.BaseRef == d.BaseRef &&
 		d.Action.FromHead != "" && d.Action.FromHead != head {
 		if paths, err := a.Worktrees.ChangedPaths(ctx, d.Worktree, d.Action.FromHead, head); err == nil && len(paths) > 0 {
@@ -56,9 +64,18 @@ func (a App) codeReview(ctx context.Context, rec *task.Record, kind task.ReviewK
 		fullRevision = rec.FullResult.Revision
 	}
 	brief := agent.ReviewBrief{BaseHead: base, FromHead: action.FromHead, Head: head, Passes: a.reviewRounds(), FullSuiteRevision: fullRevision}
-	previous := rec.LatestCompeting()
 	if p := rec.ConfirmedPlan; p != nil {
 		brief.Acceptance = p.Acceptance
+		for _, decision := range rec.Decisions {
+			if decision.Answer == "" || decision.BaselineValidation {
+				continue
+			}
+			switch decision.Question.Issue {
+			case reviewBudgetQuestion, replaceSessionQuestion:
+				continue
+			}
+			brief.ScopeDecisions = append(brief.ScopeDecisions, decision)
+		}
 		brief.PreviousBlockers = previous.OpenBlockers()
 		if previous != nil && previous.BlockerCorrection != nil && previous.BlockerCorrection.Head == head {
 			brief.CorrectionEvidence = previous.BlockerCorrection.Evidence

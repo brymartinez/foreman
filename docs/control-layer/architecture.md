@@ -701,8 +701,9 @@ the same commit. The commit message records why it changed.
   decisions, and chosen branch in the task record. The issue description fingerprint
   guards the first turn.
   Foreman uses the existing launch claim to start once confirmation is saved.
-  The implementer receives the confirmed plan. A material scope change returns
-  a blocking question to the maintainer.
+  The implementer receives the confirmed plan. If the plan needs a material
+  change, the implementer returns `blocked` with a question for the maintainer.
+  An approved answer supersedes any conflicting acceptance criterion.
 - **Merge lessons sit outside the agent workflow.** Refresh records lessons
   after GitHub confirms the merge.
 - **Stage model policy is explicit:** `models.planning`, `models.implementation`,
@@ -776,11 +777,15 @@ the same commit. The commit message records why it changed.
 
 ### Review
 
-- **One reviewer checks each candidate.** Every pass uses a fresh read-only
-  session with the pinned full base-to-head diff, the acceptance criteria,
-  and any prior blockers to recheck. Foreman stores the revisions, verdict,
-  and priority-ordered findings. The implementation transcript and PR prose
-  stay out of the reviewer brief.
+- **One reviewer checks each candidate.** The first review uses the pinned
+  base-to-head diff. A follow-up on the same base uses the diff from the last
+  reviewed commit when Foreman verifies its ancestry. The reviewer reports
+  new regressions in that diff and rechecks open blockers on the candidate,
+  even when the diff is empty. A changed base or unverified ancestry requires
+  a full diff. Each review starts in a fresh read-only session with the
+  acceptance criteria and later approved decisions. Foreman stores the
+  revisions, verdict, and priority-ordered findings. The implementation
+  transcript and PR prose stay out of the reviewer brief.
 - **Priority sets the publication gate.** P0 through P2 receive stable IDs and
   remain open until a reviewer explicitly resolves them with evidence on the
   pinned candidate. Omitting a blocker keeps it open. A correction for a

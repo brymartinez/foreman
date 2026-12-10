@@ -170,6 +170,7 @@ type ReviewBrief struct {
 	Passes             int
 	FullSuiteRevision  string
 	Acceptance         string
+	ScopeDecisions     []task.Decision
 	PreviousBlockers   []task.Finding
 	CorrectionEvidence []task.BlockerEvidence
 }
@@ -188,8 +189,17 @@ func ReviewPrompt(b ReviewBrief) string {
 	if b.Acceptance != "" {
 		s.WriteString("\nUse null blockerId for new findings and an empty resolvedBlockers list if none were closed.\nUse severity P0 for critical failure, P1 for serious failure, P2 for material correctness or requirements gaps, P3 for low-impact issues, and P4 for minor improvements. Return changes_requested when listing findings and clean when there are no findings.\n")
 		s.WriteString("\n## Acceptance criteria\n\n" + b.Acceptance + "\n\n")
+		if len(b.ScopeDecisions) > 0 {
+			s.WriteString("## Developer decisions\n\nApply the answered decisions in order. The latest decision takes precedence wherever it changes an earlier decision or acceptance criterion.\n\n")
+			for _, d := range b.ScopeDecisions {
+				fmt.Fprintf(&s, "Question: %s\nDecision: %s\n\n", d.Question.Issue, d.Answer)
+			}
+		}
+		if b.FromHead != "" {
+			s.WriteString("Report new findings only for regressions caused by the assigned changes. Read unchanged code only for context or to verify an open blocker.\n\n")
+		}
 		if len(b.PreviousBlockers) > 0 {
-			s.WriteString("Account for every open blocker on this revision. If the underlying behavior still fails, report the current failing case with its existing blockerId, even if the steps or location changed. Use resolvedBlockers with the ID, fixed or invalid status, and concrete evidence when closing a blocker. An omitted blocker stays open.\n\n")
+			s.WriteString("Account for every open blocker on this revision. If the in-scope behavior still fails, report the current failing case with its existing blockerId, even if the steps or location changed. Use resolvedBlockers with the ID, fixed or invalid status, and concrete evidence when closing a blocker. If a developer decision removed the requirement from scope, cite it and resolve the blocker as invalid. An omitted blocker stays open.\n\n")
 			writeFindings(&s, b.PreviousBlockers)
 			for _, e := range b.CorrectionEvidence {
 				fmt.Fprintf(&s, "\nImplementer evidence for %s (verify independently):\n- Original case: %s\n- Recurring case: %s\n", e.ID, e.Original, e.Recurrence)

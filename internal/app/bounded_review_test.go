@@ -33,6 +33,11 @@ func TestBoundedReviewCountsCompletedPassesAndRepeatsDecision(t *testing.T) {
 	f := newFixture()
 	key := confirmedReviewTask(t, &f, 3)
 	ctx := context.Background()
+	f.wt.changed = map[string][]string{
+		"commit1..commit2": {"retry.go"},
+		"commit2..commit3": {"retry.go"},
+		"commit3..commit4": {"retry.go"},
+	}
 	for i := 1; i <= 4; i++ {
 		f.wt.checkpointHeads = append(f.wt.checkpointHeads, fmt.Sprintf("commit%d", i))
 		turn := reviewReadyTurn(fmt.Sprintf("sid-%d", i), proposedBody)
@@ -57,7 +62,8 @@ func TestBoundedReviewCountsCompletedPassesAndRepeatsDecision(t *testing.T) {
 		len(f.claude.reviewed) != 0 || openTurns(f) != 0 || rec.Delegation.PR != 0 {
 		t.Fatalf("review cap: state=%s reviews=%d budget=%+v pr=%d", rec.State, len(rec.Reviews), rec.Delegation.ReviewBudget, rec.Delegation.PR)
 	}
-	if rec.Reviews[0].Findings[0].Severity != "P2" || !strings.Contains(f.codex.reviewed[1], "basehead...commit2") ||
+	if rec.Reviews[0].Findings[0].Severity != "P2" || !strings.Contains(f.codex.reviewed[0], "basehead...commit1") ||
+		rec.Reviews[1].FromHead != "commit1" || !strings.Contains(f.codex.reviewed[1], "commit1..commit2") ||
 		!strings.Contains(f.codex.reviewed[1], "4xx retried") {
 		t.Fatalf("wrong finding order or correction review prompt: %s", f.codex.reviewed[1])
 	}
@@ -73,6 +79,9 @@ func TestBoundedReviewCountsCompletedPassesAndRepeatsDecision(t *testing.T) {
 	rec = f.store.recs[key]
 	if rec.State != task.NeedsDecision || rec.Delegation.ReviewBudget != (task.ReviewBudget{Limit: 4, Used: 4}) {
 		t.Fatalf("extension: state=%s budget=%+v", rec.State, rec.Delegation.ReviewBudget)
+	}
+	if rec.Reviews[3].FromHead != "commit3" || !strings.Contains(f.codex.reviewed[3], "commit3..commit4") {
+		t.Fatalf("approved extra round reviewed the wrong range: %s", f.codex.reviewed[3])
 	}
 	rec.Delegation.RunnerLog = filepath.Join(t.TempDir(), "issue.log")
 	if _, err := f.app.Respond(ctx, key, "B"); err != nil {

@@ -284,8 +284,12 @@ confirmed triage decisions before delegation.
    If a required check fails, the implementer compares it with the unchanged base.
    A reproduced baseline failure is disclosed in the PR. A new failure or an
    inconclusive comparison prevents publication.
-4. A fresh read-only reviewer checks the full pinned diff and the acceptance
-   criteria. Foreman records P0 through P4 findings in order. P0 through P2 go
+4. A fresh read-only reviewer checks the full pinned diff on the first round.
+   On the same base, follow-ups check what changed since the previous reviewed
+   commit and recheck open blockers. If the base changes or Foreman cannot
+   verify the previous commit's ancestry, the reviewer uses the full diff.
+   The reviewer gets the acceptance criteria and later approved decisions.
+   Foreman records P0 through P4 findings in order. P0 through P2 go
    back to the implementer for correction and stay open under stable IDs until
    the reviewer records evidence that they are fixed or invalid. Recurring
    blockers need verification of both the original and latest case before
