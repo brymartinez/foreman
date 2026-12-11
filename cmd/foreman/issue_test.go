@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/brymartinez/foreman/internal/app"
 	"github.com/brymartinez/foreman/internal/cli"
 	"github.com/brymartinez/foreman/internal/task"
-	"github.com/brymartinez/foreman/internal/tui"
 )
 
 func runCmd(t *testing.T, st state, stdin string, argv ...string) (code int, out, errs string) {
@@ -142,13 +142,13 @@ func TestExportMarkdownWritesEveryTaskForObsidian(t *testing.T) {
 	}
 }
 
-func TestTriagePromptNamesTheExactSaveCommand(t *testing.T) {
-	local := triagePrompt("/bin/foreman", tui.TriageRequest{Key: task.Key{Source: task.Local, ExternalID: "L-0000002A"}, Title: "Fix"})
-	if !strings.Contains(local, "issue triage L-0000002A --file") || !strings.Contains(local, "issue show L-0000002A") {
-		t.Errorf("local prompt:\n%s", local)
-	}
-	gh := triagePrompt("/bin/foreman", tui.TriageRequest{Key: task.Key{Repo: "acme/web", Number: 5}, Title: "Fix"})
-	if !strings.Contains(gh, "acme/web#5") || strings.Contains(gh, "issue triage") {
-		t.Errorf("GitHub prompt:\n%s", gh)
+func TestTriagePromptUsesSelectedIssueAndRequiresConfirmation(t *testing.T) {
+	for _, key := range []task.Key{{Repo: "acme/web", Number: 5}, {Source: task.Local, ExternalID: "L-0000002A"}} {
+		prompt := triagePrompt(key, app.Issue{Title: "Fix", Body: "Issue scope"}, "Keep the existing schedule.", "/tmp/plan.json")
+		for _, want := range []string{"Issue scope", "Keep the existing schedule.", "/tmp/plan.json", "Only after explicit confirmation", "confirmation starts implementation"} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("prompt for %v lacks %q", key, want)
+			}
+		}
 	}
 }

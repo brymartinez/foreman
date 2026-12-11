@@ -4,8 +4,8 @@
 # repository, GitHub account, or model is touched. The dashboard is driven in a
 # pseudo-terminal by scripts/tui-drive.py, which needs python3.
 #
-#   scripts/e2e.sh            run every scenario
-#   scripts/e2e.sh runner     run the named scenarios
+#   scripts/e2e.sh            run the current workflow scenarios
+#   scripts/e2e.sh simplified run the normal PR and manual handoff only
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -145,8 +145,7 @@ models:
 notifications:
   enabled: false
 EOF
-	mkdir -p "$sandbox/tasks" "$sandbox/stages"
-	cp "$root"/defaults/stages/*.md "$sandbox/stages/"
+	mkdir -p "$sandbox/tasks"
 	export FOREMAN_CONFIG="$sandbox/config.yaml" E2E_STATE="$state" E2E_ORIGIN="$sandbox/origin.git"
 	export PATH="$sandbox/bin:$PATH"
 
@@ -239,6 +238,14 @@ EOF
 full() { printf '"validation":[{"command":"go test ./...","passed":true,"scope":"full"}],"fullSuite":{"status":"run","revision":"%s","docOnly":[],"explanation":null}' "$(git rev-parse HEAD)"; }
 for arg in "$@"; do case "$arg" in sonnet|opus) echo "claude model=$arg" >>"$E2E_STATE/models.log" ;; esac; done
 prompt=$2
+if [[ "${@: -1}" == *"You are the interactive triage agent"* ]]; then
+  path=$(printf '%s\n' "${@: -1}" | sed -n 's/.*next to "\([^"]*\)".*/\1/p')
+  [ -n "$path" ] || exit 1
+  echo '{"status":"confirmed_plan","summary":"Confirmed","confirmedPlan":{"plan":"Add retry handling.","acceptance":"Retry 5xx only.","decisions":"Keep other calls unchanged."}}' >"$path.tmp"
+  mv "$path.tmp" "$path"
+  echo "claude triage" >>"$E2E_STATE/agents.log"
+  exit 0
+fi
 if [[ "$prompt" == *"You are the self-reviewer"* || "$prompt" == *"You are the adversarial reviewer"* || "$prompt" == *"You are reviewing this change"* ]]; then
   role=self-review
   [[ "$prompt" == *"adversarial reviewer"* ]] && role=adversarial-review
@@ -335,6 +342,9 @@ elif [[ " $* " == *" --resume "* || "$2" == *"You are correcting the latest revi
 				touch "$E2E_STATE/correction-committed"
 				echo '{"type":"result","session_id":"s1","subtype":"success","structured_output":{"status":"review_ready","summary":"Committed the correction but returned an invalid assessment","reviewAssessment":{"round":0,"rejected":[]}}}'
 				exit 0
+			fi
+			if [[ "$2" == *"## Recurring blockers and their original cases"* && -f "$E2E_STATE/priority-blocker" ]]; then
+				assessment+=',"blockerEvidence":[{"id":"R1-B1","original":"404 check passed","recurrence":"Retry guard trace recorded"}]'
 			fi
 			# focused-fixes: the fix runs focused checks only and reports no full result.
 			v=$(full)
@@ -475,7 +485,7 @@ if [[ "$prompt" == *"You evaluate one finished task"* ]]; then
 fi
 review_role=
 [[ "$prompt" == *"You are the self-reviewer"* ]] && review_role=self-review
-[[ "$prompt" == *"You are the adversarial reviewer"* || "$prompt" == *"You are the competing reviewer"* || "$prompt" == *"You are reviewing this change"* ]] && review_role=adversarial-review
+[[ "$prompt" == *"You are the adversarial reviewer"* || "$prompt" == *"You are the competing reviewer"* || "$prompt" == *"You are reviewing this change"* || "$prompt" == *"You are reviewing this revision"* ]] && review_role=adversarial-review
 if [ -n "$review_role" ]; then
   echo "codex review" >>"$E2E_STATE/agents.log"
   if [ -f "$E2E_STATE/codex-exhausted" ]; then
@@ -504,6 +514,12 @@ echo '{"type":"thread.started","thread_id":"t1"}'
 echo "$$" >"$E2E_STATE/review-agent.pid"
 sleep "${E2E_REVIEW_SLEEP:-0}"
 echo '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":20,"reasoning_output_tokens":5}}'
+if [ -f "$E2E_STATE/priority-blocker" ]; then
+  blocker_id=null
+  [[ "$prompt" != *"R1-B1"* ]] || blocker_id='"R1-B1"'
+  printf '{"verdict":"changes_requested","summary":"Retry guard still missing","findings":[{"category":"defect","severity":"P2","file":"widgets.go","line":2,"summary":"Retried non-5xx responses","detail":"A 404 must return without retrying.","blockerId":%s}]}\n' "$blocker_id" >"$last"
+  exit 0
+fi
 if { [ "$review_role" = adversarial-review ] && [ -f "$E2E_STATE/findings-once" ]; } || { [ "$review_role" = self-review ] && [ -f "$E2E_STATE/self-findings-once" ]; }; then
 	rm -f "$E2E_STATE/findings-once" "$E2E_STATE/self-findings-once"
 	echo '{"verdict":"changes_requested","summary":"429 is missing","findings":[{"category":"defect","severity":"blocking","file":"widgets.go","line":1,"summary":"429 is not retried","detail":"retry 429 too"}]}' >"$last"
@@ -641,9 +657,6 @@ scenario_runner() {
 	check "the task records self-review usage" contains "$sandbox/tasks/acme-widgets-42.md" "step: self_review"
 	task 42 sd >"$sandbox/show.txt"
 	check "the show pane lists the plan" contains "$sandbox/show.txt" "Requirements and Implementation plan saved in the local task file"
-	rm "$sandbox/stages/pr.md"
-	check "a missing stage file stops foreman" bash -c "! dash -- 2>'$sandbox/err.txt'"
-	check "and names the file" contains "$sandbox/err.txt" "stages/pr.md"
 }
 
 scenario_review_before_pr() {
@@ -1194,11 +1207,9 @@ scenario_tui() {
 
 	# The terminal check runs before the config is read, so nothing a piped `foreman`
 	# never needed can make it fail where it used to print usage.
-	mv "$sandbox/stages/implement.md" "$sandbox/implement.md"
 	foreman </dev/null >"$sandbox/broken.txt" 2>&1
-	check "a missing stage file still gets usage on a pipe" test $? -eq 0
+	check "a pipe prints usage without the dashboard" test $? -eq 0
 	check "and prints usage, not the error" contains "$sandbox/broken.txt" "-a, --auto"
-	mv "$sandbox/implement.md" "$sandbox/stages/implement.md"
 
 	local saved="$sandbox/home/.local/share/foreman/state.json" version
 	version=$("$work/foreman" --version)
@@ -1710,8 +1721,56 @@ scenario_notion_live() {
 	unset FOREMAN_PROBE_TASKS_SOURCE
 }
 
-scenarios=${*:-runner review_before_pr retry_committed_correction self_assessment complete_diff_review quota_pause full_check final_check_stop plan_reuse notify logs inbox inbox_lifecycle rereview conflicts respond cancel reset feedback conflict tui history local account knowledge_transfer obsidian notion}
-for s in $scenarios; do "scenario_$s"; done
+triage_42() {
+	assign 42
+	dash -- refreshed 'pick=acme/widgets#42' 'keys=f' confirm-branch 'wait=Triage session ended'
+}
+
+scenario_simplified() {
+	echo "simplified: confirmed plan, bounded review, and manual merge lesson"
+	setup simple-pass
+	check "confirmation starts without a second delegation" triage_42
+	check "the reviewed change opens a PR" eventually 25 test -s "$state/pr-942.json"
+	check "the reviewer sees a local candidate" contains "$state/review-origin.log" "local"
+	check "there is one review" test "$(grep -c '^codex review$' "$state/agents.log")" = 1
+
+	setup simple-handoff
+	touch "$state/priority-blocker"
+	check "confirmation starts the blocked task" triage_42
+	check "three reviews ask for a decision" wait_status "NEEDS_DECISION"
+	check "three reviews have completed" test "$(grep -c '^codex review$' "$state/agents.log")" = 3
+	check "the blocked task has no PR" test ! -e "$state/pr-942.json"
+	check "choosing a handoff opens no fourth review" dash -- refreshed keys=l 'pick=acme/widgets#42' 'keys=\rB\r' 'wait=HANDED_OFF'
+	check "the handoff contains the outstanding priority" bash -c "grep -qF '[P2]' '$sandbox/logs/'*-handoff-*.md"
+
+	local branch="feat/42-add-retries" head stamp out
+	head=$(git -C "$sandbox/worktrees/acme-widgets/$branch" rev-parse HEAD)
+	stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+	jq -n --arg branch "$branch" --arg head "$head" --arg at "$stamp" '{
+		number: 942, url: "https://github.com/acme/widgets/pull/942", state: "MERGED",
+		headRefName: $branch, headRefOid: $head, baseRefName: "main",
+		title: "fix: add retries", body: "Closes #42", createdAt: $at, mergedAt: $at
+	}' >"$state/pr-942.json"
+	jq -s . "$state/pr-942.json" >"$state/pr-list.json"
+	out="$sandbox/knowledge.md"
+	check "the next dashboard refresh catches the manual merge" dash -- refreshed print
+	check "the merged lesson can be exported" foreman knowledge export acme/widgets -o "$out"
+	check "the log holds one manual merge lesson" test "$(grep -c '"manual_handoff":true' "$out")" = 1
+}
+
+scenarios=${*:-simplified}
+for s in $scenarios; do
+	case "$s" in
+		simplified | runner) scenario_simplified ;;
+		knowledge_transfer) scenario_knowledge_transfer ;;
+		notion_live)
+			echo "The legacy Notion workflow probe is retired. Run scripts/probe-notion.sh without --workflow to check connectivity." >&2
+			exit 2 ;;
+		*)
+			echo "Scenario '$s' used the retired planner workflow. Use 'simplified' for the current workflow." >&2
+			exit 2 ;;
+	esac
+done
 if [ $failures -gt 0 ]; then
 	echo "$failures check(s) failed"
 	exit 1

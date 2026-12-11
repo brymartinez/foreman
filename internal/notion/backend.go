@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -777,6 +778,32 @@ func (b *Backend) AppendKnowledge(ctx context.Context, p workspace.KnowledgePubl
 	blocks, err := b.C.blocksOf(ctx, ref)
 	if err != nil {
 		return err
+	}
+	// Refresh listings can lag a completed publication. Check the current
+	// event identities before sending merge lessons to the append endpoint.
+	if slices.ContainsFunc(p.Append, func(e knowledge.Event) bool { return e.Type == knowledge.MergedLesson }) {
+		have := map[string]bool{}
+		for _, block := range blocks {
+			if !block.ownsSection(ref, logTitle) {
+				continue
+			}
+			kids, err := b.C.blocksOf(ctx, block.ID)
+			if err != nil {
+				return err
+			}
+			events, _ := knowledge.ReadLog(logText(kids))
+			for _, e := range events {
+				have[e.ID] = true
+			}
+		}
+		events := make([]knowledge.Event, 0, len(p.Append))
+		for _, e := range p.Append {
+			if !have[e.ID] {
+				events = append(events, e)
+				have[e.ID] = true
+			}
+		}
+		p.Append = events
 	}
 	// The log goes first, so a publish cut short after it still leaves the events.
 	if len(p.Append) > 0 {

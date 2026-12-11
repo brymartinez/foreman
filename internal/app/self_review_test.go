@@ -252,8 +252,8 @@ func TestLocalChangeIsSelfReviewedBeforeTheCompetingReviewAndThePR(t *testing.T)
 	}
 	p := f.claude.reviewed[0]
 	if !strings.Contains(p, "Assigned diff command: `git diff --no-ext-diff --no-textconv --ignore-submodules=none basehead...commit1 --`") ||
-		!strings.Contains(p, "self-review instructions") {
-		t.Errorf("local self-review prompt lacks the assigned diff or stage instructions:\n%s", p)
+		!strings.Contains(p, "fresh read-only session") {
+		t.Errorf("local self-review prompt lacks the assigned diff or read-only instruction:\n%s", p)
 	}
 	for _, leak := range []string{"Proposed pull request description", proposedTitle, "Retry 5xx only.", "## Confirmed triage scope"} {
 		if strings.Contains(p, leak) {

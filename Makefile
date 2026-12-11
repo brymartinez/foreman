@@ -1,9 +1,5 @@
-# make setup builds foreman, installs it, and copies the default stage instructions
-# routing file, and config file.
 BIN_DIR ?= $(HOME)/.local/bin
-# Foreman reads global stage files from stages/ next to its config file.
 CONFIG_DIR ?= $(if $(FOREMAN_CONFIG),$(dir $(FOREMAN_CONFIG)),$(HOME)/.config/foreman)
-STAGES_DIR := $(CONFIG_DIR:/=)/stages
 
 .PHONY: setup build install config test
 
@@ -18,11 +14,9 @@ install: build
 	rm -f $(BIN_DIR)/foreman
 	cp dist/foreman $(BIN_DIR)/foreman
 
-# Existing stage, routing, and config files are yours, so config never overwrites them. It
-# reports each stage file that differs from its default, with a command to replace it.
+# Keep existing routing and config files.
 config:
-	mkdir -p "$(STAGES_DIR)"
-	@sh scripts/install-stages.sh "$(CURDIR)/defaults/stages" "$(STAGES_DIR)"
+	mkdir -p "$(CONFIG_DIR)"
 	@dest="$(CONFIG_DIR:/=)/config.yaml"; \
 	if [ -e "$$dest" ]; then echo "kept $$dest"; \
 	else install -m 600 defaults/config.yaml "$$dest" && echo "wrote $$dest"; fi
@@ -32,4 +26,3 @@ config:
 
 test:
 	go vet ./... && go test ./...
-	sh scripts/install-stages_test.sh

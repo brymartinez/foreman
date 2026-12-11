@@ -153,30 +153,45 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 		return nil, fmt.Errorf("%s is %s", issueLabel(key, issue.Identifier), issue.State)
 	}
 	localDocuments, trackerTriage := a.Triage != nil, true
-	if existing != nil && existing.Delegation != nil {
-		d := existing.Delegation
-		localDocuments, trackerTriage = d.LocalDocuments, !d.LocalDocuments || d.TrackerTriage
-		if !trackerTriage {
-			if _, err := a.localTriage(key); err != nil {
-				return nil, err
-			}
-		}
-	} else if localDocuments {
-		_, err := a.localTriage(key)
-		if err != nil && !errors.Is(err, ErrAwaitingTriage) {
-			return nil, err
-		}
-		trackerTriage = errors.Is(err, ErrAwaitingTriage)
-	}
-	if trackerTriage && key.Source == task.Local {
-		// Only confirmed local triage counts for a local issue; no label can stand in.
-		return nil, ErrAwaitingTriage
-	}
-	if trackerTriage && !slices.Contains(issue.Labels, "triaged") {
-		if localDocuments {
+	confirmed := existing != nil && existing.ConfirmedPlan != nil && !existing.ConfirmedPlan.Stale
+	if a.MaxReviewRounds > 0 || confirmed {
+		if !confirmed {
 			return nil, ErrAwaitingTriage
 		}
-		return nil, fmt.Errorf("%s no longer has the triaged label", issueLabel(key, issue.Identifier))
+		plan := existing.ConfirmedPlan
+		if (existing.Delegation == nil || firstConfirmedTurn(existing)) && plan.Fingerprint != task.DescriptionFingerprint(issue.Body) {
+			if err := a.expireConfirmedPlan(ctx, key, plan.Fingerprint); err != nil {
+				return nil, err
+			}
+			return nil, ErrAwaitingTriage
+		}
+		localDocuments, trackerTriage = true, false
+	} else {
+		if existing != nil && existing.Delegation != nil {
+			d := existing.Delegation
+			localDocuments, trackerTriage = d.LocalDocuments, !d.LocalDocuments || d.TrackerTriage
+			if !trackerTriage {
+				if _, err := a.localTriage(key); err != nil {
+					return nil, err
+				}
+			}
+		} else if localDocuments {
+			_, err := a.localTriage(key)
+			if err != nil && !errors.Is(err, ErrAwaitingTriage) {
+				return nil, err
+			}
+			trackerTriage = errors.Is(err, ErrAwaitingTriage)
+		}
+		if trackerTriage && key.Source == task.Local {
+			// Only confirmed local triage counts for a local issue; no label can stand in.
+			return nil, ErrAwaitingTriage
+		}
+		if trackerTriage && !slices.Contains(issue.Labels, "triaged") {
+			if localDocuments {
+				return nil, ErrAwaitingTriage
+			}
+			return nil, fmt.Errorf("%s no longer has the triaged label", issueLabel(key, issue.Identifier))
+		}
 	}
 
 	prior, continuePR, err := a.priorPR(ctx, existing)
@@ -190,6 +205,9 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 		branch = prior.HeadRefName
 	} else {
 		branch = req.BranchName
+		if branch == "" && confirmed {
+			branch = existing.ConfirmedPlan.BranchName
+		}
 		if branch == "" {
 			proposal := proposeBranch(req.BranchType, key, issue)
 			if proposal.Uncertain {
@@ -305,6 +323,9 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 				cur.Delegation.Planner = prev.Planner
 			}
 			cur.Delegation.Action = prev.Action
+			cur.Delegation.ReviewBudget = prev.ReviewBudget
+			cur.Delegation.HandoffPath = prev.HandoffPath
+			cur.Delegation.StartedAt = prev.StartedAt
 			cur.Delegation.Implementer.ID = prev.Implementer.ID
 			if !prev.LocalDocuments && !cur.PlanPosted() && prev.Planner.ID == "" && prev.Action == nil && prev.PR == 0 && prev.LocalHead == "" {
 				cur.Delegation.Planner = prev.Implementer
@@ -321,6 +342,24 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 			cur.Delegation.PlanDigest = prev.PlanDigest
 			cur.Delegation.PlanDraft = clonePlanDraft(prev.PlanDraft)
 			cur.Delegation.PlanImplementationPending = prev.PlanImplementationPending
+		}
+		if confirmed {
+			plan := cur.ConfirmedPlan
+			if plan == nil || plan.Stale || plan.Fingerprint != existing.ConfirmedPlan.Fingerprint {
+				return nil, ErrAwaitingTriage
+			}
+			d := cur.Delegation
+			d.Planner = task.Session{}
+			d.ReviewBeforePR, d.SkipSelfReview = true, true
+			if d.ReviewBudget.Limit == 0 {
+				d.ReviewBudget.Limit = a.MaxReviewRounds
+				if d.ReviewBudget.Limit == 0 {
+					d.ReviewBudget.Limit = 3
+				}
+			}
+			d.ScopeDigest = task.Digest(plan.Brief())
+			d.PlanScopeDigest = d.ScopeDigest
+			d.PlanDigest = task.Digest(plan.Fingerprint + "\n" + plan.Brief())
 		}
 		// The pin belongs to the task, not the agent, so every restart keeps it.
 		if prev != nil {
@@ -385,7 +424,9 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 		}
 		if prev != nil && prev.Models != nil && prev.Implementer.Agent == req.Agent {
 			cur.Delegation.Models = prev.Models
-			cur.Delegation.Planner.Agent = prev.Models.Planning.Agent
+			if !confirmed {
+				cur.Delegation.Planner.Agent = prev.Models.Planning.Agent
+			}
 			cur.Delegation.Reviewer = prev.Models.AdversarialReview.Agent
 		}
 		if was != task.PRClosed && prev != nil && prev.Branch == wt.Branch {
@@ -614,6 +655,9 @@ func (a App) startableBy(rec *task.Record, owner string) error {
 	if rec == nil {
 		return nil
 	}
+	if rec.Delegation != nil && rec.Delegation.HandoffPath != "" {
+		return errors.New("this task was handed off for work outside Foreman")
+	}
 	ref := fmt.Sprintf("%s#%d", rec.Repo, rec.Number)
 	if a.resetting(rec) && (owner == "" || rec.Reset.Cleanup.Owner != owner) {
 		if rec.Reset.Cleanup.Owner == resetOwner {
@@ -635,7 +679,7 @@ func (a App) startableBy(rec *task.Record, owner string) error {
 		}
 		return nil
 	case task.Paused:
-		return fmt.Errorf("%s is paused for provider quota; refresh to resume when it is due", ref)
+		return fmt.Errorf("%s is paused for provider quota; press t on the task to retry now", ref)
 	case task.NeedsDecision:
 		return fmt.Errorf("%s is waiting for your decision; answer it from the dashboard's delegated work", ref)
 	case task.Reviewed:

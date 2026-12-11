@@ -82,8 +82,9 @@ type PullRequest struct {
 	Body  string
 	Title string
 	// ClosedAt and MergedAt are zero while the PR is open. A merged PR has both.
-	ClosedAt time.Time
-	MergedAt time.Time
+	CreatedAt time.Time
+	ClosedAt  time.Time
+	MergedAt  time.Time
 }
 
 const (
@@ -314,12 +315,6 @@ type AgentAdapter interface {
 	Review(ctx context.Context, in agent.StartInput) (agent.ReviewOutcome, error)
 }
 
-// StageInstructionResolver loads the developer's instructions for a workflow stage:
-// the global layer, then repoRoot/.foreman. Missing files resolve to empty.
-type StageInstructionResolver interface {
-	Resolve(repoRoot string, stage task.Stage) (task.StageInstructions, error)
-}
-
 // Runners launches and observes the detached per-task runner process.
 type Runners interface {
 	// Spawn passes token to the runner, which must hold the task's launch claim.
@@ -335,13 +330,17 @@ type Runners interface {
 	SpawnLearn(key task.Key) error
 }
 
-// Alert is one announcement to the developer: a task moved into a state that needs
-// them. URL is the PR when the task has one, else the issue, and may be empty.
+// Alert describes a task interruption or handoff. URL is the PR when the task has
+// one, else the issue, and may be empty.
 type Alert struct {
 	State         task.State
 	Cancelled     bool // a FAILED run that was stopped rather than failing on its own
 	PreviousState task.State
 	FailureReason task.FailureReason
+	RetryAt       time.Time
+	Decision      string // Foreman-authored action for Discord
+	PendingCount  int
+	CIFailed      bool
 	Key           task.Key
 	URL           string
 }
@@ -357,7 +356,12 @@ func (a Alert) Label() string {
 		}
 		return "Run failed"
 	case task.ReadyForHuman:
+		if a.CIFailed {
+			return "PR checks failed"
+		}
 		return "Ready for human review"
+	case task.Paused:
+		return "Paused for provider quota"
 	case task.Reviewed:
 		return "PR feedback to answer"
 	}

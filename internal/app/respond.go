@@ -63,6 +63,20 @@ func (a App) respond(ctx context.Context, key task.Key, raw, expect string) (*ta
 			action.ID = ""
 			action.Started = false
 		}
+		if d.Question.Issue == reviewBudgetQuestion && cur.ConfirmedPlan != nil {
+			d.Answer, d.AnsweredAt, d.DeliveredAt = answer, now, now
+			switch answer {
+			case optionText(continueReview):
+				cur.Delegation.ReviewBudget.Limit++
+			case optionText(createHandoff):
+				if err := a.saveManualHandoff(cur, d.AskedAt, now); err != nil {
+					return nil, err
+				}
+				return cur, nil
+			default:
+				return nil, errors.New("choose A to continue one round or B to create the handoff")
+			}
+		}
 		if d.BaselineValidation {
 			if answer != optionText(baselineRetry) && answer != optionText(baselinePublish) {
 				return nil, fmt.Errorf("choose A to rerun validation or B to open the reviewed pull request")

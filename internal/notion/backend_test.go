@@ -1068,3 +1068,20 @@ func TestOversizedConfirmedTriageIsRefusedNotCutShort(t *testing.T) {
 		t.Fatalf("stored scope changed: %v", err)
 	}
 }
+
+func TestMergeLessonRetryAppendsToNotionOnce(t *testing.T) {
+	b, _, _ := newBackend(t)
+	ctx := context.Background()
+	event := knowledge.NewMergeLesson("o/r", 42, time.Unix(1, 0), true, "Checks passed.", "Manual handoff.", "")
+	pub := workspace.KnowledgePublish{Repo: "o/r", Append: []knowledge.Event{event}}
+	for i := 0; i < 2; i++ {
+		if err := b.AppendKnowledge(ctx, pub); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := b.KnowledgeEntriesFor(ctx, "o/r")
+	if err != nil || len(entries) != 1 || entries[0].Bad != 0 || len(entries[0].Events) != 1 ||
+		entries[0].Events[0].ID != event.ID {
+		t.Fatalf("merge lesson log = %+v, %v", entries, err)
+	}
+}

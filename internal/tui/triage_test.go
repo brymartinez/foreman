@@ -19,10 +19,48 @@ func awaiting(repo task.Repo, n int, title string) app.InboxEntry {
 
 func TestFTriagesTheSelectedIssueAwaitingTriage(t *testing.T) {
 	m := Model{Width: 100, Height: 30}
-	m.SetInbox([]app.InboxEntry{awaiting("a/b", 1, "First")})
+	issue := awaiting("a/b", 1462, "First")
+	m.SetInbox([]app.InboxEntry{issue})
 	a := press(&m, rune_('f'))
-	if a.Kind != ActionTriage || a.Triage.Key != (task.Key{Repo: "a/b", Number: 1}) || a.Triage.Title != "First" {
-		t.Fatalf("f = %+v", a)
+	if a.Kind != ActionPropose || requestKey(a.Start) != issue.Item.Key {
+		t.Fatalf("f = %+v; want a branch proposal for %v", a, issue.Item.Key)
+	}
+	m.Proposed(a.ProposalSeq, app.BranchProposal{Name: "fix/1462-first"}, nil)
+	if !strings.Contains(footer(m), "enter triage") {
+		t.Errorf("branch footer = %q; want triage action", footer(m))
+	}
+	m.Key(rune_(' '))
+	m.Key(rune_('x'))
+	if a = m.Key(Key{Kind: KeyEnter}); a.Kind != ActionNone || m.Mode != TypingBranch {
+		t.Fatalf("invalid branch = %+v in mode %v; want to keep editing", a, m.Mode)
+	}
+	m.Key(Key{Kind: KeyBackspace})
+	m.Key(Key{Kind: KeyBackspace})
+	a = press(&m, rune_('-'), rune_('x'), Key{Kind: KeyEnter})
+	if a.Kind != ActionTriage || a.Triage != (TriageRequest{Key: issue.Item.Key, Title: "First", BranchName: "fix/1462-first-x"}) {
+		t.Fatalf("confirm edited branch = %+v; want to triage the selected issue on the edited branch", a)
+	}
+	if containsIssue(m.starting, issue.Item.Key) {
+		t.Fatal("opening the interview left the branch proposal reserved")
+	}
+}
+
+func TestTriagedGitHubIssueAwaitsPlan(t *testing.T) {
+	e := awaiting("a/b", 1282, "Welcome series")
+	e.Item.Labels = []string{"triaged"}
+	e.Item.Reasons = []task.InboxReason{task.Assigned}
+	m := autoModel(1, e)
+	if detail := strings.Join(inboxPane(m).rows[0].lines, " "); !strings.Contains(detail, "awaiting plan") || strings.Contains(detail, "awaiting triage") {
+		t.Errorf("inbox detail = %q; want awaiting plan", detail)
+	}
+	if starts := m.AutoStarts(); len(starts) != 0 {
+		t.Errorf("auto starts = %v; want none before plan confirmation", starts)
+	}
+	if action := press(&m, Key{Kind: KeyEnter}); action.Kind != ActionNone || !strings.Contains(m.Message, "Awaiting plan") {
+		t.Errorf("Enter = %v, message %q; want awaiting plan", action.Kind, m.Message)
+	}
+	if action := press(&m, rune_('f')); action.Kind != ActionPropose || requestKey(action.Start) != e.Item.Key {
+		t.Errorf("f = %+v; want a branch proposal before planning for %v", action, e.Item.Key)
 	}
 }
 
@@ -31,8 +69,48 @@ func TestFTriagesALocalIssueByItsStableID(t *testing.T) {
 	e.Item.Key = task.Key{Source: task.Local, ExternalID: "L-0000002A"}
 	m := Model{Width: 100, Height: 30}
 	m.SetInbox([]app.InboxEntry{e})
-	if a := press(&m, rune_('f')); a.Kind != ActionTriage || a.Triage.Key != e.Item.Key {
-		t.Fatalf("f on a local issue = %+v", a)
+	a := press(&m, rune_('f'))
+	if a.Kind != ActionRepository || requestKey(a.Start) != e.Item.Key {
+		t.Fatalf("f on a local issue = %+v; want repository choice for %v", a, e.Item.Key)
+	}
+	m.RepositoryProposed(a.ProposalSeq, app.RepositoryProposal{Repo: "a/b"}, nil)
+	a = press(&m, Key{Kind: KeyEnter})
+	key := e.Item.Key
+	key.Repo = "a/b"
+	if a.Kind != ActionPropose || requestKey(a.Start) != key {
+		t.Fatalf("confirm repository = %+v; want branch proposal for %v", a, key)
+	}
+	m.Proposed(a.ProposalSeq, app.BranchProposal{Name: "fix/local-work"}, nil)
+	if a = press(&m, Key{Kind: KeyEnter}); a.Kind != ActionTriage || a.Triage.Key != key || a.Triage.BranchName != "fix/local-work" {
+		t.Fatalf("confirm branch = %+v; want triage with resolved repository and branch", a)
+	}
+}
+
+func TestTriageOfFailedDelegationKeepsItsBranch(t *testing.T) {
+	e := awaiting("a/b", 1462, "Retry")
+	e.Delegated, e.State = true, task.Failed
+	m := Model{Width: 100, Height: 30}
+	m.SetInbox([]app.InboxEntry{e})
+	if a := press(&m, rune_('f')); a.Kind != ActionTriage || a.Triage.Key != e.Item.Key || a.Triage.BranchName != "" {
+		t.Fatalf("f on a failed delegation = %+v; want triage with no new branch choice", a)
+	}
+}
+
+func TestCancelTriageBranchAndDelegateAnotherIssue(t *testing.T) {
+	m := Model{Width: 100, Height: 30}
+	triageIssue := awaiting("a/b", 1462, "First")
+	readyIssue := awaiting("a/b", 1463, "Second")
+	readyIssue.Triaged = true
+	m.SetInbox([]app.InboxEntry{triageIssue, readyIssue})
+	a := press(&m, rune_('f'))
+	m.Proposed(a.ProposalSeq, app.BranchProposal{Name: "fix/1462-first"}, nil)
+	a = press(&m, Key{Kind: KeyEscape}, Key{Kind: KeyDown}, Key{Kind: KeyEnter}, rune_('1'), Key{Kind: KeyEnter})
+	if a.Kind != ActionPropose || requestKey(a.Start) != readyIssue.Item.Key {
+		t.Fatalf("delegate after canceling triage = %+v; want a branch proposal for %v", a, readyIssue.Item.Key)
+	}
+	m.Proposed(a.ProposalSeq, app.BranchProposal{Name: "fix/1463-second"}, nil)
+	if a = press(&m, Key{Kind: KeyEnter}); a.Kind != ActionStart || a.Start.BranchName != "fix/1463-second" {
+		t.Fatalf("confirm regular branch after canceling triage = %+v; want start", a)
 	}
 }
 

@@ -59,6 +59,18 @@ func (a App) RunTask(ctx context.Context, key task.Key, pid int, token string, l
 		}
 		fmt.Fprintf(log, "foreman: runner %d finished: %s%s\n", pid, last.State, summary)
 	}()
+	if a.MaxReviewRounds > 0 && rec.ConfirmedPlan == nil {
+		_, err := a.update(final, key, existing(func(cur *task.Record) {
+			stamp := cur.Delegation.StartedAt
+			if stamp.IsZero() {
+				stamp = a.Now()
+			}
+			if err := a.saveManualHandoff(cur, stamp, a.Now()); err != nil {
+				failTask(cur, task.FailurePlanSources, err.Error(), a.Now())
+			}
+		}))
+		return err
+	}
 	if stop := pendingStopDecision(rec); stop != nil {
 		path, err := a.writeStopHandoff(rec, *stop)
 		if err != nil {
@@ -254,6 +266,25 @@ func (r *taskRun) loop(next step) error {
 // scopeBoundary re-reads triage before every stage. A changed scope invalidates
 // prior plan and code reviews. A missing or unreadable scope stops the run.
 func (r *taskRun) scopeBoundary(next step) (step, bool, error) {
+	if plan := r.rec.ConfirmedPlan; plan != nil {
+		if next != stepImplement || !firstConfirmedTurn(r.rec) {
+			return next, false, nil
+		}
+		issue, err := r.a.TriageIssue(r.ctx, r.rec.Key)
+		if err == nil && plan.Fingerprint == task.DescriptionFingerprint(issue.Body) {
+			return next, false, nil
+		}
+		if err == nil {
+			err = errors.New("issue changed before implementation; confirm an updated triage plan")
+		}
+		rec, saveErr := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+			cur.ConfirmedPlan.Stale = issue.State == "open"
+			failTask(cur, task.FailurePlanSources, err.Error(), r.a.Now())
+		}))
+		r.rec = rec
+		return stepDone, true, saveErr
+	}
+
 	scope, err := r.a.readRunScope(r.ctx, r.rec)
 	if err != nil {
 		rec, saveErr := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
@@ -489,6 +520,9 @@ func (r *taskRun) pickUpReview() (step, error) {
 // review checks the current change. A task starts with its configured review.
 // Findings go back to the implementer. A clean competing review advances the task.
 func (r *taskRun) review() (step, error) {
+	if r.rec.ConfirmedPlan != nil {
+		return r.boundedReview()
+	}
 	a := r.a
 	// Every change, including the first and one after a fix, is reviewed as a PR that
 	// merges cleanly into its latest base. Check before the first review of the change.
@@ -690,6 +724,9 @@ func (a App) reviewRounds() int {
 // needsPlan is true until every planning document is on the issue. A task that
 // already has a PR is handled by taskRun.forcePlan at the start of its next run.
 func (a App) needsPlan(rec *task.Record) bool {
+	if rec.ConfirmedPlan != nil {
+		return false
+	}
 	if d := rec.Delegation; d.LocalDocuments {
 		return !rec.PlanPosted() || d.PlanDigest == "" || d.PlanScopeDigest != d.ScopeDigest
 	}
@@ -734,6 +771,14 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 	if req.finalCheck != nil {
 		action.Kind = task.FinalCheckAction
 		in.Purpose = "final_check"
+		if check := req.finalCheck; rec.ConfirmedPlan != nil && check.BaseHead != "" {
+			action.Head, action.BaseHead = check.Head, check.BaseHead
+			in.Prompt = agent.CandidateValidationMessage(*check, rec.ConfirmedPlan.Brief()) + req.baselineMessage
+			if decs := rec.Undelivered(); len(decs) > 0 {
+				in.Prompt += "\n" + agent.ResumeMessage(decs, nil, false, true)
+			}
+			return a.callRole(ctx, rec, adapter, in, action)
+		}
 	} else if !planning && findings != nil && merge == nil && !d.ConflictPending {
 		action.Kind, action.ReviewRound = task.FixSelfAction, findings.Round
 		if findings.Kind == task.CompetingReview {
@@ -776,8 +821,13 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 	if atSelfReviewLimit {
 		resume += agent.SelfReviewLimitInstruction
 	}
+	if resume != "" && rec.ConfirmedPlan != nil && findings != nil && findings.Kind == task.CompetingReview {
+		resume += agent.BlockerEvidenceInstructions(rec.RecurringBlockers(findings))
+	}
 	if resume != "" && !planning {
-		if d.LocalDocuments {
+		if rec.ConfirmedPlan != nil {
+			resume += "\nKeep working documents local. Follow the confirmed implementation plan and the developer's decisions. If another material plan change is needed, return blocked with questions that name the affected step and explain why it must change.\n"
+		} else if d.LocalDocuments {
 			resume += "\nKeep working documents local. Follow the checked Implementation plan and verify its requirements. If it must change, return plan_revision with the affected step and reason.\n"
 		} else {
 			resume += agent.RequirementsValidationInstruction
@@ -797,7 +847,7 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 				resume += "\n" + agent.KnowledgeIntro + guidance
 			}
 		}
-		in.Prompt = resume
+		in.Prompt = resume + req.baselineMessage
 		return a.callRole(ctx, rec, adapter, in, action)
 	}
 	brief, err := a.brief(ctx, rec, log)
@@ -825,6 +875,11 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 	}
 	brief.Merge = merge
 	brief.LocalReview = d.BeforePR()
+	brief.ConfirmedPlan = rec.ConfirmedPlan != nil
+	if brief.ConfirmedPlan && brief.Correction && review.Kind == task.CompetingReview {
+		brief.OpenFindings = review.OpenBlockers()
+		brief.RecurringBlockers = rec.RecurringBlockers(review)
+	}
 	brief.FullSuite, brief.FinalCheck = d.FullSuiteGate, req.finalCheck
 	brief.FocusedOnly = d.FullSuiteGate && !needsFullResult(rec, req)
 	brief.PR, brief.Feedback, brief.Conflict = d.PR, feedbackItems(feedback), conflict
@@ -837,31 +892,22 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 			return agent.Turn{}, err
 		}
 	}
-	// The repo layer comes from the worktree: the committed .foreman/ on the base.
 	if planning {
-		plan, err := a.Stages.Resolve(d.Worktree, task.StagePlan)
-		if err != nil {
-			return agent.Turn{}, err
-		}
-		brief.Planning, brief.PlanInstructions = true, plan.Content()
+		brief.Planning = true
 		fmt.Fprintf(log, "foreman: starting %s in %s to write the plan\n", adapter.Name(), d.Worktree)
 	} else {
-		implement, err := a.Stages.Resolve(d.Worktree, task.StageImplement)
-		if err != nil {
-			return agent.Turn{}, err
+		if a.PRTemplate != nil && (rec.ConfirmedPlan == nil || !brief.Correction) {
+			brief.PRTemplate, err = a.PRTemplate(d.Worktree)
+			if err != nil {
+				return agent.Turn{}, err
+			}
 		}
-		brief.StageInstructions = implement.Content()
-		pr, err := a.Stages.Resolve(d.Worktree, task.StagePR)
-		if err != nil {
-			return agent.Turn{}, err
-		}
-		brief.PRInstructions = pr.Content()
 		fmt.Fprintf(log, "foreman: starting %s in %s\n", adapter.Name(), d.Worktree)
 	}
 	if brief.ReviewLimitReached {
 		brief.Knowledge = a.repoKnowledge(rec, Issue{Title: brief.Title, Body: brief.PlanText}, log)
 	}
-	in.Prompt = agent.ImplementationPrompt(brief)
+	in.Prompt = agent.ImplementationPrompt(brief) + req.baselineMessage
 	if planning {
 		if d.LocalDocuments && d.PlanRevision != "" {
 			in.Prompt += "\n## Implementation plan revision requested\n\n" + d.PlanRevision + "\n"
@@ -987,6 +1033,13 @@ func reviewTarget(rec *task.Record) string {
 }
 
 func (a App) reviewRequirements(ctx context.Context, rec *task.Record) (confirmedScope, string, error) {
+	if plan := rec.ConfirmedPlan; plan != nil {
+		if plan.Stale {
+			return confirmedScope{}, "", ErrAwaitingTriage
+		}
+		return confirmedScope{digest: rec.Delegation.ScopeDigest}, plan.Brief(), nil
+	}
+
 	scope, err := a.readRunScope(ctx, rec)
 	if err != nil {
 		return confirmedScope{}, "", err
@@ -1033,14 +1086,19 @@ func addUsage(total *task.Usage, turn task.Usage) {
 	}
 }
 
-// update is Store.Update plus the developer's notification: a task that moves into
-// a state that needs them announces it, whichever command or runner moved it. It also
-// marks a phase change on the task's attempt in the same write.
+// update records the attempt phase in the same write and announces interruptions
+// and handoffs after the write succeeds.
 func (a App) update(ctx context.Context, key task.Key, fn func(cur *task.Record) (*task.Record, error)) (*task.Record, error) {
 	var before task.State
+	var pendingBefore string
+	var ciFailedBefore bool
 	rec, err := a.Store.Update(ctx, key, func(cur *task.Record) (*task.Record, error) {
 		if cur != nil {
 			before = cur.State
+			if before == task.NeedsDecision {
+				pendingBefore = QuestionKey(cur)
+			}
+			ciFailedBefore = cur.CI != nil && cur.CI.State == task.CIFailing
 		}
 		next, err := fn(cur)
 		if err == nil && next != nil {
@@ -1054,10 +1112,14 @@ func (a App) update(ctx context.Context, key task.Key, fn func(cur *task.Record)
 	if err == nil && rec != nil && !(rec.Delegation != nil && rec.Delegation.Launch != nil && rec.Delegation.Launch.PID == os.Getpid()) {
 		a.publish(ctx, rec.Key)
 	}
-	if err == nil && rec != nil && rec.State != before {
-		a.notify(key, before, rec)
+	if err == nil && rec != nil {
+		if rec.State != before ||
+			rec.State == task.NeedsDecision && QuestionKey(rec) != pendingBefore ||
+			rec.State == task.ReadyForHuman && !ciFailedBefore && rec.CI != nil && rec.CI.State == task.CIFailing {
+			a.notify(key, before, rec)
+		}
 		// Finished work closes its local issue, which keeps it out of the inbox.
-		if rec.State == task.Done && key.Source == task.Local && a.LocalIssues != nil {
+		if rec.State == task.Done && before != task.Done && key.Source == task.Local && a.LocalIssues != nil {
 			_ = a.LocalIssues.Complete(ctx, key)
 		}
 	}
@@ -1068,23 +1130,59 @@ func (a App) notify(key task.Key, before task.State, rec *task.Record) {
 	if a.Notifier == nil {
 		return
 	}
+	alert := Alert{State: rec.State, PreviousState: before, Key: key, URL: rec.URL}
 	switch rec.State {
-	case task.NeedsDecision, task.Failed, task.ReadyForHuman, task.Reviewed:
-	default:
-		return
-	}
-	alert := Alert{State: rec.State, Key: key, URL: rec.URL}
-	if rec.State == task.Failed {
-		alert.PreviousState = before
+	case task.Failed:
 		if o := rec.LastOutcome; o != nil {
 			alert.Cancelled = o.Status == Cancelled
 			alert.FailureReason = o.FailureReason
 		}
+	case task.Paused:
+		if rec.LastOutcome == nil || rec.LastOutcome.QuotaPause == nil {
+			return
+		}
+		pause := rec.LastOutcome.QuotaPause
+		alert.PreviousState = pause.Stage
+		alert.RetryAt = pause.RetryAt
+		alert.FailureReason = task.FailureQuota
+	case task.NeedsDecision:
+		alert.Decision = decisionNotice(rec)
+		alert.PendingCount = rec.PendingCount()
+	case task.ReadyForHuman:
+		alert.CIFailed = rec.CI != nil && rec.CI.State == task.CIFailing
+	case task.Reviewed:
+	default:
+		return
 	}
 	if rec.Delegation != nil && rec.Delegation.PRURL != "" {
 		alert.URL = rec.Delegation.PRURL
 	}
 	_ = a.Notifier.Notify(alert)
+}
+
+func decisionNotice(rec *task.Record) string {
+	d := rec.Pending()
+	if d == nil {
+		return ""
+	}
+	switch {
+	case d.BaselineValidation:
+		return "A required check also failed on the unchanged base. Choose whether to rerun validation or open the reviewed PR with the failure disclosed."
+	case d.Question.Issue == reviewBudgetQuestion:
+		return "Choose whether to run one more review round or create a handoff for another agent."
+	case d.Question.Issue == replaceSessionQuestion:
+		return "The agent session is unavailable. Choose whether to replace it or pause the run."
+	case d.Question.Issue == planConflictIssue:
+		return "The issue changed after the plan was written. Choose whether to keep or revise the plan."
+	case rec.LastOutcome != nil && rec.LastOutcome.Status == "conflict_unresolved":
+		return "The agent could not repair the merge conflict. Choose whether to retry or have Foreman verify your resolution."
+	case d.Diagnosis != nil && d.Diagnosis.Kind == task.DiagnosedConflict:
+		return "Self-review found conflicting instructions. Choose which instruction to follow, continue fixing, or stop."
+	case d.Diagnosis != nil:
+		return "Self-review still has findings at the fix limit. Choose whether to continue fixing or stop."
+	default:
+		return "Open the task in Foreman to answer the pending question."
+	}
 }
 
 // brief gathers the durable task context the implementation prompt is built from.
@@ -1246,7 +1344,9 @@ func applyTurn(rec *task.Record, turn agent.Turn, pr *PullRequest, runErr error,
 		}
 		rec.Delegation.PR, rec.Delegation.PRURL, rec.Delegation.PRHead = pr.Key.Number, pr.URL, pr.HeadSHA
 		rec.Delegation.CheckpointNext = ""
-		rec.Validation = o.Validation
+		if rec.ConfirmedPlan == nil {
+			rec.Validation = o.Validation
+		}
 		rec.State = rec.ReviewStage()
 	case agent.Checkpoint, agent.ReviewReady:
 		// The step that follows enters its own stage before its turn.
@@ -1277,6 +1377,9 @@ func applyTurnResult(rec *task.Record, res turnResult, now time.Time) {
 	recordFull(rec, res)
 	if res.err != nil || res.turn.Outcome.Status != agent.ReviewReady {
 		return
+	}
+	if latest := rec.LatestCompeting(); res.blockerCorrection != nil && latest != nil {
+		latest.BlockerCorrection = res.blockerCorrection
 	}
 	o, d := res.turn.Outcome, rec.Delegation
 	d.LocalHead, d.ProposedTitle, d.ProposedBody = res.localHead, o.PRTitle, o.PRBody
@@ -1328,21 +1431,22 @@ func applyReview(rec *task.Record, kind task.ReviewKind, reviewer task.Agent, r 
 	head, proposal := rec.CurrentChange()
 	review := task.Review{
 		BaseRef: r.BaseRef, BaseHead: r.BaseHead, FromHead: r.FromHead,
-		Round:       len(rec.Reviews) + 1,
-		Kind:        kind,
-		Decisions:   task.DecisionsDigest(rec.Decisions),
-		Reviewer:    reviewer,
-		PR:          rec.Delegation.PR,
-		Head:        head,
-		Proposal:    proposal,
-		Clean:       r.Clean,
-		Skipped:     r.Skipped,
-		Summary:     r.Summary,
-		Limitations: r.Limitations,
-		Findings:    r.Findings,
-		At:          now,
-		Scope:       rec.Delegation.ScopeDigest,
-		Plan:        rec.Delegation.PlanDigest,
+		Round:            len(rec.Reviews) + 1,
+		Kind:             kind,
+		Decisions:        task.DecisionsDigest(rec.Decisions),
+		Reviewer:         reviewer,
+		PR:               rec.Delegation.PR,
+		Head:             head,
+		Proposal:         proposal,
+		Clean:            r.Clean,
+		Skipped:          r.Skipped,
+		Summary:          r.Summary,
+		Limitations:      r.Limitations,
+		ResolvedBlockers: r.ResolvedBlockers,
+		Findings:         r.Findings,
+		At:               now,
+		Scope:            rec.Delegation.ScopeDigest,
+		Plan:             rec.Delegation.PlanDigest,
 	}
 	rec.Reviews = append(rec.Reviews, review)
 	if r.Clean {

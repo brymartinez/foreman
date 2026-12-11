@@ -8,13 +8,13 @@ import (
 // fullSuiteRules tell the implementer how to tag its checks and report the full suite.
 // Foreman cannot judge evidence. It checks that the report names every path changed
 // since the full run, so the judgment of each path stays with the implementer.
-const fullSuiteRules = `- Use the validation recipe in .foreman/implement.md when it applies to the change. For checks the recipe does not cover, use the repository's documented checks. The full suite includes the end-to-end checks the repository requires for local validation.
+const fullSuiteRules = `- Use the repository's documented validation commands and setup. The full suite includes the end-to-end checks the repository requires for local validation.
 - Tag every check in "validation" with "scope": "focused" for a check of the paths you changed, "full" for a part of the full supported suite.
 - With "pr_opened" or "review_ready", report the full suite in "fullSuite":
   - When you ran it: status "run", revision the SHA of the commit it ran on (not a branch or HEAD), explanation null. If revision is the commit you hand in, docOnly is [].
   - When you reuse an earlier run because every path changed since is verified documentation-only: status "run", revision that run's commit SHA, and docOnly listing every path changed since it (` + "`git diff --name-only <revision> HEAD`" + `), each with its evidence. Do not copy that run's checks into "validation": it lists only the checks this turn ran. Foreman takes the run's full checks from the result it recorded for that revision.
   - When the repository has no identifiable full suite: status "unavailable", revision and docOnly null, and an explanation of what could not be verified. Still run and report the relevant checks.
-  - For a local "review_ready" outcome, if focused checks pass and every failed full check reproduces the same failure on the unchanged review base with the same setup, use status "baseline_failure". Set revision to the tested head SHA, baseRevision to the unchanged base SHA, docOnly to [], and explanation to the exact failed commands, matching errors on both revisions, and log locations. Keep failed full checks in validation. Stop rerunning the reproduced failures unless a relevant input changes. This permits review while leaving validation unresolved. This exception takes precedence over stage instructions to report a required check as "failed".
+  - For a local "review_ready" outcome, if focused checks pass and every failed full check reproduces the same failure on Foreman's pinned PR target commit with the same setup, report "baseline_failure" as described in the baseline validation instructions. Stop rerunning the reproduced failures unless a relevant input changes. This permits review while leaving validation unresolved. This exception takes precedence over repository instructions to report a required check as "failed".
   - Set baseRevision to null for every other fullSuite status.
   - Null when this turn requires only focused checks and has no reusable full result.
 - A path is documentation-only only when repository-specific evidence shows it cannot affect behavior or the supported suite, such as the test, build, or generation configuration that shows nothing reads it. Cite that evidence. A name, extension, or directory alone is not evidence: README, Markdown, reStructuredText, and .txt files can be test, build, or generated inputs, and a documentation-only file can live outside a docs directory.
@@ -49,14 +49,23 @@ const FullSuiteMessage = "\nTag each check with its scope and report the full su
 // result, such as the first implementation turn resumed with answers.
 const FirstRunMessage = "\nTag each check with its scope and report the full suite in \"fullSuite\":\n\n" + firstRunRule + fullSuiteRules
 
+// BaselineValidationMessage identifies the exact base to use if validation fails.
+func BaselineValidationMessage(target, revision string) string {
+	if revision == "" {
+		return "\n## Baseline validation\n\nForeman could not pin the remote PR target commit. A baseline exception is unavailable for this turn.\n"
+	}
+	return fmt.Sprintf("\n## Baseline validation\n\nForeman pinned the remote PR target %s at %s. If a required check fails, run the same command with the same setup in a separate disposable worktree at that exact SHA. Fetch the target if the commit is missing locally. Keep the candidate worktree intact.\n\nIf every failure matches, report review_ready with fullSuite.status baseline_failure, revision set to the candidate SHA, baseRevision set to %s, docOnly empty, and explanation summarizing the reproduced failures. Put each failed check in validation with the exact command and put the matching failures and log locations for both runs in that check's baselineEvidence field. Set baselineEvidence to null for passing checks. Report failed for new or inconclusive failures.\n", target, revision, revision)
+}
+
 // MissingFullCheckMessage resumes a turn that finished a change without a full-suite
 // result that covers it.
 func MissingFullCheckMessage(status Status, head, reason string) string {
-	return fmt.Sprintf("Your %q outcome for %s has no full-suite result that covers it: %s. Foreman needs one before it hands the change on. Run the repository's full supported suite on the commit, or give documentation-only evidence for every path changed since your last full run. Diagnose failures using the implementation stage instructions. Commit any code fixes before rerunning the required checks. End with %q and the same other fields when the suite passes or qualifies for the baseline-failure exception below. Report \"failed\" with the cause and log for other unresolved failures.\n\n%s", status, short(head), reason, status, fullSuiteRules)
+	return fmt.Sprintf("Your %q outcome for %s has no full-suite result that covers it: %s. Foreman needs one before it hands the change on. Run the repository's full supported suite on the commit, or give documentation-only evidence for every path changed since your last full run. Diagnose failures using the repository instructions. Commit any code fixes before rerunning the required checks. End with %q and the same other fields when the suite passes or qualifies for the baseline-failure exception below. Report \"failed\" with the cause and log for other unresolved failures.\n\n%s", status, short(head), reason, status, fullSuiteRules)
 }
 
 // FinalCheck is a change whose full-suite result does not cover it at handoff.
 type FinalCheck struct {
+	BaseHead string // set when revalidating a confirmed candidate
 	Head     string
 	Reason   string   // why the stored result does not cover Head
 	Revision string   // the commit of the last full run, if any
@@ -79,7 +88,7 @@ func FinalCheckMessage(c FinalCheck) string {
 		s.WriteString("\n")
 	}
 	s.WriteString("1. Judge each changed path under the rules below. If every one is verified documentation-only, do not rerun the suite. Report the earlier revision with evidence for every path, and list only the checks this turn ran in \"validation\"; Foreman reuses the full checks it recorded for that revision.\n")
-	s.WriteString("2. Otherwise run the repository's full supported suite on the head. Diagnose failures using the implementation stage instructions. Commit any code fixes before rerunning the required checks. A new commit is reviewed again before handoff.\n")
+	s.WriteString("2. Otherwise run the repository's full supported suite on the head. Diagnose failures using the repository instructions. Commit any code fixes before rerunning the required checks. A new commit is reviewed again before handoff.\n")
 	s.WriteString("3. If the repository has no identifiable full suite, report it as unavailable with what could not be verified.\n\n")
 	if c.Local {
 		s.WriteString("Do not push or open a pull request. End with \"review_ready\", the same prTitle and prBody unless a fix changed what the change does, the validation, and \"fullSuite\". ")
@@ -97,4 +106,14 @@ func short(sha string) string {
 		return sha[:7]
 	}
 	return sha
+}
+
+// CandidateValidationMessage asks for new check evidence on the exact candidate
+// after the approved revision or an applicable baseline exception changed.
+func CandidateValidationMessage(c FinalCheck, plan string) string {
+	var s strings.Builder
+	fmt.Fprintf(&s, "## Validate the current candidate\n\nRun the relevant checks for candidate %s against base %s. Verify that HEAD is the candidate. Keep the worktree and branch at that commit. Do not edit tracked files, switch the branch, commit, push, or open a PR.\n\n%s\n\n", c.Head, c.BaseHead, plan)
+	verificationSection(&s, true)
+	s.WriteString("End with review_ready if validation passes or a baseline failure was reproduced. Report the checks this turn ran and provide a PR title and description for this candidate. Return failed for new or inconclusive failures, or blocked with a question if you need a decision.\n")
+	return s.String()
 }

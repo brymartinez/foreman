@@ -166,6 +166,8 @@ type frontmatter struct {
 	Title                     string                 `yaml:"title"`
 	URL                       string                 `yaml:"url"`
 	State                     task.State             `yaml:"state"`
+	MergeLesson               *task.MergeLesson      `yaml:"merge_lesson,omitempty"`
+	ConfirmedPlan             *task.ConfirmedPlan    `yaml:"confirmed_plan,omitempty"`
 	ImplementationAgent       task.Agent             `yaml:"implementation_agent,omitempty"`
 	Profile                   *task.Profile          `yaml:"profile,omitempty"`
 	Models                    *task.ModelPolicy      `yaml:"models,omitempty"`
@@ -199,6 +201,8 @@ type frontmatter struct {
 	LocalDocuments            bool                   `yaml:"local_documents,omitempty"`
 	LocalPlan                 *task.LocalPlan        `yaml:"local_plan,omitempty"`
 	PlanRevision              string                 `yaml:"plan_revision,omitempty"`
+	ReviewBudget              *task.ReviewBudget     `yaml:"review_budget,omitempty"`
+	HandoffPath               string                 `yaml:"handoff_path,omitempty"`
 	ReviewBeforePR            bool                   `yaml:"review_before_pr,omitempty"`
 	SkipSelfReview            bool                   `yaml:"skip_self_review,omitempty"`
 	LocalHead                 string                 `yaml:"local_head,omitempty"`
@@ -263,26 +267,28 @@ type ciFM struct {
 }
 
 type reviewFM struct {
-	Areas            []task.ReviewArea      `yaml:"areas,omitempty"`
-	Decisions        string                 `yaml:"decisions_digest,omitempty"`
-	RejectedFindings []task.RejectedFinding `yaml:"rejected_findings,omitempty"`
-	BaseRef          string                 `yaml:"base_ref,omitempty"`
-	BaseHead         string                 `yaml:"base_head,omitempty"`
-	FromHead         string                 `yaml:"from_head,omitempty"`
-	Round            int                    `yaml:"round"`
-	Kind             task.ReviewKind        `yaml:"kind,omitempty"`
-	Reviewer         task.Agent             `yaml:"reviewer"`
-	PR               int                    `yaml:"pr"`
-	Verdict          string                 `yaml:"verdict"`
-	Summary          string                 `yaml:"summary"`
-	Findings         []task.Finding         `yaml:"findings,omitempty"`
-	At               time.Time              `yaml:"at"`
-	Head             string                 `yaml:"head,omitempty"`
-	Proposal         string                 `yaml:"proposal,omitempty"`
-	Claims           string                 `yaml:"claims,omitempty"`
-	PRD              string                 `yaml:"prd,omitempty"`
-	Scope            string                 `yaml:"scope,omitempty"`
-	Plan             string                 `yaml:"plan,omitempty"`
+	ResolvedBlockers  []task.BlockerResolution `yaml:"resolved_blockers,omitempty"`
+	BlockerCorrection *task.BlockerCorrection  `yaml:"blocker_correction,omitempty"`
+	Areas             []task.ReviewArea        `yaml:"areas,omitempty"`
+	Decisions         string                   `yaml:"decisions_digest,omitempty"`
+	RejectedFindings  []task.RejectedFinding   `yaml:"rejected_findings,omitempty"`
+	BaseRef           string                   `yaml:"base_ref,omitempty"`
+	BaseHead          string                   `yaml:"base_head,omitempty"`
+	FromHead          string                   `yaml:"from_head,omitempty"`
+	Round             int                      `yaml:"round"`
+	Kind              task.ReviewKind          `yaml:"kind,omitempty"`
+	Reviewer          task.Agent               `yaml:"reviewer"`
+	PR                int                      `yaml:"pr"`
+	Verdict           string                   `yaml:"verdict"`
+	Summary           string                   `yaml:"summary"`
+	Findings          []task.Finding           `yaml:"findings,omitempty"`
+	At                time.Time                `yaml:"at"`
+	Head              string                   `yaml:"head,omitempty"`
+	Proposal          string                   `yaml:"proposal,omitempty"`
+	Claims            string                   `yaml:"claims,omitempty"`
+	PRD               string                   `yaml:"prd,omitempty"`
+	Scope             string                   `yaml:"scope,omitempty"`
+	Plan              string                   `yaml:"plan,omitempty"`
 	// Limitations are what the reviewer could not check.
 	Limitations []task.Limitation `yaml:"limitations,omitempty"`
 }
@@ -434,6 +440,7 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 			LocalDocuments:            fm.LocalDocuments,
 			LocalPlan:                 fm.LocalPlan,
 			PlanRevision:              fm.PlanRevision,
+			HandoffPath:               fm.HandoffPath,
 			ReviewBeforePR:            fm.ReviewBeforePR,
 			SkipSelfReview:            fm.SkipSelfReview,
 			LocalHead:                 fm.LocalHead,
@@ -475,6 +482,9 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 				return nil, fmt.Errorf("models.adversarial_review.agent is %q, but review_agent is %q", fm.Models.AdversarialReview.Agent, fm.ReviewAgent)
 			}
 		}
+		if fm.ReviewBudget != nil {
+			rec.Delegation.ReviewBudget = *fm.ReviewBudget
+		}
 		if fm.ReviewAgent != "" && fm.ReviewAgent != impl.Reviewer() && fm.ReviewAgent != impl {
 			return nil, fmt.Errorf("review_agent must be %q or %q, got %q", impl.Reviewer(), impl, fm.ReviewAgent)
 		}
@@ -514,6 +524,7 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 			return nil, fmt.Errorf("review round %d has unknown kind %q", r.Round, r.Kind)
 		}
 		rec.Reviews = append(rec.Reviews, task.Review{BaseRef: r.BaseRef, BaseHead: r.BaseHead, FromHead: r.FromHead, Round: r.Round, Kind: r.Kind, Reviewer: r.Reviewer, PR: r.PR, Clean: r.Verdict == "clean", Skipped: r.Verdict == "skipped", Summary: r.Summary, Findings: r.Findings, At: r.At, Head: r.Head, Proposal: r.Proposal,
+			ResolvedBlockers: r.ResolvedBlockers, BlockerCorrection: r.BlockerCorrection,
 			Claims: r.Claims, PRD: r.PRD, Scope: r.Scope, Plan: r.Plan, Limitations: r.Limitations, RejectedFindings: r.RejectedFindings, Decisions: r.Decisions, Areas: r.Areas})
 	}
 	if c := fm.CI; c != nil {
@@ -531,6 +542,8 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 			}
 		}
 	}
+	rec.ConfirmedPlan = fm.ConfirmedPlan
+	rec.MergeLesson = fm.MergeLesson
 	rec.Attempts = fm.Attempts
 	rec.Imported = fm.Imported
 	if r := fm.Reset; r != nil {
@@ -558,7 +571,7 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 
 func validState(s task.State) bool {
 	switch s {
-	case task.Discovered, task.NeedsDecision, task.ReadyForHuman, task.Reviewed, task.Done, task.Failed, task.Paused, task.PRClosed, task.LegacyWorking, task.LegacyReviewing:
+	case task.Discovered, task.NeedsDecision, task.ReadyForHuman, task.HandedOff, task.Reviewed, task.Done, task.Failed, task.Paused, task.PRClosed, task.LegacyWorking, task.LegacyReviewing:
 		return true
 	}
 	return s.Active()
@@ -566,15 +579,17 @@ func validState(s task.State) bool {
 
 func fromRecord(rec *task.Record) frontmatter {
 	fm := frontmatter{
-		Repo:       string(rec.Repo),
-		Number:     rec.Number,
-		Source:     rec.Source,
-		ExternalID: rec.ExternalID,
-		Identifier: rec.Identifier,
-		Kind:       rec.Kind,
-		Title:      rec.Title,
-		URL:        rec.URL,
-		State:      rec.State,
+		ConfirmedPlan: rec.ConfirmedPlan,
+		MergeLesson:   rec.MergeLesson,
+		Repo:          string(rec.Repo),
+		Number:        rec.Number,
+		Source:        rec.Source,
+		ExternalID:    rec.ExternalID,
+		Identifier:    rec.Identifier,
+		Kind:          rec.Kind,
+		Title:         rec.Title,
+		URL:           rec.URL,
+		State:         rec.State,
 	}
 	if d := rec.Delegation; d != nil {
 		fm.ImplementationAgent = d.Implementer.Agent
@@ -598,6 +613,10 @@ func fromRecord(rec *task.Record) frontmatter {
 		fm.PriorPR, fm.PRDigest = d.PriorPR, d.PRDigest
 		fm.CheckpointHead, fm.CheckpointNext, fm.Checkpoints = d.CheckpointHead, d.CheckpointNext, d.Checkpoints
 		fm.ConflictAttempts, fm.ConflictPending = d.ConflictAttempts, d.ConflictPending
+		fm.HandoffPath = d.HandoffPath
+		if d.ReviewBudget.Limit > 0 {
+			fm.ReviewBudget = &d.ReviewBudget
+		}
 		fm.ReviewBeforePR, fm.LocalHead, fm.ProposedTitle, fm.ProposedBody = d.ReviewBeforePR, d.LocalHead, d.ProposedTitle, d.ProposedBody
 		fm.TrackerTriage = d.TrackerTriage
 		fm.LocalDocuments, fm.LocalPlan, fm.PlanRevision = d.LocalDocuments, d.LocalPlan, d.PlanRevision
@@ -643,6 +662,7 @@ func fromRecord(rec *task.Record) frontmatter {
 			verdict = "skipped"
 		}
 		fm.Reviews = append(fm.Reviews, reviewFM{BaseRef: r.BaseRef, BaseHead: r.BaseHead, FromHead: r.FromHead, Round: r.Round, Kind: r.Kind, Reviewer: r.Reviewer, PR: r.PR, Verdict: verdict, Summary: r.Summary, Findings: r.Findings, At: r.At, Head: r.Head, Proposal: r.Proposal,
+			ResolvedBlockers: r.ResolvedBlockers, BlockerCorrection: r.BlockerCorrection,
 			Claims: r.Claims, PRD: r.PRD, Scope: r.Scope, Plan: r.Plan, Limitations: r.Limitations, RejectedFindings: r.RejectedFindings, Decisions: r.Decisions, Areas: r.Areas})
 	}
 	if c := rec.CI; c != nil {

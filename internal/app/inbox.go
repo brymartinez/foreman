@@ -48,13 +48,14 @@ type InboxReport struct {
 }
 
 type App struct {
-	Triage TriageStore
-	Store  TaskStore
-	GitHub GitHubClient
+	Triage          TriageStore
+	MaxReviewRounds int
+	Store           TaskStore
+	GitHub          GitHubClient
 	// ReplyToPRFeedback is disabled in the CLI. It remains available to exercise
 	// the older feedback flow in tests while stored tasks are migrated.
 	ReplyToPRFeedback bool
-	FullSuiteGate     bool // enabled in the CLI; every task copies it when it starts
+	FullSuiteGate     bool // copied from run_full_suite when a task starts
 	LocalIssues       LocalIssues
 	// Workspace is the shared store in notion or obsidian mode; nil in sqlite mode.
 	Workspace Workspace
@@ -70,7 +71,7 @@ type App struct {
 	Worktrees       WorktreeManager
 	Agents          map[task.Agent]AgentAdapter
 	Runners         Runners
-	Stages          StageInstructionResolver
+	PRTemplate      func(worktree string) (string, error)
 	WorktreesDir    string
 	RepositoriesDir string
 	ReviewRounds    int // reviewer passes per review; 0 means DefaultReviewRounds
@@ -148,7 +149,7 @@ func (a App) inboxView(ctx context.Context, allRepos bool, source task.Source) (
 		return InboxReport{}, err
 	}
 	recs = slices.DeleteFunc(recs, func(rec *task.Record) bool {
-		return rec.Key.Source == task.Local && rec.Delegation == nil && rec.Reset == nil
+		return rec.Key.Source == task.Local && rec.Delegation == nil && rec.Reset == nil && rec.ConfirmedPlan == nil
 	})
 	dead := a.deadRunners(recs)
 	if err := a.clearExited(ctx, recs); err != nil {
@@ -161,7 +162,9 @@ func (a App) inboxView(ctx context.Context, allRepos bool, source task.Source) (
 	if err := a.reap(ctx, recs, reapable(recs, dead, checked)); err != nil {
 		return InboxReport{}, err
 	}
-	a.startLearners(recs)
+	if a.MaxReviewRounds == 0 {
+		a.startLearners(recs)
+	}
 	items, truncated, sourceWarnings, available, err := a.discoverSources(ctx, source, allRepos)
 	if err != nil {
 		return InboxReport{}, err
@@ -175,7 +178,7 @@ func (a App) inboxView(ctx context.Context, allRepos bool, source task.Source) (
 	for _, item := range items {
 		if item.Key.Source == task.Local && item.Key.Repo == "" {
 			for _, rec := range recs {
-				if rec.Key.Source == task.Local && rec.Key.ExternalID == item.Key.ExternalID && (rec.Delegation != nil || rec.Reset != nil) {
+				if rec.Key.Source == task.Local && rec.Key.ExternalID == item.Key.ExternalID && (rec.Delegation != nil || rec.Reset != nil || rec.ConfirmedPlan != nil) {
 					item.Key = rec.Key
 					break
 				}
@@ -257,9 +260,9 @@ func (a App) inboxView(ctx context.Context, allRepos bool, source task.Source) (
 		hideMentionOnly(&report, stored)
 	}
 	if a.Triage != nil {
-		a.markLocalTriage(report.Current)
-		a.markLocalTriage(report.New)
-		a.markLocalTriage(report.Changed)
+		a.markLocalTriage(ctx, report.Current)
+		a.markLocalTriage(ctx, report.New)
+		a.markLocalTriage(ctx, report.Changed)
 	}
 	return report, nil
 }
@@ -392,7 +395,7 @@ func mergeObserved(cur, seen *task.Record) *task.Record {
 // does end a PR_CLOSED task: the branch stays unless its PR merged, so DONE loses no
 // work.
 func keepsState(r *task.Record) bool {
-	return r.Delegation != nil && r.Delegation.RunnerPID != 0
+	return r.Delegation != nil && (r.Delegation.RunnerPID != 0 || r.ConfirmedPlan != nil || r.Delegation.HandoffPath != "")
 }
 
 // releaseDead clears the pid of a dead runner that reap left alone because the gate

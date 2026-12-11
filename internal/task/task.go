@@ -51,6 +51,7 @@ const (
 	WaitingForCI  State = "WAITING_FOR_CI"
 	NeedsDecision State = "NEEDS_DECISION"
 	ReadyForHuman State = "READY_FOR_HUMAN"
+	HandedOff     State = "HANDED_OFF"
 	// Reviewed means the developer commented on the task's pull request and the agent
 	// has not answered yet. Resuming the task hands it those comments.
 	Reviewed State = "REVIEWED"
@@ -239,7 +240,14 @@ type PlanDraft struct {
 }
 
 // Delegation exists once the user has run start; tracked-only items have none.
+type ReviewBudget struct {
+	Limit int `yaml:"limit"`
+	Used  int `yaml:"used"`
+}
+
 type Delegation struct {
+	ReviewBudget   ReviewBudget
+	HandoffPath    string
 	LocalDocuments bool
 	TrackerTriage  bool // local planning with confirmed scope read from the tracker
 	LocalPlan      *LocalPlan
@@ -396,9 +404,10 @@ func (d *Delegation) LastConflict() ConflictAttempt {
 
 // Check is one validation command the implementation agent ran, as it reported it.
 type Check struct {
-	Command string     `json:"command" yaml:"command"`
-	Passed  bool       `json:"passed" yaml:"passed"`
-	Scope   CheckScope `json:"scope" yaml:"scope,omitempty"`
+	Command          string     `json:"command" yaml:"command"`
+	Passed           bool       `json:"passed" yaml:"passed"`
+	Scope            CheckScope `json:"scope" yaml:"scope,omitempty"`
+	BaselineEvidence string     `json:"baselineEvidence" yaml:"baseline_evidence,omitempty"`
 }
 
 // CheckScope tells a focused check from one in the repository's full supported suite.
@@ -450,9 +459,22 @@ func (f *FullResult) BaselineFor(head string) bool {
 	return f != nil && f.Baseline != nil && head != "" && f.Head == head
 }
 
-// AllowsHandoff accepts passing validation or a maintainer-approved baseline failure.
+// HasFullCheck reports whether the result includes a check from the full suite.
+func (f *FullResult) HasFullCheck() bool {
+	if f == nil {
+		return false
+	}
+	for _, check := range f.Checks {
+		if check.Scope == FullCheck {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowsHandoff accepts full-suite coverage or an approved exception with a full check.
 func (f *FullResult) AllowsHandoff(head string) bool {
-	return f.Covers(head) || f.BaselineFor(head) && f.Baseline.Approved
+	return f.Covers(head) || f.BaselineFor(head) && f.Baseline.Approved && f.HasFullCheck()
 }
 
 // Covers reports whether the result lets head be handed off: a verified run of head,
@@ -497,6 +519,8 @@ const (
 	FailureProviderSetup  FailureReason = "provider_setup"
 	FailureTokenBudget    FailureReason = "token_budget"
 	FailureValidation     FailureReason = "validation"
+	FailureNoValidation   FailureReason = "missing_validation"
+	FailurePlanChange     FailureReason = "plan_change_needs_decision"
 	FailurePlanSources    FailureReason = "plan_sources"
 	FailurePlanDocuments  FailureReason = "plan_documents"
 	FailurePlanPost       FailureReason = "plan_post"
@@ -667,7 +691,20 @@ func (r *Record) Undelivered() []Decision {
 	return out
 }
 
+// MergeLesson is the exact evidence captured when refresh observes a verified
+// merge. Recorded tells refresh it has reached the repository knowledge log.
+type MergeLesson struct {
+	PR            int       `yaml:"pr"`
+	MergedAt      time.Time `yaml:"merged_at"`
+	ManualHandoff bool      `yaml:"manual_handoff,omitempty"`
+	WentWell      string    `yaml:"went_well"`
+	WentWrong     string    `yaml:"went_wrong"`
+	Feedback      string    `yaml:"feedback,omitempty"`
+	Recorded      bool      `yaml:"recorded,omitempty"`
+}
+
 type Record struct {
+	MergeLesson *MergeLesson
 	Key
 	Identifier     string
 	Kind           Kind
@@ -688,8 +725,9 @@ type Record struct {
 	// that covers the change it hands off.
 	FullResult *FullResult
 	// Reviews are the review rounds, oldest first.
-	Reviews []Review
-	// Plan holds the planning documents posted on the issue, in PlanDocs order.
+	Reviews       []Review
+	ConfirmedPlan *ConfirmedPlan
+	// Plan holds the legacy planning documents posted on the issue, in PlanDocs order.
 	Plan []PlanComment
 	// Feedback is every comment on the task's PR foreman has read, and whether the
 	// agent has answered it.
@@ -743,6 +781,20 @@ func (d PlanDoc) Title() string {
 	return string(d)
 }
 
+// ConfirmedPlan is the single local artifact approved during interactive triage.
+type ConfirmedPlan struct {
+	Fingerprint string `yaml:"description_fingerprint" json:"-"`
+	BranchName  string `yaml:"branch_name,omitempty" json:"-"`
+	Text        string `yaml:"text" json:"plan"`
+	Acceptance  string `yaml:"acceptance" json:"acceptance"`
+	Decisions   string `yaml:"decisions,omitempty" json:"decisions"`
+	Stale       bool   `yaml:"stale,omitempty" json:"-"`
+}
+
+func (p ConfirmedPlan) Brief() string {
+	return "## Implementation plan\n\n" + p.Text + "\n\n## Acceptance criteria\n\n" + p.Acceptance
+}
+
 // PlanComment is a document foreman posted on the issue as its own comment.
 type PlanComment struct {
 	Doc               PlanDoc `yaml:"doc"`
@@ -769,6 +821,9 @@ type LocalPlan struct {
 
 // PlanPosted reports whether every planning document is saved.
 func (r *Record) PlanPosted() bool {
+	if r.ConfirmedPlan != nil {
+		return !r.ConfirmedPlan.Stale
+	}
 	if d := r.Delegation; d != nil && d.LocalDocuments {
 		if d.LocalPlan == nil {
 			return false
@@ -798,14 +853,23 @@ func (r *Record) SetPlanComment(c PlanComment) {
 }
 
 type Finding struct {
-	Severity string `json:"severity" yaml:"severity"` // blocking, should_fix
-	File     string `json:"file" yaml:"file,omitempty"`
-	Line     int    `json:"line" yaml:"line,omitempty"`
-	Summary  string `json:"summary" yaml:"summary"`
-	Detail   string `json:"detail" yaml:"detail,omitempty"`
+	BlockerID string `json:"blockerId,omitempty" yaml:"blocker_id,omitempty"`
+	Severity  string `json:"severity" yaml:"severity"` // blocking, should_fix
+	File      string `json:"file" yaml:"file,omitempty"`
+	Line      int    `json:"line" yaml:"line,omitempty"`
+	Summary   string `json:"summary" yaml:"summary"`
+	Detail    string `json:"detail" yaml:"detail,omitempty"`
 }
 
 // ReviewKind tells the implementer's own review from the competing agent's.
+// FindingPriority reports the rank of a P0-P4 finding.
+func FindingPriority(severity string) (int, bool) {
+	if len(severity) == 2 && severity[0] == 'P' && severity[1] >= '0' && severity[1] <= '4' {
+		return int(severity[1] - '0'), true
+	}
+	return 0, false
+}
+
 type ReviewKind string
 
 const (
@@ -826,6 +890,9 @@ type Limitation struct {
 }
 
 type Review struct {
+	ResolvedBlockers  []BlockerResolution
+	BlockerCorrection *BlockerCorrection
+
 	// Skipped records a controller waiver for an exhausted adversarial provider.
 	Skipped bool
 

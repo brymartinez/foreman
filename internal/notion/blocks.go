@@ -332,13 +332,7 @@ func (c *Client) readBody(ctx context.Context, page string) (pageBody, error) {
 			if err != nil {
 				return pageBody{}, err
 			}
-			var log strings.Builder
-			for _, k := range kids {
-				if k.Type == "code" {
-					log.WriteString(k.text())
-				}
-			}
-			body.Log += log.String()
+			body.Log += logText(kids)
 			continue
 		}
 		if b.ownsSection(page, descriptionTitle) {
@@ -430,6 +424,16 @@ func descriptionLines(blocks []blockObj) ([]string, int) {
 func (c *Client) replaceSection(ctx context.Context, page string, text, payload string) error {
 	kids := append(paragraphs(text), codeBlocks(payload)...)
 	return c.replaceOwnedSection(ctx, page, sectionTitle, endMarker, kids)
+}
+
+func logText(blocks []blockObj) string {
+	var text strings.Builder
+	for _, b := range blocks {
+		if b.Type == "code" {
+			text.WriteString(b.text())
+		}
+	}
+	return text.String()
 }
 
 // appendLog appends text to the page's knowledge log section, creating the section

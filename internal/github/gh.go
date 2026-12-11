@@ -496,7 +496,7 @@ func (c Client) repoView(ctx context.Context, dir string, args ...string) (app.R
 	return app.RepoInfo{Repo: repo, DefaultBranch: r.DefaultBranchRef.Name}, nil
 }
 
-const prFields = "number,url,state,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,body,title,closedAt,mergedAt"
+const prFields = "number,url,state,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,body,title,createdAt,closedAt,mergedAt"
 
 type prJSON struct {
 	Number            int       `json:"number"`
@@ -509,6 +509,7 @@ type prJSON struct {
 	Mergeable         string    `json:"mergeable"`
 	Body              string    `json:"body"`
 	Title             string    `json:"title"`
+	CreatedAt         time.Time `json:"createdAt"`
 	ClosedAt          time.Time `json:"closedAt"`
 	MergedAt          time.Time `json:"mergedAt"`
 }
@@ -525,6 +526,7 @@ func (p prJSON) toPR(repo task.Repo) app.PullRequest {
 		Mergeable:         mergeable(p.Mergeable),
 		Body:              p.Body,
 		Title:             p.Title,
+		CreatedAt:         p.CreatedAt,
 		ClosedAt:          p.ClosedAt,
 		MergedAt:          p.MergedAt,
 	}

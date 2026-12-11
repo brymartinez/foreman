@@ -30,7 +30,7 @@ func TestLoadPrecedence(t *testing.T) {
 	alt := filepath.Join(home, "alt.yaml")
 	os.WriteFile(alt, []byte("tasks_dir: /alt/tasks\n"), 0o644)
 	t.Setenv("FOREMAN_CONFIG", alt)
-	if cfg, _ = Load(); cfg.TasksDir != "/alt/tasks" || cfg.StagesDir != filepath.Join(home, "stages") {
+	if cfg, _ = Load(); cfg.TasksDir != "/alt/tasks" {
 		t.Fatalf("FOREMAN_CONFIG: %+v", cfg)
 	}
 
@@ -54,17 +54,35 @@ func TestSettingsOverlayDefaults(t *testing.T) {
 	if cfg.WorktreesDir != filepath.Join(home, "wt") || cfg.RepositoriesDir != filepath.Join(home, ".local/share/foreman/repositories") || cfg.LogDir != filepath.Join(home, ".local/share/foreman/logs") {
 		t.Errorf("dirs: %+v", cfg)
 	}
-	if cfg.ReviewRounds != 1 || cfg.FixRounds != 3 {
-		t.Errorf("rounds must load as their defaults so a materialized file shows them: %d %d", cfg.ReviewRounds, cfg.FixRounds)
-	}
-	if cfg.StagesDir != filepath.Join(home, ".config/foreman/stages") {
-		t.Errorf("stages dir = %s", cfg.StagesDir)
+	if cfg.MaxReviewRounds != 3 {
+		t.Errorf("max_review_rounds = %d, want 3", cfg.MaxReviewRounds)
 	}
 	if !cfg.Cleanup.OnDone || cfg.Cleanup.DeleteMergedBranch {
 		t.Errorf("cleanup: an explicit false must override its default, and unset keys keep theirs: %+v", cfg.Cleanup)
 	}
 	if !cfg.Mentions || cfg.Refresh != DefaultRefresh {
 		t.Errorf("unset mentions and refresh must keep today's behavior: %t %d", cfg.Mentions, cfg.Refresh)
+	}
+}
+
+func TestFullSuiteIsOptIn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	t.Setenv("FOREMAN_CONFIG", path)
+	for _, tt := range []struct {
+		yaml string
+		want bool
+	}{
+		{yaml: "{}"},
+		{yaml: "run_full_suite: false"},
+		{yaml: "run_full_suite: true", want: true},
+	} {
+		if err := os.WriteFile(path, []byte(tt.yaml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load()
+		if err != nil || cfg.RunFullSuite != tt.want {
+			t.Errorf("%s: RunFullSuite = %t, err = %v", tt.yaml, cfg.RunFullSuite, err)
+		}
 	}
 }
 

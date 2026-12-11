@@ -3,9 +3,8 @@ tasks_dir: ~/.local/share/foreman/tasks
 worktrees_dir: ~/.local/share/foreman/worktrees
 repositories_dir: ~/.local/share/foreman/repositories
 log_dir: ~/.local/share/foreman/logs
-review_rounds: 1
-skip_self_review: false
-fix_rounds: 3
+max_review_rounds: 3
+run_full_suite: false
 refresh: 60
 mentions: false
 default_source: github

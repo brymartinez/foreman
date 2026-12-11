@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"os"
 	"strings"
 	"testing"
 
@@ -31,55 +30,6 @@ func TestImplementationPromptAsksForCheckScopesAndTheFullSuiteReport(t *testing.
 	b.FullSuite = false
 	if strings.Contains(ImplementationPrompt(b), "## Validation") {
 		t.Error("a task without the gate was asked for a full-suite report")
-	}
-}
-
-func TestFullSuitePromptsPreferRepositoryValidationRecipe(t *testing.T) {
-	b := TaskBrief{
-		Key: task.Key{Repo: "a/b", Number: 7}, Branch: "feat/7",
-		BaseBranch: "main", Worktree: "/wt", FullSuite: true,
-	}
-	withRecipe := b
-	withRecipe.StageInstructions = "For the full suite, run make verify."
-	final := FinalCheck{Head: "c0ffee2", Reason: "the head changed", Local: true}
-	correction := withRecipe
-	correction.Correction = true
-
-	for name, prompt := range map[string]string{
-		"first implementation":          ImplementationPrompt(withRecipe),
-		"without a repository recipe":   ImplementationPrompt(b),
-		"initial implementation resume": FirstRunMessage,
-		"fresh correction":              ImplementationPrompt(correction),
-		"correction resume":             FullSuiteMessage,
-		"missing result retry":          MissingFullCheckMessage(ReviewReady, final.Head, final.Reason),
-		"final check":                   FinalCheckMessage(final),
-	} {
-		t.Run(name, func(t *testing.T) {
-			recipe := strings.Index(prompt, "Use the validation recipe in .foreman/implement.md")
-			fallback := strings.Index(prompt, "For checks the recipe does not cover, use the repository's documented checks")
-			if recipe < 0 || fallback <= recipe {
-				t.Error("validation prompt must prefer the repo recipe and fall back to documented checks")
-			}
-		})
-	}
-	if !strings.Contains(ImplementationPrompt(withRecipe), withRecipe.StageInstructions) {
-		t.Error("implementation prompt dropped the repository's command")
-	}
-}
-
-func TestDefaultImplementationStageLeavesTestTimingToForeman(t *testing.T) {
-	stage, err := os.ReadFile("../../defaults/stages/implement.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, duplicated := range []string{
-		"write tests for its acceptance criteria first",
-		"before the first review",
-		"Do not repeat the full suite for review fixes",
-	} {
-		if strings.Contains(string(stage), duplicated) {
-			t.Errorf("default stage repeats generated validation policy: %s", duplicated)
-		}
 	}
 }
 

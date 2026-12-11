@@ -853,7 +853,10 @@ func TestOldReviewPhaseMarksStillLoad(t *testing.T) {
 func TestStoreRoundTripsTheFullResultAndCheckScopes(t *testing.T) {
 	s := Markdown{Dir: t.TempDir()}
 	want := delegated()
-	want.Validation = []task.Check{{Command: "go test ./internal/app", Passed: true, Scope: task.FocusedCheck}, {Command: "go test ./...", Passed: true, Scope: task.FullCheck}}
+	want.Validation = []task.Check{
+		{Command: "go test ./internal/app", Passed: true, Scope: task.FocusedCheck},
+		{Command: "go test ./...", Scope: task.FullCheck, BaselineEvidence: "The same timeout appears in candidate.log and base.log."},
+	}
 	want.FullResult = &task.FullResult{
 		Head: "c0ffee2", Revision: "c0ffee1", Checks: []task.Check{{Command: "go test ./...", Passed: true, Scope: task.FullCheck}},
 		DocOnly: []task.DocOnlyPath{{Path: "docs/guide.md", Evidence: "no test or build reads docs/"}},
@@ -1012,5 +1015,28 @@ func TestQuotaPauseSurvivesReload(t *testing.T) {
 	}
 	if got.State != task.Paused || !reflect.DeepEqual(got.LastOutcome.QuotaPause, want.LastOutcome.QuotaPause) {
 		t.Fatalf("quota pause changed after reload: %s %+v", got.State, got.LastOutcome)
+	}
+}
+
+func TestReviewBlockerEvidenceRoundTrips(t *testing.T) {
+	s := Markdown{Dir: t.TempDir()}
+	want := delegated()
+	want.Reviews[0].Findings = []task.Finding{{BlockerID: "R1-B1", Severity: "P2", Summary: "404 retried"}}
+	want.Reviews[0].BlockerCorrection = &task.BlockerCorrection{
+		Head:     "corrected",
+		Evidence: []task.BlockerEvidence{{ID: "R1-B1", Original: "404 check passed", Recurrence: "Timeout check passed"}},
+	}
+	want.Reviews[1].ResolvedBlockers = []task.BlockerResolution{{ID: "R1-B1", Status: "fixed", Evidence: "Both checks verified"}}
+	if err := s.Save(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(ctx, want.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Reviews[0].Findings, want.Reviews[0].Findings) ||
+		!reflect.DeepEqual(got.Reviews[0].BlockerCorrection, want.Reviews[0].BlockerCorrection) ||
+		!reflect.DeepEqual(got.Reviews[1].ResolvedBlockers, want.Reviews[1].ResolvedBlockers) {
+		t.Fatalf("review blocker history did not round-trip: %+v", got.Reviews)
 	}
 }

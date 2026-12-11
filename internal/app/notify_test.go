@@ -38,6 +38,25 @@ func TestNotifiesEveryTransitionThatNeedsTheDeveloper(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, []string{title + ": Needs your decision"}},
+		{"provider quota pauses the task", func(t *testing.T, f fixture) {
+			key := started(t, f, startReq(t))
+			f.claude.err = &agent.QuotaError{Agent: task.Claude}
+			if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := f.app.Status(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{title + ": Paused for provider quota"}},
+		{"the gate flags a PR with failed CI once", func(t *testing.T, f fixture) {
+			reviewed(t, f)
+			setCI(f, failingCI)
+			for range 2 {
+				if _, _, err := f.app.Status(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, []string{title + ": PR checks failed"}},
 		{"a dead runner is reaped", func(t *testing.T, f fixture) {
 			key := started(t, f, startReq(t))
 			rec := f.store.recs[key]
@@ -59,6 +78,15 @@ func TestNotifiesEveryTransitionThatNeedsTheDeveloper(t *testing.T) {
 				}
 			}
 		}, []string{title + ": Ready for human review"}},
+		{"checks turn red on a PR already handed over", func(t *testing.T, f fixture) {
+			ready(t, f)
+			setCI(f, failingCI)
+			for range 2 {
+				if _, _, err := f.app.Status(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, []string{title + ": Ready for human review", title + ": PR checks failed"}},
 		{"a clean review and a merge stay quiet", func(t *testing.T, f fixture) {
 			reviewed(t, f)
 			setPR(f, "merged")
@@ -155,6 +183,32 @@ func TestNotifyExplainsFailedTurns(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertFailureAlert(t, f, task.Planning, tt.want)
+		})
+	}
+}
+
+func TestNotifyExplainsRejectedImplementationOutcomes(t *testing.T) {
+	tests := []struct {
+		name   string
+		status agent.Status
+		want   task.FailureReason
+	}{
+		{"review without validation", agent.ReviewReady, task.FailureNoValidation},
+		{"plan change without approval", agent.PlanRevision, task.FailurePlanChange},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture()
+			key := confirmedReviewTask(t, &f, 3)
+			f.wt.head = "commit1"
+			f.wt.checkpointHeads = []string{"commit1"}
+			f.claude.turn = reviewReadyTurn("implementer", proposedBody)
+			f.claude.turn.Outcome.Status = tt.status
+			f.claude.turn.Outcome.Validation = nil
+			if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			assertFailureAlert(t, f, task.Implementing, tt.want)
 		})
 	}
 }

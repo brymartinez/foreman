@@ -28,13 +28,14 @@ type Config struct {
 	RepositoriesDir string `yaml:"repositories_dir"`
 	LogDir          string `yaml:"log_dir"`
 	// KnowledgeDir holds what foreman learns, one directory per repository.
-	KnowledgeDir   string `yaml:"knowledge_dir"`
-	ReviewRounds   int    `yaml:"review_rounds"` // reviewer passes per review; 0 means 1
-	FixRounds      int    `yaml:"fix_rounds"`    // fix and re-review cycles before asking; 0 means 3
-	SkipSelfReview bool   `yaml:"skip_self_review"`
-	// ReviewBeforePR has the agent review finish on the local branch before the PR
-	// opens. A task keeps the value it started with.
-	ReviewBeforePR bool `yaml:"review_before_pr"`
+	KnowledgeDir    string `yaml:"knowledge_dir"`
+	MaxReviewRounds int    `yaml:"max_review_rounds"`
+	RunFullSuite    bool   `yaml:"run_full_suite"`
+	// Keep retired settings readable so existing config files still load.
+	ReviewRounds   int  `yaml:"review_rounds,omitempty"`
+	FixRounds      int  `yaml:"fix_rounds,omitempty"`
+	SkipSelfReview bool `yaml:"skip_self_review,omitempty"`
+	ReviewBeforePR bool `yaml:"review_before_pr,omitempty"`
 	// Mentions shows items the searches found only because they mention you.
 	Mentions bool `yaml:"mentions"`
 	// DefaultSource is the issue tracker the dashboard shows when -s is not given:
@@ -56,9 +57,6 @@ type Config struct {
 	ExcludedRepos []task.Repo `yaml:"exclude_repositories"`
 	// Path is the resolved config file used by config show/edit.
 	Path string `yaml:"-"`
-	// StagesDir holds the global stage instructions: stages/ next to the config file,
-	// so ~/.config/foreman/stages by default. It is a convention, not a setting.
-	StagesDir string `yaml:"-"`
 }
 
 // SourceAll selects every issue tracker. It is a dashboard choice, not a task's source.
@@ -126,8 +124,7 @@ func Load() (Config, error) {
 		RepositoriesDir: filepath.Join(data, "repositories"),
 		LogDir:          filepath.Join(data, "logs"),
 		KnowledgeDir:    filepath.Join(data, "knowledge"),
-		ReviewRounds:    1,
-		FixRounds:       3,
+		MaxReviewRounds: 3,
 		Mentions:        true,
 		DefaultSource:   task.GitHub,
 		Refresh:         DefaultRefresh,
@@ -179,7 +176,9 @@ func Load() (Config, error) {
 	case !errors.Is(err, fs.ErrNotExist):
 		return Config{}, err
 	}
-	cfg.StagesDir = filepath.Join(filepath.Dir(path), "stages")
+	if cfg.MaxReviewRounds < 1 {
+		return Config{}, errors.New("max_review_rounds must be positive")
+	}
 	cfg.Path = path
 	if env := os.Getenv("FOREMAN_TASKS_DIR"); env != "" {
 		cfg.TasksDir = env

@@ -32,21 +32,6 @@ func (a App) evaluateFull(ctx context.Context, rec *task.Record, o agent.Outcome
 		return res
 	}
 	res.Revision, res.DocOnly = report.Revision, report.DocOnly
-	if report.Status == agent.FullSuiteBaselineFailure {
-		res.Reason = "the reported baseline failure does not match the current head and base, or has incomplete validation"
-		d := rec.Delegation
-		if o.Status != agent.ReviewReady || !d.BeforePR() || report.Revision != head || len(report.DocOnly) != 0 ||
-			strings.TrimSpace(report.Explanation) == "" || !validBaselineChecks(o.Validation, report.Explanation) {
-			return res
-		}
-		base, err := a.baselineBase(ctx, rec)
-		if err != nil || base == "" || report.BaseRevision != base || base == head {
-			return res
-		}
-		res.Baseline = &task.BaselineFailure{BaseRevision: base, Evidence: report.Explanation}
-		res.Reason = "required full checks also failed on the unchanged base"
-		return res
-	}
 	if len(res.Checks) == 0 {
 		res.Checks = recordedChecks(rec.FullResult, report.Revision)
 	}
@@ -55,19 +40,82 @@ func (a App) evaluateFull(ctx context.Context, rec *task.Record, o agent.Outcome
 	return res
 }
 
-func validBaselineChecks(checks []task.Check, evidence string) bool {
+func (a App) evaluateBaseline(ctx context.Context, rec *task.Record, o agent.Outcome, head, pinnedBase string) (*task.FullResult, bool) {
+	report := o.FullSuite
+	res := &task.FullResult{Head: head, Revision: report.Revision, At: a.Now()}
+	d := rec.Delegation
+	switch {
+	case o.Status != agent.ReviewReady || !d.BeforePR():
+		res.Reason = "baseline exceptions require review_ready before opening the pull request"
+	case report.Revision != head:
+		res.Reason = fmt.Sprintf("tested candidate %s, expected %s", report.Revision, head)
+	case pinnedBase == "":
+		res.Reason = fmt.Sprintf("Foreman could not pin the remote target %s before validation", d.BaseRef)
+	case report.BaseRevision != pinnedBase:
+		res.Reason = fmt.Sprintf("baseline tested %s, expected %s at %s", report.BaseRevision, d.BaseRef, pinnedBase)
+	case pinnedBase == head:
+		res.Reason = fmt.Sprintf("baseline %s is the candidate commit", pinnedBase)
+	case len(report.DocOnly) != 0:
+		res.Reason = "baseline evidence requires checks on the exact candidate and base commits"
+	case strings.TrimSpace(report.Explanation) == "":
+		res.Reason = "baseline report is missing its explanation"
+	}
+	if res.Reason != "" {
+		return res, false
+	}
+	base, err := a.baselineBase(ctx, rec)
+	if err != nil || base == "" {
+		res.Reason = fmt.Sprintf("cannot verify the current remote target %s", d.BaseRef)
+		return res, false
+	}
+	if base != pinnedBase {
+		res.Reason = fmt.Sprintf("remote target %s moved from %s to %s during validation", d.BaseRef, pinnedBase, base)
+		return res, false
+	}
+	reason, repairable := baselineCheckGap(o.Validation, rec.ConfirmedPlan != nil)
+	if reason != "" {
+		res.Reason = reason
+		return res, repairable
+	}
+	for _, check := range o.Validation {
+		if check.Scope == task.FullCheck || rec.ConfirmedPlan != nil {
+			res.Checks = append(res.Checks, check)
+		}
+	}
+	res.Baseline = &task.BaselineFailure{BaseRevision: base, Evidence: report.Explanation, Approved: rec.ConfirmedPlan != nil}
+	res.Reason = "required checks also failed on the unchanged base"
+	return res, false
+}
+
+func baselineCheckGap(checks []task.Check, confirmed bool) (reason string, repairable bool) {
 	var focused, failed bool
+	var missing []string
 	for _, c := range checks {
 		if c.Passed {
 			focused = focused || c.Scope != task.FullCheck
 			continue
 		}
-		if c.Scope != task.FullCheck || strings.TrimSpace(c.Command) == "" || !strings.Contains(evidence, c.Command) {
-			return false
+		if strings.TrimSpace(c.Command) == "" {
+			return "a failing check has no command", false
+		}
+		if !confirmed && c.Scope != task.FullCheck {
+			return fmt.Sprintf("focused check failed: %s", c.Command), false
+		}
+		if strings.TrimSpace(c.BaselineEvidence) == "" {
+			missing = append(missing, c.Command)
 		}
 		failed = true
 	}
-	return focused && failed
+	switch {
+	case !focused && !confirmed:
+		return "the report has no passing focused check", false
+	case !failed:
+		return "the report has no failed check", false
+	case len(missing) > 0:
+		return "missing baseline reproduction evidence for " + strings.Join(missing, ", "), true
+	default:
+		return "", false
+	}
 }
 
 // recordedChecks are the full checks Foreman recorded for a run on revision, for a turn
@@ -171,9 +219,12 @@ func holdForFinalCheck(rec *task.Record) {
 // the change off without another review. A turn that commits a fix sends the new head
 // through review again.
 func (r *taskRun) finalCheck() (step, error) {
+	if r.rec.ConfirmedPlan != nil {
+		return r.validateCandidate()
+	}
 	a, d := r.a, r.rec.Delegation
 	head, _ := r.rec.CurrentChange()
-	if r.rec.LocalReview() && r.rec.FullResult.BaselineFor(head) && a.currentBaseline(r.ctx, r.rec) {
+	if r.rec.ConfirmedPlan == nil && r.rec.LocalReview() && r.rec.FullResult.BaselineFor(head) && a.currentBaseline(r.ctx, r.rec) {
 		rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
 			askBaselineDecision(cur, a.Now())
 		}))
@@ -259,4 +310,73 @@ func fullSuiteResume(rec *task.Record, req turnRequest, resume string) string {
 		return resume + agent.FirstRunMessage
 	}
 	return resume + agent.FullSuiteMessage
+}
+
+// validateCandidate runs only the repository checks relevant to the pinned
+// commit. It never lets a check carry old validation onto a replacement head.
+func (r *taskRun) validateCandidate() (step, error) {
+	a := r.a
+	d := r.rec.Delegation
+	head, err := a.Worktrees.Head(r.ctx, d.Worktree)
+	if err != nil || head == "" {
+		return r.failCandidateValidation("pin candidate validation head", err)
+	}
+	base, err := a.baselineBase(r.ctx, r.rec)
+	if err != nil || base == "" {
+		return r.failCandidateValidation("pin candidate validation base", err)
+	}
+	if head != d.LocalHead {
+		if err := r.verifyCandidateHead(head); err != nil {
+			return r.failCandidateValidation("pin updated candidate", err)
+		}
+		rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+			cur.Delegation.LocalHead = head
+			requireCandidateValidation(cur, head, base)
+		}))
+		if err != nil {
+			return stepDone, err
+		}
+		r.rec = rec
+	}
+	if err := r.enter(task.Implementing); err != nil {
+		return stepDone, err
+	}
+	check := agent.FinalCheck{Head: head, BaseHead: base, Local: true}
+	res := a.runTurn(r.ctx, r.rec, turnRequest{finalCheck: &check}, a.verifiedPR(r.log), r.log)
+	rec, err := a.finishTurn(r.ctx, r.final, r.rec.Key, "validating the candidate", res, func(cur *task.Record) {
+		applyTurnResult(cur, res, a.Now())
+		if res.err != nil || res.turn.Outcome.Status != agent.ReviewReady {
+			return
+		}
+		review := cur.LatestCompeting()
+		if cur.OpenPending() && review.BaseHead == base {
+			cur.Delegation.Action = &task.Action{Kind: task.PublishAction, Head: head}
+			cur.State = task.OpeningPR
+			return
+		}
+		cur.Delegation.Action = &task.Action{Kind: task.AdversarialAction, Head: head}
+		cur.State = task.AdversarialReviewing
+	}, r.log)
+	if err != nil {
+		return stepDone, err
+	}
+	r.rec = rec
+	switch rec.State {
+	case task.OpeningPR:
+		return stepOpenPR, nil
+	case task.AdversarialReviewing:
+		return stepReview, nil
+	}
+	return stepDone, nil
+}
+
+func (r *taskRun) failCandidateValidation(summary string, err error) (step, error) {
+	if err != nil {
+		summary += ": " + err.Error()
+	}
+	rec, saveErr := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+		failTask(cur, task.FailureValidation, summary, r.a.Now())
+	}))
+	r.rec = rec
+	return stepDone, saveErr
 }

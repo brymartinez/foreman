@@ -35,26 +35,47 @@ func pauseForQuota(rec *task.Record, err error, now time.Time) bool {
 	return true
 }
 
-func quotaRetryDue(rec *task.Record, now time.Time) bool {
+func quotaRetryReady(rec *task.Record, now time.Time, manual bool) bool {
 	if rec == nil || rec.State != task.Paused || rec.LastOutcome == nil || rec.Delegation == nil {
 		return false
 	}
 	p := rec.LastOutcome.QuotaPause
-	return p != nil && p.Stage.Runnable() && !p.RetryAt.IsZero() && !now.Before(p.RetryAt)
+	return p != nil && p.Stage.Runnable() && !p.RetryAt.IsZero() && (manual || !now.Before(p.RetryAt))
 }
 
 func (a App) resumeQuota(ctx context.Context, rec *task.Record) (*task.Record, error) {
-	if !quotaRetryDue(rec, a.Now()) || a.liveRunner(rec) {
+	return a.retryQuota(ctx, rec, false)
+}
+
+func (a App) retryQuota(ctx context.Context, rec *task.Record, manual bool) (*task.Record, error) {
+	if !quotaRetryReady(rec, a.Now(), manual) || a.liveRunner(rec) {
+		if manual {
+			return rec, fmt.Errorf("%s is not available for a quota retry", taskRef(rec))
+		}
 		return rec, nil
 	}
 	if rec.Delegation.PR == 0 {
 		issue, err := a.issue(ctx, rec.Key)
-		if err != nil || issue.State != "open" {
+		if err != nil {
 			return rec, err
+		}
+		if issue.State != "open" {
+			if manual {
+				return rec, fmt.Errorf("%s is no longer open", taskRef(rec))
+			}
+			return rec, nil
+		}
+	} else if manual {
+		pr, err := a.GitHub.GetPullRequest(ctx, task.Key{Repo: rec.Repo, Number: rec.Delegation.PR})
+		if err != nil {
+			return rec, err
+		}
+		if pr.State != "open" {
+			return rec, fmt.Errorf("PR #%d is no longer open", rec.Delegation.PR)
 		}
 	}
 	slot, err := a.ReserveSlot(ctx, rec.Key)
-	if errors.Is(err, ErrNoSlot) {
+	if !manual && errors.Is(err, ErrNoSlot) {
 		return rec, nil
 	}
 	if err != nil {
@@ -68,7 +89,10 @@ func (a App) resumeQuota(ctx context.Context, rec *task.Record) (*task.Record, e
 	defer release()
 	var token string
 	updated, err := a.update(ctx, rec.Key, func(cur *task.Record) (*task.Record, error) {
-		if !quotaRetryDue(cur, a.Now()) || a.liveRunner(cur) || launching(cur) {
+		if !quotaRetryReady(cur, a.Now(), manual) || a.liveRunner(cur) || launching(cur) {
+			if manual {
+				return cur, fmt.Errorf("%s is no longer available for a quota retry", taskRef(rec))
+			}
 			return cur, nil
 		}
 		cur.State = cur.LastOutcome.QuotaPause.Stage

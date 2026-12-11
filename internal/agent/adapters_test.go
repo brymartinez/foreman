@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/brymartinez/foreman/internal/stages"
+	"github.com/brymartinez/foreman/internal/prtemplate"
 	"github.com/brymartinez/foreman/internal/task"
 )
 
@@ -470,8 +470,8 @@ func TestResumeArgvAndMissingSession(t *testing.T) {
 }
 
 func TestPlanningPromptWritesDocumentsOnly(t *testing.T) {
-	p := ImplementationPrompt(TaskBrief{Key: task.Key{Repo: "a/b", Number: 7}, Planning: true, PlanInstructions: "Write a PRD with goals.", Branch: "feat/7-x", BaseBranch: "main"})
-	for _, want := range []string{"## Plan first", "Do not change, commit, or push anything in this turn", "Write a PRD with goals.", `"planned" once the two documents are written`, "B1 English"} {
+	p := ImplementationPrompt(TaskBrief{Key: task.Key{Repo: "a/b", Number: 7}, Planning: true, Branch: "feat/7-x", BaseBranch: "main"})
+	for _, want := range []string{"## Plan first", "Do not change, commit, or push anything in this turn", `"planned" once the two documents are written`, "B1 English"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("planning prompt missing %q", want)
 		}
@@ -545,7 +545,7 @@ func TestReviewAdaptersAreReadOnlyAndDisposable(t *testing.T) {
 	if err := json.Unmarshal([]byte(argValue(got.Args, "--json-schema")), &schema); err != nil {
 		t.Fatalf("decode Claude review schema: %v", err)
 	}
-	if want := []string{"verdict", "summary", "docOnly"}; !slices.Equal(schema.Required, want) {
+	if want := []string{"verdict", "summary", "docOnly", "resolvedBlockers"}; !slices.Equal(schema.Required, want) {
 		t.Errorf("Claude review schema requires %v, want %v", schema.Required, want)
 	}
 	for _, field := range []string{"findings", "limitations"} {
@@ -585,61 +585,22 @@ func TestFindingsMessageCarriesEachFinding(t *testing.T) {
 	}
 }
 
-func TestImplementationPromptStageInstructions(t *testing.T) {
-	p := ImplementationPrompt(TaskBrief{Key: task.Key{Repo: "a/b", Number: 1}, StageInstructions: "Write the failing test first.", PlanText: "Keep 5xx-only."})
-	stage, plan := strings.Index(p, "## Developer workflow instructions"), strings.Index(p, "## Checked work")
-	if stage < 0 || plan < stage || !strings.Contains(p, "Write the failing test first.") {
-		t.Errorf("stage instructions must appear before the plan:\n%s", p)
-	}
-	if strings.Contains(ImplementationPrompt(TaskBrief{Key: task.Key{Repo: "a/b", Number: 1}, StageInstructions: " \n"}), "## Developer workflow instructions") {
-		t.Error("blank instructions must add no section")
-	}
-}
-
-func TestImplementationPromptPRInstructions(t *testing.T) {
-	b := TaskBrief{Key: task.Key{Repo: "a/b", Number: 825}, Branch: "fix/825-x", BaseBranch: "main", PRInstructions: "## Summary\n2-4 bullets."}
+func TestImplementationPromptPRTemplate(t *testing.T) {
+	b := TaskBrief{Key: task.Key{Repo: "a/b", Number: 825}, Branch: "fix/825-x", BaseBranch: "main", PRTemplate: "## Summary\n2-4 bullets."}
 	p := ImplementationPrompt(b)
 	sec, decide := strings.Index(p, "## Pull request description"), strings.Index(p, "## When you need a decision")
-	if sec < 0 || decide < sec || !strings.Contains(p, "## Summary\n2-4 bullets.") || !strings.Contains(p, `must include "Closes #825"; otherwise write it as`) || !strings.Contains(p, "AGENTS.md and pull request template") {
+	if sec < 0 || decide < sec || !strings.Contains(p, "## Summary\n2-4 bullets.") || !strings.Contains(p, `must include "Closes #825"; otherwise write it as`) || !strings.Contains(p, "repository template's sections") {
 		t.Errorf("PR instructions must sit with the PR rules and keep Closes #N:\n%s", p)
 	}
-	b.PRInstructions = ""
+	b.PRTemplate = ""
 	p = ImplementationPrompt(b)
-	if strings.Contains(p, "## Pull request description") || !strings.Contains(p, `must include "Closes #825".`) {
+	if strings.Contains(p, "## Repository pull request template") || !strings.Contains(p, `must include "Closes #825".`) {
 		t.Errorf("without PR instructions only Closes #N is required:\n%s", p)
 	}
 }
 
-func TestImplementationPromptRequiresTestFirstBehaviorTests(t *testing.T) {
-	p := ImplementationPrompt(TaskBrief{Key: task.Key{Repo: "a/b", Number: 7}, StageInstructions: "Run make test."})
-	for _, want := range []string{
-		"## Tests",
-		"write the test that checks it before you write the code",
-		"check that it fails for the expected reason",
-		"rerun the relevant tests",
-		"Commit a test only once it passes. Never commit a failing test.",
-		"Name each test and subtest after the condition and the expected behavior",
-		"The name must match what the assertions check.",
-		"Do not rewrite existing tests only to meet these rules.",
-	} {
-		if !strings.Contains(p, want) {
-			t.Errorf("implementation prompt missing %q", want)
-		}
-	}
-	if strings.Index(p, "Run make test.") > strings.Index(p, "## Tests") {
-		t.Error("the test rules must follow the developer's stage instructions")
-	}
-}
-
-func TestImplementationPromptTestRulesApplyWithoutStageInstructions(t *testing.T) {
-	p := ImplementationPrompt(TaskBrief{Key: task.Key{Repo: "a/b", Number: 7}})
-	if !strings.Contains(p, "## Tests") || !strings.Contains(p, "Never commit a failing test.") {
-		t.Errorf("a prompt without stage instructions lacks the test rules:\n%s", p)
-	}
-}
-
 func TestPlanningPromptKeepsTestFirstWithoutNamingEveryTest(t *testing.T) {
-	const rule = "the implementation plan describes the behavior to verify, without naming every test. The implementer writes tests for that behavior first"
+	const rule = "Describe the behavior to verify and the relevant repository checks."
 	p := ImplementationPrompt(TaskBrief{Key: task.Key{Repo: "a/b", Number: 7}, Planning: true})
 	if !strings.Contains(p, rule) {
 		t.Errorf("planning prompt missing %q:\n%s", rule, p)
@@ -681,12 +642,9 @@ func TestImplementationPromptAsksForSilentWork(t *testing.T) {
 		p := ImplementationPrompt(b)
 		for _, want := range []string{
 			"## Working silently",
-			"do not write progress updates",
-			"Do not send a preamble before tool calls",
+			"Work silently between tool calls",
 			"final response",
 			"questions",
-			"planning documents",
-			"pull request title and body",
 		} {
 			if !strings.Contains(p, want) {
 				t.Errorf("%s prompt missing %q", name, want)
@@ -707,13 +665,6 @@ func TestResumePromptsAskForSilentWork(t *testing.T) {
 	}
 }
 
-func TestReviewPromptUsesStageInstructionsInsteadOfEmbeddingReviewPolicy(t *testing.T) {
-	p := ReviewPrompt(ReviewBrief{BaseHead: "abc1234", Head: "def5678", StageInstructions: "Review findings with a failing case."})
-	if !strings.Contains(p, "## Stage instructions\n\nReview findings with a failing case.") || strings.Contains(p, "## Working silently") {
-		t.Errorf("review prompt must carry stage instructions without embedding review policy:\n%s", p)
-	}
-}
-
 func TestSilentWorkRuleIsSharedByBothPrompts(t *testing.T) {
 	var s strings.Builder
 	silentWorkSection(&s)
@@ -724,8 +675,8 @@ func TestSilentWorkRuleIsSharedByBothPrompts(t *testing.T) {
 	if !strings.Contains(ImplementationPrompt(TaskBrief{Key: task.Key{Repo: "a/b", Number: 7}}), section) {
 		t.Error("implementation prompt does not carry the shared section")
 	}
-	if strings.Contains(ReviewPrompt(ReviewBrief{BaseHead: "abc1234", Head: "def5678"}), section) {
-		t.Error("review prompt should leave silent-work policy to stage instructions")
+	if !strings.Contains(ReviewPrompt(ReviewBrief{BaseHead: "abc1234", Head: "def5678"}), section) {
+		t.Error("review prompt does not carry the shared section")
 	}
 }
 
@@ -960,24 +911,25 @@ func TestPRDraftingPromptsCarryRepositoryTemplateAndCheckProposal(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	instructions, err := (stages.Files{GlobalDir: filepath.Join(root, "config")}).Resolve(filepath.Join(root, "repo"), task.StagePR)
+	template, err := prtemplate.Read(filepath.Join(root, "repo"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, correction := range []bool{false, true} {
 		t.Run(fmt.Sprintf("correction=%t", correction), func(t *testing.T) {
 			brief := localBrief()
-			brief.PRInstructions, brief.Correction = instructions.Content(), correction
+			brief.PRTemplate, brief.Correction = template, correction
 			prompt := ImplementationPrompt(brief)
 			for _, want := range []string{
 				"## Snapshot\n\n## Verification\n\nExact commands and outcomes:",
-				"override conflicting PR stage guidance above, including instructions to omit test results",
-				"default body headings apply only when the repository has no template",
 				"Before returning prTitle and prBody, compare the proposal",
 			} {
 				if !strings.Contains(prompt, want) {
 					t.Errorf("drafting prompt lacks %q: %s", want, prompt)
 				}
+			}
+			if strings.Contains(prompt, "Omit test results.") {
+				t.Error("legacy stage content leaked into the prompt")
 			}
 			if strings.Index(prompt, "## Repository pull request template") > strings.Index(prompt, "## Final response") {
 				t.Error("template must be available before the proposal is returned")

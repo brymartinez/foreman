@@ -650,9 +650,7 @@ func recordRef(rec *task.Record) string {
 	return fmt.Sprintf("%s#%d", rec.Repo, rec.Number)
 }
 
-// resume puts a REVIEWED task back to work on the comments on its pull request. Like
-// start, it is counted as pending, because App.Resume records IMPLEMENTING before it
-// spawns the runner.
+// resume continues a parked task. It is counted as pending until the runner starts.
 func resume(ctx context.Context, s Source, key task.Key) result {
 	r := resumeResult(ctx, s, key)
 	r.key = key
@@ -667,7 +665,10 @@ func resumeResult(ctx context.Context, s Source, key task.Key) result {
 	if rec.State == task.Failed {
 		return result{message: fmt.Sprintf("! %s#%d could not resume: %s", rec.Repo, rec.Number, rec.LastOutcome.Summary), finished: true}
 	}
-	return result{message: fmt.Sprintf("Resumed %s#%d on PR #%d", rec.Repo, rec.Number, rec.Delegation.PR), finished: true}
+	if rec.Delegation.PR == 0 {
+		return result{message: "Resumed " + recordRef(rec), finished: true}
+	}
+	return result{message: fmt.Sprintf("Resumed %s on PR #%d", recordRef(rec), rec.Delegation.PR), finished: true}
 }
 
 // respond records an answer typed in the dashboard through App.Respond, so it is

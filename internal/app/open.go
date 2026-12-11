@@ -19,6 +19,19 @@ import (
 // against the review. Either way the run ends there and the gate takes over.
 func (r *taskRun) openPR() (step, error) {
 	a := r.a
+	if r.rec.ConfirmedPlan != nil {
+		next, err := r.publicationRevision()
+		if err != nil {
+			rec, saveErr := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+				failTask(cur, task.FailurePRVerification, err.Error(), a.Now())
+			}))
+			r.rec = rec
+			return stepDone, saveErr
+		}
+		if next != stepOpenPR {
+			return next, nil
+		}
+	}
 	if f := r.rec.FullResult; f.BaselineFor(r.rec.Delegation.LocalHead) && f.Baseline.Approved {
 		base, err := a.baselineBase(r.ctx, r.rec)
 		if err != nil {
@@ -26,6 +39,10 @@ func (r *taskRun) openPR() (step, error) {
 		}
 		if base != f.Baseline.BaseRevision {
 			rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+				if cur.ConfirmedPlan != nil {
+					requireCandidateValidation(cur, cur.Delegation.LocalHead, base)
+					return
+				}
 				cur.FullResult.Baseline = nil
 				cur.FullResult.Reason = "the base moved after baseline validation was approved"
 				cur.Delegation.FinalChecks = 0
@@ -34,6 +51,9 @@ func (r *taskRun) openPR() (step, error) {
 				return stepDone, err
 			}
 			r.rec = rec
+			if r.rec.ConfirmedPlan != nil {
+				return stepFinalCheck, nil
+			}
 		}
 	}
 	if r.rec.FinalCheckPending() {
@@ -76,7 +96,7 @@ func (r *taskRun) openPR() (step, error) {
 	}
 	defer os.Remove(bodyFile)
 	fmt.Fprintf(r.log, "foreman: the review of %s is clean; opening the PR\n", short(d.LocalHead))
-	if d.ScreenshotsRequested != nil && !*d.ScreenshotsRequested && len(r.rec.Undelivered()) == 0 {
+	if r.rec.ConfirmedPlan == nil && d.ScreenshotsRequested != nil && !*d.ScreenshotsRequested && len(r.rec.Undelivered()) == 0 {
 		pr, publishErr := r.publishReviewedPR(bodyFile)
 		r.rec, err = a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
 			if publishErr != nil {
@@ -125,6 +145,9 @@ func (a App) openTurn(ctx context.Context, rec *task.Record, adapter AgentAdapte
 	if f := rec.FullResult; f != nil {
 		brief.Unverified = f.Unverified
 	}
+	if rec.ConfirmedPlan != nil {
+		brief.BaseHead = rec.LatestCompeting().BaseHead
+	}
 	in.Prompt = agent.OpenPRPrompt(brief)
 	return a.callRole(ctx, rec, adapter, in, task.Action{Kind: task.PublishAction, Head: d.LocalHead})
 }
@@ -149,6 +172,15 @@ func (a App) checkOpenedPR(ctx context.Context, rec *task.Record, o agent.Outcom
 		return nil, err
 	}
 	d := rec.Delegation
+	if rec.ConfirmedPlan != nil {
+		head, err := a.Worktrees.Head(ctx, d.Worktree)
+		if err != nil {
+			return nil, fmt.Errorf("read the reviewed worktree after publication: %w", err)
+		}
+		if head != d.LocalHead {
+			return nil, errors.New("publication changed the reviewed worktree head")
+		}
+	}
 	switch {
 	case pr.HeadSHA != d.LocalHead:
 		err = fmt.Errorf("its head is %s, not the reviewed commit %s", short(pr.HeadSHA), short(d.LocalHead))

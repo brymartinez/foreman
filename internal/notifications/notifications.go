@@ -39,14 +39,26 @@ func (d Discord) post(a app.Alert) error {
 	if a.URL != "" {
 		content += "\n" + a.URL
 	}
-	if a.State == task.Failed {
+	if a.State == task.Failed || a.State == task.Paused {
 		if phase := failurePhase(a.PreviousState); phase != "" {
 			content += "\nPhase: " + phase
 		}
 		if reason := failureMessage(a.FailureReason); reason != "" && !a.Cancelled {
 			content += "\nReason: " + reason
 		}
+	}
+	switch {
+	case a.State == task.Failed:
 		content += "\nOpen the task in Foreman for details and the local run log."
+	case a.State == task.Paused && !a.RetryAt.IsZero():
+		content += fmt.Sprintf("\nEligible to retry <t:%d:R> (<t:%d:f>).", a.RetryAt.Unix(), a.RetryAt.Unix())
+	case a.State == task.NeedsDecision && a.Decision != "":
+		content += "\n" + a.Decision
+		if a.PendingCount > 1 {
+			content += fmt.Sprintf("\n%d questions awaiting answers.", a.PendingCount)
+		}
+	case a.State == task.ReadyForHuman && a.CIFailed:
+		content += "\nOpen the PR checks for the failure details."
 	}
 	// An empty parse list stops task text from pinging anyone.
 	body, err := json.Marshal(map[string]any{
@@ -108,13 +120,17 @@ func failureMessage(reason task.FailureReason) string {
 	case task.FailureTimeout:
 		return "The agent turn timed out."
 	case task.FailureQuota:
-		return "The agent provider's usage limit was reached. Retry after it resets."
+		return "The agent provider's usage limit was reached."
 	case task.FailureProviderSetup:
 		return "The agent provider is not set up."
 	case task.FailureTokenBudget:
 		return "The run reached a Foreman token budget and could not start another agent turn."
 	case task.FailureValidation:
 		return "The agent reported one or more failed validation checks."
+	case task.FailureNoValidation:
+		return "The implementer requested review without reporting which validation checks ran. Foreman stopped before review."
+	case task.FailurePlanChange:
+		return "The implementer tried to change the confirmed plan without asking for approval. Retry and have it ask a blocking question."
 	case task.FailurePlanSources:
 		return "Foreman could not read or confirm the triage or planning documents."
 	case task.FailurePlanDocuments:

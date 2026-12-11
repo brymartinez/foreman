@@ -21,7 +21,7 @@ type CleanResult struct {
 func (a App) cleanDone(ctx context.Context, recs []*task.Record, closed map[task.Key]bool, notes map[task.Key][]string) {
 	for i, r := range recs {
 		ended := r.State == task.Done || r.State == task.PRClosed || (closed[r.Key] && !keepsState(r))
-		if !ended || !hasWorktree(r) || a.liveRunner(r) {
+		if !ended || !hasWorktree(r) || a.liveRunner(r) || r.Delegation.HandoffPath != "" {
 			continue
 		}
 		res := a.clean(ctx, r)

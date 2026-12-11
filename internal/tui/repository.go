@@ -23,6 +23,7 @@ func (m *Model) typeRepository(k Key) Action {
 	switch k.Kind {
 	case KeyEscape:
 		m.Mode, m.Input = Browsing, ""
+		m.pendingTriage = nil
 	case KeyBackspace:
 		r := []rune(m.Input)
 		if len(r) > 0 {

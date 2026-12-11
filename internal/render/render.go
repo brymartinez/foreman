@@ -179,6 +179,12 @@ func Show(w io.Writer, r *task.Record) {
 			row("Worktree", fmt.Sprintf("%s (removed %s)", d.Worktree, d.WorktreeRemovedAt.Local().Format(time.DateTime)))
 		}
 		row("Runner log", d.RunnerLog)
+		if d.HandoffPath != "" {
+			row("Handoff", d.HandoffPath)
+		}
+		if d.ReviewBudget.Limit > 0 {
+			row("Reviews", fmt.Sprintf("%d of %d", d.ReviewBudget.Used, d.ReviewBudget.Limit))
+		}
 		if d.Implementer.Agent == task.Claude && d.Implementer.ID != "" {
 			row("Transcript", agent.ClaudeTranscript(d.Worktree, d.Implementer.ID))
 		}
@@ -193,7 +199,9 @@ func Show(w io.Writer, r *task.Record) {
 	} else {
 		row("Agent", "not delegated")
 	}
-	if r.Delegation != nil && r.Delegation.LocalDocuments && r.PlanPosted() {
+	if r.ConfirmedPlan != nil {
+		fmt.Fprintln(w, r.ConfirmedPlan.Brief())
+	} else if r.Delegation != nil && r.Delegation.LocalDocuments && r.PlanPosted() {
 		row("Plan", "Requirements and Implementation plan saved in the local task file")
 	}
 	for i, c := range r.Plan {

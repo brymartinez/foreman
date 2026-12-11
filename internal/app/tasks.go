@@ -10,6 +10,7 @@ import (
 
 // attention orders status output: what needs the user first, running work last.
 var attention = map[task.State]int{
+	task.HandedOff:     6,
 	task.NeedsDecision: 0,
 	task.ReadyForHuman: 1,
 	task.Reviewed:      2,

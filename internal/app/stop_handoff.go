@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/brymartinez/foreman/internal/task"
 )
@@ -54,7 +55,7 @@ func stopHandoff(rec *task.Record) string {
 	if rec.Title != "" {
 		fmt.Fprintf(&b, "%s\n\n", rec.Title)
 	}
-	b.WriteString("The maintainer stopped Foreman at the review fix limit. The findings still need attention.\n\n")
+	b.WriteString("Continue this task outside Foreman. Review the saved work and any remaining findings.\n\n")
 	if rec.URL != "" {
 		fmt.Fprintf(&b, "- Issue %s\n", rec.URL)
 	}
@@ -75,6 +76,12 @@ func stopHandoff(rec *task.Record) string {
 	b.WriteString("1. Open the worktree and inspect its Git status and diff.\n" +
 		"2. Read the plan and decisions, then address the remaining findings.\n" +
 		"3. Check the repository's validation instructions and run the relevant checks.\n")
+	key := fmt.Sprintf("%s#%d", rec.Repo, rec.Number)
+	if rec.Source == task.Local {
+		key = fmt.Sprintf("%s#local:%s", rec.Repo, rec.ExternalID)
+	}
+	fmt.Fprintf(&b, "4. Open or update the PR. Link the original issue in its description. If the PR uses another branch, run `foreman link-pr %q <PR URL>` to attach it to the task.\n", key)
+
 	if rv := rec.LatestReview(); rv != nil && !rv.Accepted() {
 		fmt.Fprintf(&b, "\n## Open review findings\n\nRound %d by %s", rv.Round, rv.Reviewer)
 		if rv.Head != "" {
@@ -111,6 +118,12 @@ func stopHandoff(rec *task.Record) string {
 		b.WriteString(decisions.String())
 	}
 
+	if p := rec.ConfirmedPlan; p != nil {
+		fmt.Fprintf(&b, "\n%s\n", p.Brief())
+		if p.Decisions != "" {
+			fmt.Fprintf(&b, "\n## Confirmed triage decisions\n\n%s\n", p.Decisions)
+		}
+	}
 	for _, doc := range task.PlanDocs {
 		if d.LocalPlan != nil && strings.TrimSpace(d.LocalPlan.Documents[doc]) != "" {
 			fmt.Fprintf(&b, "\n## %s\n\n%s\n", doc.Title(), d.LocalPlan.Documents[doc])
@@ -149,4 +162,18 @@ func writeHandoffChecks(b *strings.Builder, checks []task.Check) {
 		}
 		fmt.Fprintf(b, "- %s %q\n", status, check.Command)
 	}
+}
+
+// saveManualHandoff is called under the task update lock. A retry of the same
+// decision replaces the same private file.
+func (a App) saveManualHandoff(rec *task.Record, stamp, now time.Time) error {
+	path, err := a.writeStopHandoff(rec, task.Decision{AnsweredAt: stamp})
+	if err != nil {
+		return fmt.Errorf("write handoff: %w", err)
+	}
+	d := rec.Delegation
+	d.HandoffPath, d.Action = path, nil
+	rec.State = task.HandedOff
+	rec.LastOutcome = &task.Outcome{Status: "handed_off", Summary: "Handoff written to " + path, At: now}
+	return nil
 }

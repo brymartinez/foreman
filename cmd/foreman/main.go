@@ -22,8 +22,8 @@ import (
 	"github.com/brymartinez/foreman/internal/knowledge"
 	"github.com/brymartinez/foreman/internal/logs"
 	"github.com/brymartinez/foreman/internal/notifications"
+	"github.com/brymartinez/foreman/internal/prtemplate"
 	"github.com/brymartinez/foreman/internal/runner"
-	"github.com/brymartinez/foreman/internal/stages"
 	"github.com/brymartinez/foreman/internal/startslots"
 	"github.com/brymartinez/foreman/internal/task"
 	"github.com/brymartinez/foreman/internal/tui"
@@ -105,9 +105,7 @@ func run(argv []string) int {
 		defer st.Close()
 		return runIssue(ctx, st, cmd, os.Stdin, os.Stdout, os.Stderr)
 	}
-	if err := (stages.Files{GlobalDir: cfg.StagesDir}).RequireGlobal(); err != nil {
-		return fail(err)
-	}
+
 	source := resolveSource(cfg, cmd)
 	st, err := openState(cfg, os.Stderr)
 	if err != nil {
@@ -122,7 +120,7 @@ func run(argv []string) int {
 	codex := agent.Codex{Bin: "codex", Exec: agent.RunCommand}
 	a := app.App{
 		ReplyToPRFeedback:    false,
-		FullSuiteGate:        true,
+		FullSuiteGate:        cfg.RunFullSuite,
 		Store:                st.Tasks,
 		Triage:               st.Triage,
 		GitHub:               github.New(),
@@ -143,13 +141,10 @@ func run(argv []string) int {
 		Learning:             cfg.Learning.Enabled,
 		LearningBudgetUSD:    cfg.Learning.BudgetUSD,
 		Runners:              runner.Processes{LogDir: cfg.LogDir},
-		Stages:               stages.Files{GlobalDir: cfg.StagesDir},
+		PRTemplate:           prtemplate.Read,
 		WorktreesDir:         cfg.WorktreesDir,
 		RepositoriesDir:      cfg.RepositoriesDir,
-		ReviewRounds:         cfg.ReviewRounds,
-		FixRounds:            cfg.FixRounds,
-		ReviewBeforePR:       cfg.ReviewBeforePR,
-		SkipSelfReview:       cfg.SkipSelfReview,
+		MaxReviewRounds:      cfg.MaxReviewRounds,
 		ImplementerBudgetUSD: cfg.Budgets.ImplementerUSD,
 		ReviewerBudgetUSD:    cfg.Budgets.ReviewerUSD,
 		TaskTokenLimit:       cfg.Budgets.TaskTokens,
@@ -182,7 +177,7 @@ func run(argv []string) int {
 			Route:    false,
 			Version:  currentVersion(),
 			TaskFile: func(task.Key) string { return "task record in " + cfg.Database },
-			Triage:   triageSession(cfg, &inSession),
+			Triage:   triageSession(cfg, a, &inSession),
 			Intake:   newLocalIntake(cfg, st, claude, codex),
 		}); err != nil {
 			return fail(err)
@@ -198,6 +193,13 @@ func run(argv []string) int {
 			fmt.Fprintf(log, "foreman: %v\n", err)
 			return 1
 		}
+	case cli.LinkPR:
+		key := task.Key{Repo: cmd.Repo, Number: cmd.Issue, Source: cmd.Source, ExternalID: cmd.ExternalID}
+		rec, err := a.LinkHandoffPR(ctx, key, cmd.PR)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Fprintf(os.Stdout, "Linked %s. The next dashboard refresh checks its merge.\n", rec.Delegation.PRURL)
 	case cli.Learn:
 		// Every learner shares learning.log, so each line names the task. A failure
 		// here is the log's alone: the task, its alerts, and its runner never see it.

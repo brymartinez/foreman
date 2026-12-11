@@ -15,6 +15,7 @@ const ReplyMarker = "<!-- foreman:reply -->"
 
 type TaskBrief struct {
 	LocalDocuments bool
+	ConfirmedPlan  bool
 	Key            task.Key
 	Identifier     string
 	Title          string
@@ -23,23 +24,17 @@ type TaskBrief struct {
 	// ConfirmedScope contains the ordered triage decisions and source URLs.
 	ConfirmedScope string
 	Context        string // contents of the --context Markdown file, if any
-	// StageInstructions is the developer's instructions for the stage this prompt is
-	// for (implement, review), global then repo. Callers set only that stage's.
-	StageInstructions string
-	// PRInstructions is the developer's pr stage, for writing the PR description. The
-	// implementer writes the PR in the same turn, so it rides along.
-	PRInstructions string
+	PRTemplate     string
 	Branch         string
 	BaseBranch     string
 	Worktree       string
 	// Decisions the developer already answered; a fresh turn must honor them.
 	Decisions []task.Decision
 	// OpenFindings are the findings a fresh implementation turn must address.
-	OpenFindings []task.Finding
+	OpenFindings      []task.Finding
+	RecurringBlockers []task.Finding
 	// Planning makes the turn write the planning documents instead of code.
-	// PlanInstructions is the developer's plan stage for it.
-	Planning         bool
-	PlanInstructions string
+	Planning bool
 	// Plan is the planning documents already posted on the issue.
 	Plan []task.PlanComment
 	// PlanText is the checked requirements and work plan, the task specification for
@@ -119,18 +114,19 @@ func ImplementationPrompt(b TaskBrief) string {
 	}
 
 	silentWorkSection(&s)
-	stageSection(&s, b.StageInstructions)
-	if !b.Planning && b.Conflict == nil && b.Merge == nil {
-		testFirstSection(&s)
+	if !b.Planning && b.Conflict == nil && (b.Merge == nil || b.ConfirmedPlan) {
+		verificationSection(&s, b.ConfirmedPlan)
 	}
 	if b.Planning {
 		if b.LocalDocuments {
-			localPlanningSection(&s, b.PlanInstructions)
+			localPlanningSection(&s)
 		} else {
-			planningSection(&s, b.PlanInstructions)
+			planningSection(&s)
 		}
 	} else if b.PlanText != "" {
-		if b.LocalDocuments {
+		if b.ConfirmedPlan {
+			s.WriteString("Follow the confirmed implementation plan. Verify its acceptance criteria. If the plan needs a material change, return blocked with a question.\n\n" + b.PlanText + "\n\n")
+		} else if b.LocalDocuments {
 			s.WriteString("## Checked work\n\nFollow the Requirements and Implementation plan below as written. Verify each acceptance criterion. If the plan must change, return plan_revision with the affected step and why it cannot be followed. Keep the working documents and review findings local. Use the PR description for a concise change summary and verification.\n\n" + b.PlanText + "\n\n")
 		} else {
 			s.WriteString("## Checked work\n\nThe requirements and work plan below are your complete task. Do not read the issue, triage, or other planning comments for requirements.\n\n")
@@ -200,7 +196,7 @@ After Foreman verifies the checkpoint, it starts a fresh session with the commit
 	if b.Key.Source == task.Local && !b.Planning {
 		s.WriteString("GitHub hosts the pull request. Put " + b.Identifier + " in the pull request title. Do not put the issue's source link, private notes, or a GitHub Closes #N line in the pull request. These issue rules override conflicting developer PR instructions below.\n\n")
 	}
-	opening, pr := openingSection(b), prSection(b.PRInstructions)
+	opening, pr := openingSection(b), prSection(b.PRTemplate)
 	workspace := fmt.Sprintf("You are in a dedicated git worktree at %s on branch %s, created from origin/%s.\nOnly change files inside this worktree. Commit your work to %s. Do not switch branches.", b.Worktree, b.Branch, b.BaseBranch, b.Branch)
 	if b.Planning {
 		opening, pr = "", ""
@@ -238,7 +234,7 @@ Set reviewAssessment to null except when assessing the current self-review; reje
 func correctionPrompt(b TaskBrief) string {
 	var s strings.Builder
 	fmt.Fprintf(&s, "You are correcting the latest review of %s in a fresh session. Assess the findings using the checked task and developer decisions below. Fix valid defects and reject invalid findings with concrete evidence. If a finding is ambiguous or requires another product decision, return blocked. Do not recover earlier agent transcripts, issue discussion, or planning documents.\n\n", b.Key.Repo)
-	s.WriteString("## Checked work\n\nPreserve the checked requirements and verify the behavior affected by the findings.\n\n" + b.PlanText + "\n\n")
+	s.WriteString("Preserve the confirmed scope and verify the behavior affected by the findings.\n\n" + b.PlanText + "\n\n")
 	s.WriteString("## Findings to correct\n\n")
 	if b.FindingsReview != nil && b.FindingsReview.Head != "" {
 		fmt.Fprintf(&s, "Reviewed commit: `%s`.\n\n", b.FindingsReview.Head)
@@ -247,6 +243,7 @@ func correctionPrompt(b TaskBrief) string {
 	if b.FindingsReview != nil {
 		assessmentInstructions(&s, *b.FindingsReview)
 	}
+	s.WriteString(BlockerEvidenceInstructions(b.RecurringBlockers))
 	if b.ReviewLimitReached {
 		s.WriteString(SelfReviewLimitInstruction)
 		knowledgeSection(&s, b.Knowledge)
@@ -256,8 +253,7 @@ func correctionPrompt(b TaskBrief) string {
 		fmt.Fprintf(&s, "Decision on these findings: %s\nAnswer: %s\n\n", d.Question.Issue, d.Answer)
 	}
 	silentWorkSection(&s)
-	stageSection(&s, b.StageInstructions)
-	testFirstSection(&s)
+	verificationSection(&s, b.ConfirmedPlan)
 	if b.FullSuite {
 		fullSuiteSection(&s, true)
 	}
@@ -269,9 +265,9 @@ func correctionPrompt(b TaskBrief) string {
 		fmt.Fprintf(&s, "The saved PR proposal has screenshotsRequested set to %t. Keep that value unless the checked task or a developer decision requires a change.\n\n", *b.ScreenshotsRequested)
 	}
 	s.WriteString(openingSection(b))
-	s.WriteString(prSection(b.PRInstructions))
+	s.WriteString(prSection(b.PRTemplate))
 	s.WriteString("\n## When you need a decision\n\nReturn blocked with questions when a finding is ambiguous or needs a product decision. Do not push or open a pull request while blocked.\n\n")
-	if b.LocalDocuments {
+	if b.LocalDocuments && !b.ConfirmedPlan {
 		s.WriteString("If the checked plan must change, return plan_revision with the affected step and reason.\n\n")
 	}
 	fmt.Fprintf(&s, "## Final response\n\nReply with JSON matching the provided schema. Set documents and nextObjective to null. Report the validation you ran. %s%s\n", finishedStatus(b), "Return blocked or failed when applicable.")
@@ -311,6 +307,9 @@ func finishedStatus(b TaskBrief) string {
 	if b.Planning {
 		return ""
 	}
+	if b.ConfirmedPlan {
+		return "- \"review_ready\" when the candidate is committed and verified locally. Set prTitle, prBody, and validation. Set prNumber and prUrl to null.\n"
+	}
 	if b.LocalReview {
 		return "- \"review_ready\" once the change is committed and validated, and not pushed: set prTitle, prBody, and validation (each command you ran and whether it passed). Every check must pass. Set prNumber and prUrl to null.\n"
 	}
@@ -321,12 +320,12 @@ func prIssueRule(b TaskBrief) string {
 	if b.Key.Source == task.Local {
 		return "The pull request title must include " + b.Identifier + ". Do not put the issue's source link, private notes, or a GitHub Closes #N line in the pull request."
 	}
-	return fmt.Sprintf("The pull request body must include \"Closes #%d\"%s.", b.Key.Number, prBodyRule(b.PRInstructions))
+	return fmt.Sprintf("The pull request body must include \"Closes #%d\"%s.", b.Key.Number, prBodyRule(b.PRTemplate))
 }
 
 // planningSection turns the first turn into planning only: foreman posts the
 // documents on the issue, then starts a fresh session to implement them.
-func planningSection(s *strings.Builder, instructions string) {
+func planningSection(s *strings.Builder) {
 	s.WriteString(`## Plan first
 
 This turn is for planning only. Use the issue and confirmed triage above, inspect the code, then write two Markdown documents: prd (Requirements) and plan (Work plan). foreman posts each as an issue comment. Start each document with its content, not a title. Then foreman starts a fresh session with both checked documents as its task. Pull request work belongs to that later session.
@@ -336,13 +335,10 @@ Write in B1 English: short sentences, common words, and one idea per sentence. E
 Do not change, commit, or push anything in this turn. If writing the documents needs a decision from the developer, report "blocked" with the questions instead.
 
 `)
-	if text := strings.TrimSpace(instructions); text != "" {
-		s.WriteString("The developer's instructions for the documents:\n\n" + text + "\n\n")
-	}
 	planningTestRule(s)
 }
 
-func localPlanningSection(s *strings.Builder, instructions string) {
+func localPlanningSection(s *strings.Builder) {
 	s.WriteString(`## Plan first
 
 Inspect the checkout and return two short Markdown documents in the planned outcome. Use prd for Requirements and plan for the Implementation plan. Foreman saves both locally. You are the planner. Assign requirement IDs and list the behavior and checks. Write ordered implementation steps that name what to change and where. Refer to requirements by ID. Include exact identifiers, values, or checks where they affect the result. Omit background and code excerpts.
@@ -350,35 +346,20 @@ Inspect the checkout and return two short Markdown documents in the planned outc
 Check both documents against confirmed triage. Resolve technical choices before handoff. If a choice requires the maintainer, return blocked with the question. Work read-only. Leave tracker documents and repository files untouched.
 
 `)
-	if text := strings.TrimSpace(instructions); text != "" {
-		s.WriteString("Apply the following stage instructions within the local planning workflow. Use Implementation plan as the plan's name.\n\n" + text + "\n\n")
-	}
 	planningTestRule(s)
 }
 
 // planningTestRule keeps the plan test-first. The plan names behavior, not tests, so it
 // stays short and the implementer picks the test names.
 func planningTestRule(s *strings.Builder) {
-	s.WriteString("For new or changed behavior, the implementation plan describes the behavior to verify, without naming every test. The implementer writes tests for that behavior first and sees them fail before writing the code.\n\n")
+	s.WriteString("Describe the behavior to verify and the relevant repository checks.\n\n")
 }
 
-// testFirstSection is foreman's own test rule. It lives in the prompt, not in the
-// stage files, because those are user-owned and absent from many repositories.
-// A conflict repair or merge turn adds no behavior, so it does not get the section.
-func testFirstSection(s *strings.Builder) {
-	s.WriteString(`## Tests
-
-These rules apply to every behavior change, in any repository. Run tests the way the repository's own instructions say.
-
-1. For new or changed behavior, write the test that checks it before you write the code.
-2. Run the test and check that it fails for the expected reason: the behavior is missing, not a compile error or a typo in the test.
-3. Implement the change, then rerun the relevant tests until they pass.
-4. Commit a test only once it passes. Never commit a failing test.
-5. Name each test and subtest after the condition and the expected behavior, in plain language, so a reviewer can read the tests as a description of the change. The name must match what the assertions check.
-
-A change with no new behavior, such as a rename or a docs edit, needs no new test. Do not rewrite existing tests only to meet these rules.
-
-`)
+func verificationSection(s *strings.Builder, confirmed bool) {
+	s.WriteString("## Tests\n\nFollow the repository's check instructions. Reuse tests that already cover the change. Add only the tests needed to cover missing behavior. Run the relevant checks and report what you verified.\n\n")
+	if confirmed {
+		s.WriteString("For a required check that fails, follow the baseline validation instructions using Foreman's pinned PR target commit. Report failed for new or inconclusive failures.\n\n")
+	}
 }
 
 // silentWorkSection stops progress narration between tool calls. Every sentence the
@@ -388,9 +369,7 @@ A change with no new behavior, such as a rename or a docs edit, needs no new tes
 func silentWorkSection(s *strings.Builder) {
 	s.WriteString(`## Working silently
 
-Nobody reads this session while it runs, and every word you write costs output tokens. This overrides any default instruction to send preamble or progress messages. Do not send a preamble before tool calls, and do not write progress updates, plans for your next step, or summaries of what a tool call did. Go straight to the next tool call. Do not restate the contents of files or command output.
-
-This applies only to text between tool calls. Keep full detail in the final response, the questions you ask, the planning documents, the pull request title and body, review findings, and any text a tool or command needs.
+Work silently between tool calls. Put questions, findings, and verification in the final response.
 
 `)
 }
@@ -532,16 +511,6 @@ Resolve the conflicts before anything else. A reviewer checks the result.
 `, base, base, branch, branch)
 }
 
-// stageSection passes the developer's stage instructions through as written. The
-// agent's own CLAUDE.md or AGENTS.md still load on their own; these add to them.
-func stageSection(s *strings.Builder, text string) {
-	if text = strings.TrimSpace(text); text == "" {
-		return
-	}
-	s.WriteString("## Developer workflow instructions\n\nThe developer's instructions for this stage of the work. Where they conflict with the task context or decisions below, the task context and decisions win.\n\n")
-	s.WriteString(text + "\n\n")
-}
-
 // prBodyRule completes the PR bullet with a pointer to the developer's PR
 // instructions. "Closes #N" is required regardless, so GitHub links the issue and
 // closes it on merge.
@@ -552,11 +521,12 @@ func prBodyRule(pr string) string {
 	return `; otherwise write it as the "Pull request description" section below says`
 }
 
-func prSection(text string) string {
-	if text = strings.TrimSpace(text); text == "" {
-		return ""
+func prSection(template string) string {
+	instructions := "\n## Pull request description\n\nFollow the repository's title and body rules. Summarize the change and report validation commands and outcomes.\n"
+	if strings.TrimSpace(template) == "" {
+		return instructions
 	}
-	return "\n## Pull request description\n\nRead the repository's AGENTS.md and pull request template before opening or updating the pull request. Follow their title and body rules where they differ from the developer's instructions below. These instructions apply only to the pull request, not to the code.\n\n" + text + "\n"
+	return instructions + "\nPreserve the repository template's sections. Fill in the requested evidence and report any missing verification. Before returning prTitle and prBody, compare the proposal to the template.\n\n## Repository pull request template\n\n" + template + "\n"
 }
 
 // PriorPR is the pull request a reset run left on GitHub, read again when the next
@@ -617,6 +587,7 @@ Resolve the conflicts before anything else. A reviewer checks the result.
 // OpenPRBrief is the reviewed change a task reviewed before its PR now pushes: the
 // commit that passed review and the PR title and description reviewed with it.
 type OpenPRBrief struct {
+	BaseHead   string
 	Branch     string
 	BaseBranch string
 	Head       string
@@ -637,7 +608,7 @@ type OpenPRBrief struct {
 // checks the PR's head, title, and body against the review afterwards.
 func OpenPRPrompt(b OpenPRBrief) string {
 	var s strings.Builder
-	s.WriteString("Another agent reviewed your local change and found nothing to fix. Push it and open the pull request now.\n\n")
+	s.WriteString("Another agent reviewed your local change and found no blockers. Push it and open the pull request now.\n\n")
 	if b.IssueURL != "" {
 		fmt.Fprintf(&s, "The issue is %s. Check it and repository instructions for requested screenshots, and use any screenshots already captured for this change.\n\n", b.IssueURL)
 	}
@@ -647,10 +618,15 @@ func OpenPRPrompt(b OpenPRBrief) string {
 			fmt.Fprintf(&s, "Question: %s\nDecision: %s\n\n", d.Question.Issue, d.Answer)
 		}
 	}
+	push := "git push -u origin " + b.Branch
+	if b.BaseHead != "" {
+		fmt.Fprintf(&s, "Check that `git ls-remote --exit-code origin refs/heads/%s` reports %s. If the remote base has moved, stop and report failed.\n\n", b.BaseBranch, b.BaseHead)
+		push = "git push -- origin " + b.Head + ":refs/heads/" + b.Branch
+	}
 	fmt.Fprintf(&s, `Push exactly the reviewed commit, with exactly the reviewed title and description. Do not change the reviewed code or description, and do not commit, rebase, or amend.
 
 1. Check that `+"`git rev-parse HEAD`"+` is %s and `+"`git status`"+` is clean. If not, stop and end with "failed".
-2. Push with `+"`git push -u origin %s`"+`.
+2. Push with `+"`%s`"+`.
 3. If `+"`gh pr view %s`"+` shows an open pull request, do not open another. Otherwise run `+"`gh pr create --base %s --head %s --title <title> --body-file %s`"+` with this title, quoted for the shell:
 
 %s
@@ -661,7 +637,7 @@ func OpenPRPrompt(b OpenPRBrief) string {
 End with JSON matching the provided schema: "pr_opened" with prNumber, prUrl, and the validation below; "blocked" with questions if the push or PR creation fails in a way you cannot fix without changing the branch; or "failed". Set fields that do not apply to null, or [] for questions. Set documents to null.
 
 Validation run on the reviewed commit:
-`, b.Head, b.Branch, b.Branch, b.BaseBranch, b.Branch, b.BodyFile, b.Title, screenshotCommentInstructions(true))
+`, b.Head, push, b.Branch, b.BaseBranch, b.Branch, b.BodyFile, b.Title, screenshotCommentInstructions(true))
 	for _, c := range b.Validation {
 		scope := ""
 		if c.Scope != "" {

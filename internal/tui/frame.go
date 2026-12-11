@@ -307,7 +307,11 @@ func inboxPane(m Model) pane {
 		} else if e.LocalTriage && e.Triaged {
 			detail = render.JoinFacts("triaged", detail)
 		} else if awaitingTriage(e) {
-			detail = render.JoinFacts("awaiting triage", detail)
+			if hasTrackerTriage(e) {
+				detail = render.JoinFacts("triaged", "awaiting plan", detail)
+			} else {
+				detail = render.JoinFacts("awaiting triage", detail)
+			}
 		}
 		if w, ok := m.waiting[k]; ok {
 			detail = render.JoinFacts("waiting: "+w.reason, detail)
@@ -369,7 +373,7 @@ func taskPane(m Model, width, body int) pane {
 		}
 		q := pendingQuestion(rec)
 		if rec.State == task.Paused && rec.LastOutcome != nil && rec.LastOutcome.QuotaPause != nil {
-			q = "retry after " + rec.LastOutcome.QuotaPause.RetryAt.Local().Format("Jan 2, 15:04 MST")
+			q = "t retry now · auto " + rec.LastOutcome.QuotaPause.RetryAt.Local().Format("Jan 2, 15:04 MST")
 		}
 		if len(rows) > 2 {
 			left := body - len(lines)
@@ -580,9 +584,10 @@ var helpKeys = []helpKey{
 	{"u/d, pgup/pgdn", "scroll the log a page; past the top loads older lines", "u/d page"},
 	{"ctrl-u/ctrl-d", "scroll the log, or move the PR history, half a page", "ctrl-u/d half page"},
 	{"g/G, end", "go to the log's first line or follow its tail", "g/G log start/end"},
-	{"f", "triage the selected open issue that is awaiting triage, in an interactive session", "f triage"},
+	{"f", "open interactive planning for the selected issue awaiting triage or a plan", "f triage"},
 	{"F", "open or resume the local issue intake chat", "F chat"},
 	{"c", "cancel the selected task's run", "c cancel"},
+	{"t", "retry the selected quota-paused task now", "t retry"},
 	{"x", "reset the selected FAILED task: delete its local run and offer the issue again", "x reset"},
 	{"p", "open the PR history of merged and closed PRs; esc returns", "p PR history"},
 	{"ctrl-f/ctrl-b", "PR history: move a full page", "ctrl-f/b page"},
@@ -733,6 +738,9 @@ func footer(m Model) string {
 	case ProposingBranch:
 		return "Reading repository branch rules…   esc cancel"
 	case TypingBranch:
+		if m.pendingTriage != nil {
+			return "arrows edit/scroll · pgup/pgdn · enter triage · esc cancel"
+		}
 		return "arrows edit/scroll · pgup/pgdn · enter start · esc cancel"
 	case ConfirmingCancel:
 		if m.cancelTarget == (task.Key{}) {
@@ -895,7 +903,7 @@ func highlight(line, word, color string) string {
 
 func taskColor(state task.State) string {
 	switch state {
-	case task.NeedsDecision, task.ReadyForHuman, task.Reviewed, task.Paused:
+	case task.NeedsDecision, task.ReadyForHuman, task.Reviewed, task.Paused, task.HandedOff:
 		return yellow
 	case task.Failed:
 		return red

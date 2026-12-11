@@ -35,7 +35,14 @@ func (a App) currentBaseline(ctx context.Context, rec *task.Record) bool {
 }
 
 func baselineDecisionContext(f *task.FullResult) string {
-	return baselineDisclosure(f) + "\n\n" + f.Baseline.Evidence
+	var context strings.Builder
+	context.WriteString(baselineDisclosure(f) + "\n\n" + f.Baseline.Evidence)
+	for _, check := range f.Checks {
+		if !check.Passed && check.BaselineEvidence != "" {
+			fmt.Fprintf(&context, "\n\n%s\n%s", check.Command, check.BaselineEvidence)
+		}
+	}
+	return context.String()
 }
 
 func baselineDisclosure(f *task.FullResult) string {
@@ -55,5 +62,5 @@ func publicationBody(rec *task.Record) string {
 	if rec.FullResult.BaselineFor(d.LocalHead) && rec.FullResult.Baseline.Approved {
 		body = strings.TrimRight(body, "\n") + "\n\n## Local validation exception\n\n" + baselineDisclosure(rec.FullResult)
 	}
-	return body
+	return body + priorityNotes(rec)
 }

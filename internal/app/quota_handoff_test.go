@@ -35,6 +35,9 @@ func TestImplementationPausesAndResumesSameSessionAfterReset(t *testing.T) {
 		active[0].State != task.Paused || len(f.runners.spawned) != spawned {
 		t.Fatalf("status before reset: tasks=%v warnings=%v err=%v launches=%d", active, warnings, err, len(f.runners.spawned))
 	}
+	if len(f.notes.alerts) != 1 || f.notes.alerts[0].PreviousState != task.Implementing || !f.notes.alerts[0].RetryAt.Equal(reset) {
+		t.Fatalf("expected one quota alert with the implementation phase and retry time, got %+v", f.notes.alerts)
+	}
 
 	clock = reset
 	if _, warnings, err := f.app.Status(ctx); err != nil || len(warnings) != 0 || len(f.runners.spawned) != spawned+1 {
@@ -77,6 +80,31 @@ func TestAdversarialQuotaPausesReviewWithoutWaivingIt(t *testing.T) {
 	if got := f.store.recs[key]; got.State != task.WaitingForCI || got.LatestCompeting() == nil ||
 		got.LatestCompeting().Reviewer != task.Codex || len(f.codex.reviewed) != 2 || len(f.claude.reviewed) != 1 {
 		t.Fatalf("state=%s reviews=%+v Claude reviewed=%d Codex reviewed=%d", got.State, got.Reviews, len(f.claude.reviewed), len(f.codex.reviewed))
+	}
+}
+
+func TestManualQuotaRetryBeforeResetKeepsPendingAction(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	key := started(t, f, startReq(t))
+	postedPlan(f, f.store.recs[key])
+	f.claude.turn = prTurn("s1")
+	f.claude.err = &agent.QuotaError{Agent: task.Claude, ResetAt: now.Add(time.Hour)}
+	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	paused := f.store.recs[key]
+	actionID := paused.Delegation.Action.ID
+	spawned := len(f.runners.spawned)
+
+	f.app.ReplyToPRFeedback = false
+	rec, err := f.app.Resume(ctx, key)
+	if err != nil {
+		t.Fatalf("manual quota retry before reset: %v", err)
+	}
+	if rec.State != task.Implementing || len(f.runners.spawned) != spawned+1 ||
+		rec.Delegation.Action.ID != actionID || rec.Delegation.Implementer.ID != "s1" {
+		t.Fatalf("state=%s launches=%d action=%+v implementer=%+v", rec.State, len(f.runners.spawned), rec.Delegation.Action, rec.Delegation.Implementer)
 	}
 }
 

@@ -26,6 +26,9 @@ func sameAction(pending *task.Action, next task.Action) bool {
 	case task.SelfReviewRole, task.AdversarialRole:
 		return pending.BaseHead == next.BaseHead && pending.Head == next.Head && pending.FromHead == next.FromHead
 	}
+	if next.Kind == task.FinalCheckAction && next.BaseHead != "" {
+		return pending.Head == next.Head && pending.BaseHead == next.BaseHead
+	}
 	return !next.IsCorrection() || pending.ReviewRound == next.ReviewRound
 }
 
@@ -84,6 +87,14 @@ func (a App) callRole(ctx context.Context, rec *task.Record, adapter AgentAdapte
 	}
 	role := action.Role()
 	session := *rec.Delegation.RoleSession(role)
+	if role == task.ImplementerRole && action.Kind != task.PublishAction {
+		switch {
+		case !rec.Delegation.FullSuiteGate:
+			in.Prompt += agent.ChangedTestsMessage
+		case action.Kind == task.FinalCheckAction && action.BaseHead != "" && rec.ConfirmedPlan != nil:
+			in.Prompt += agent.FullCandidateChecksMessage
+		}
+	}
 	if rec.Delegation.Action.Started && session.ID == "" {
 		return agent.Turn{}, missingRoleSession{role}
 	}
