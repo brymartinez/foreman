@@ -42,14 +42,15 @@ cannot share a `#0` log. Repository and PR operations always use `GitHubClient`.
 
 ## Execution model
 
-Triage is interactive. The maintainer selects an issue and confirms the
-implementation plan. The runner's implementer and review turns are headless.
+Triage is interactive. The maintainer selects an issue and confirms the issue
+brief and implementation plan together. The runner's implementer and review
+turns are headless.
 
 ```
 Dashboard triage or saved plan
   ├─ for new tasks, confirm the repository and branch in the dashboard
   ├─ read the selected issue and verify the confirmed description revision
-  ├─ save the confirmed plan and read the managed repository's default branch
+  ├─ save the brief with the plan and read the managed repository's default branch
   ├─ ensure the worktree and record the launch claim
   └─ spawn the detached runner
 
@@ -697,9 +698,12 @@ the same commit. The commit message records why it changed.
   errors stop the turn.
 - **The triage agent writes the plan.** It interviews the maintainer about the
   selected issue and uses existing triage decision and correction comments on
-  GitHub issues labeled `triaged`. Foreman saves the confirmed plan, acceptance criteria,
-  decisions, and chosen branch in the task record. The issue description fingerprint
-  guards the first turn.
+  GitHub issues labeled `triaged`. It shows the maintainer an issue brief with
+  the problem, agreed scope, constraints, and decisions, including decisions
+  that replace earlier requirements. Foreman requires a brief in new dashboard
+  confirmations. It saves the brief, plan, acceptance criteria, interview
+  decisions, and chosen branch in the local task record. The issue description
+  fingerprint guards the first turn. Saved plans without a brief remain valid.
   Foreman uses the existing launch claim to start once confirmation is saved.
   The implementer receives the confirmed plan. If the plan needs a material
   change, the implementer returns `blocked` with a question for the maintainer.

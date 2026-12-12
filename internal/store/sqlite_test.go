@@ -221,16 +221,30 @@ func TestSQLiteStartLockIsTakenOverFromADeadProcess(t *testing.T) {
 var _ = context.Background
 
 func TestConfirmedPlanAndReviewBudgetSurviveSQLiteRoundTrip(t *testing.T) {
-	s, _ := openDB(t)
+	s, path := openDB(t)
 	rec := sampleRecord(7)
 	rec.Delegation = &task.Delegation{Implementer: task.Session{Agent: task.Claude}}
-	rec.ConfirmedPlan = &task.ConfirmedPlan{Fingerprint: "123", Text: "Change retry logic.", Acceptance: "Retry only 5xx.", Decisions: "Keep policy."}
+	rec.ConfirmedPlan = &task.ConfirmedPlan{
+		Fingerprint: "123",
+		IssueBrief:  "Failed requests need retries.\n\nRetry 5xx only. Keep the existing retry limit.",
+		Text:        "Change retry logic.",
+		Acceptance:  "Retry only 5xx.",
+		Decisions:   "Keep policy.",
+	}
 	rec.Delegation.ReviewBudget = task.ReviewBudget{Limit: 4, Used: 3}
 	rec.Delegation.HandoffPath = "/tmp/handoff.md"
 	if err := s.Save(context.Background(), rec); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Get(context.Background(), rec.Key)
+	if err := s.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reopened.Close() })
+	got, err := (SQLite{DB: reopened}).Get(context.Background(), rec.Key)
 	if err != nil {
 		t.Fatal(err)
 	}

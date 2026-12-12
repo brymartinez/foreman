@@ -241,7 +241,7 @@ prompt=$2
 if [[ "${@: -1}" == *"You are the interactive triage agent"* ]]; then
   path=$(printf '%s\n' "${@: -1}" | sed -n 's/.*next to "\([^"]*\)".*/\1/p')
   [ -n "$path" ] || exit 1
-  echo '{"status":"confirmed_plan","summary":"Confirmed","confirmedPlan":{"plan":"Add retry handling.","acceptance":"Retry 5xx only.","decisions":"Keep other calls unchanged."}}' >"$path.tmp"
+  echo '{"status":"confirmed_plan","summary":"Confirmed","confirmedPlan":{"issueBrief":"Failed requests need retries. Add retries for 5xx responses and keep other calls unchanged.","plan":"Add retry handling.","acceptance":"Retry 5xx only.","decisions":"Keep other calls unchanged."}}' >"$path.tmp"
   mv "$path.tmp" "$path"
   echo "claude triage" >>"$E2E_STATE/agents.log"
   exit 0

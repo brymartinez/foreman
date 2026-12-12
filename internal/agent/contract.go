@@ -162,6 +162,9 @@ func ParseOutcome(raw []byte) (Outcome, error) {
 		if p := w.ConfirmedPlan; p == nil || strings.TrimSpace(p.Text) == "" || strings.TrimSpace(p.Acceptance) == "" {
 			return Outcome{}, errors.New("confirmed plan needs steps and acceptance criteria")
 		}
+		if strings.TrimSpace(w.ConfirmedPlan.IssueBrief) == "" {
+			return Outcome{}, errors.New("confirmed plan needs an issue brief")
+		}
 		out.ConfirmedPlan, out.Repository = w.ConfirmedPlan, w.Repository
 	case Planned:
 		if w.Documents == nil {

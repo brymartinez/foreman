@@ -785,6 +785,7 @@ func (d PlanDoc) Title() string {
 type ConfirmedPlan struct {
 	Fingerprint string `yaml:"description_fingerprint" json:"-"`
 	BranchName  string `yaml:"branch_name,omitempty" json:"-"`
+	IssueBrief  string `yaml:"issue_brief,omitempty" json:"issueBrief"`
 	Text        string `yaml:"text" json:"plan"`
 	Acceptance  string `yaml:"acceptance" json:"acceptance"`
 	Decisions   string `yaml:"decisions,omitempty" json:"decisions"`

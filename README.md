@@ -310,11 +310,14 @@ Enter to open the triage session. If a local issue has no repository, choose
 the repository first. A task you triage again keeps its existing branch.
 The agent reads the issue and any existing GitHub triage decisions and corrections
 on a GitHub issue labeled `triaged`. It asks about open decisions that affect
-the work and proposes a short implementation plan with acceptance criteria.
-Confirm the plan to save it and start the implementation runner. Exit the
-session to return to the dashboard. Use `s` on the task to see its plan.
+the work. It shows an issue brief with the problem, agreed scope, constraints,
+and decisions, plus a short implementation plan with acceptance criteria.
+Confirm the brief and plan together to save them and start the implementation
+runner. Exit the session to return to the dashboard. Use `s` on the task to see
+the saved plan and its brief, when present.
 
 A changed issue description before implementation requires a new confirmation.
+Saved plans from earlier versions can still start without a brief.
 A legacy triage label or decisions-only record does not count as a plan.
 
 ## Agent instructions

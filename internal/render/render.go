@@ -199,8 +199,11 @@ func Show(w io.Writer, r *task.Record) {
 	} else {
 		row("Agent", "not delegated")
 	}
-	if r.ConfirmedPlan != nil {
-		fmt.Fprintln(w, r.ConfirmedPlan.Brief())
+	if plan := r.ConfirmedPlan; plan != nil {
+		if plan.IssueBrief != "" {
+			fmt.Fprintf(w, "## Confirmed issue brief\n\n%s\n\n", plan.IssueBrief)
+		}
+		fmt.Fprintln(w, plan.Brief())
 	} else if r.Delegation != nil && r.Delegation.LocalDocuments && r.PlanPosted() {
 		row("Plan", "Requirements and Implementation plan saved in the local task file")
 	}

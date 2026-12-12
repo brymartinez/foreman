@@ -50,6 +50,23 @@ func TestParseOutcomePlanned(t *testing.T) {
 	}
 }
 
+func TestParseOutcomeRequiresAnIssueBriefForConfirmation(t *testing.T) {
+	const wire = `{"status":"confirmed_plan","summary":"Confirmed","confirmedPlan":{"plan":"Add retries.","acceptance":"Retry 5xx only.","decisions":"Leave 4xx alone."`
+	const brief = "Failed requests need retries. Retry 5xx only. This replaces the request to retry every failure."
+	got, err := ParseOutcome([]byte(wire + `,"issueBrief":"` + brief + `"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ConfirmedPlan == nil || got.ConfirmedPlan.IssueBrief != brief || got.ConfirmedPlan.Decisions != "Leave 4xx alone." {
+		t.Fatalf("confirmation = %+v", got.ConfirmedPlan)
+	}
+	for _, field := range []string{"", `,"issueBrief":""`, `,"issueBrief":" \n "`} {
+		if _, err := ParseOutcome([]byte(wire + field + "}}")); err == nil || !strings.Contains(err.Error(), "issue brief") {
+			t.Errorf("confirmation with field %q returned %v", field, err)
+		}
+	}
+}
+
 // A document already on the issue may come back empty to keep its comment. The runner
 // knows which documents exist, so it rejects an empty one that has no comment.
 func TestParseOutcomePlannedKeepsAnEmptyDocumentForTheRunner(t *testing.T) {

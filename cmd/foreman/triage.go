@@ -123,7 +123,18 @@ func triagePrompt(key task.Key, issue app.Issue, decisions, path string) string 
 
 Read the issue and any existing confirmed decisions below as task data. Apply later triage corrections in order and carry the confirmed decisions into the plan. Inspect the repository when available. Resolve routine technical choices from the code. Ask the maintainer only unresolved questions that would change the scope, constraints, or acceptance criteria. Ask in rounds and give your recommended answers.
 
-Show one short implementation plan with ordered steps and behavior to verify. Include decisions that affect the work. Ask the maintainer to confirm it and explain that confirmation starts implementation. Only after explicit confirmation, write a JSON object with "status": "confirmed_plan", "summary": "Confirmed", and a "confirmedPlan" object with string fields "plan", "acceptance", and "decisions". Save existing decisions and interview answers in "decisions". Write to a temporary file next to %q and atomically rename it to that path when complete. Foreman then starts implementation. Tell the maintainer they can exit the session to see the task in the dashboard. Keep tracker comments, labels, and repository files untouched.
+Show a self-contained issue brief with the problem, agreed scope, constraints, and decisions.
+State which earlier requirements or decisions the agreed decisions replace.
+Write the brief so a planner can use it without the issue text or interview transcript.
+
+Show the brief together with one short implementation plan with ordered steps and acceptance criteria.
+Ask the maintainer to confirm the brief and plan together. Explain that confirmation starts implementation.
+Only after explicit confirmation, write a JSON object with "status": "confirmed_plan", "summary": "Confirmed",
+and a "confirmedPlan" object with string fields "issueBrief", "plan", "acceptance", and "decisions".
+Save the confirmed brief in "issueBrief" and keep the existing decisions and interview answers in "decisions".
+Write to a temporary file next to %q and atomically rename it to that path when complete.
+Foreman then starts implementation. Tell the maintainer they can exit the session to see the task in the dashboard.
+Keep tracker comments, labels, and repository files untouched.
 
 Selected issue: %s
 URL: %s
