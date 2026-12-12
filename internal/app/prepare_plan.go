@@ -38,8 +38,8 @@ Foreman assigns the criterion IDs. Set documents to null.
 ## Confirmed outline
 
 %s`, r.rec.Repo, d.Branch, d.BaseRef, plan.IssueBrief, plan.Outline())
-		if answers := r.rec.Undelivered(); len(answers) > 0 {
-			prompt += "\n" + agent.ResumeMessage(answers, nil, true, true)
+		if answers := approvedScopeDecisions(r.rec); len(answers) > 0 {
+			prompt += "\nApply the approved answers in order. A later answer supersedes an earlier requirement where they conflict.\n" + agent.ResumeMessage(answers, nil, true, true)
 		}
 		res.turn, res.err = a.callRole(r.ctx, r.rec, adapter, agent.StartInput{
 			Worktree: d.Worktree, Log: r.log, MaxBudgetUSD: a.ImplementerBudgetUSD,

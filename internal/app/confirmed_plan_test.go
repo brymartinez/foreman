@@ -221,3 +221,39 @@ func TestPlannerRetryUsesSavedTriageAndSession(t *testing.T) {
 		t.Fatalf("retry lost the confirmed triage or planner session: %v", f.claude.prompts)
 	}
 }
+
+func TestReplacementPlannerReceivesDeliveredScopeAnswers(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	key := startPreparedTask(t, &f)
+	ask := func(issue, answer string) agent.Turn {
+		return agent.Turn{Session: task.Session{Agent: task.Claude, ID: "planner-session"}, Outcome: agent.Outcome{
+			Status: agent.Blocked, Summary: issue, Questions: []task.Question{{
+				Issue: issue, Options: []task.Option{{Label: "A", Description: answer}, {Label: "B", Description: "Keep current behavior"}},
+			}},
+		}}
+	}
+	f.claude.turns = []agent.Turn{ask("Which server errors?", "Retry 503"), ask("How many attempts?", "Use three attempts"), ask("Which logs?", "Keep both log fields"), {}}
+	f.claude.turnErrs = []error{nil, nil, nil, agent.ErrNoSession}
+	for i := 0; i < 4; i++ {
+		if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.app.Respond(ctx, key, "A"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := f.store.recs[key]
+	if rec.Decisions[0].DeliveredAt.IsZero() || rec.Decisions[1].DeliveredAt.IsZero() || rec.Delegation.Planner.ID != "" {
+		t.Fatalf("expected delivered answers and a replacement planner: %+v", rec)
+	}
+	f.claude.turns = []agent.Turn{preparedPlanTurn(), {Outcome: agent.Outcome{Status: agent.FailedRun, Summary: "stop after planning"}}}
+	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	prompt := f.claude.prompts[1]
+	first, second := strings.Index(prompt, "Retry 503"), strings.Index(prompt, "Use three attempts")
+	if first < 0 || second <= first || strings.Contains(prompt, replaceSessionQuestion) || f.store.recs[key].ConfirmedPlan.Prepared == nil {
+		t.Fatalf("replacement lost approved scope answers: %s", prompt)
+	}
+}

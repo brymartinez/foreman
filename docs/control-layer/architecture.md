@@ -707,7 +707,8 @@ the same commit. The commit message records why it changed.
   The issue fingerprint guards planning and the start of implementation. Foreman
   accepts and saves the ordered steps and verifiable criteria, assigning each
   criterion a stable ID. A retry reuses saved triage and the pending planner
-  action. Earlier confirmed plans remain valid. The implementer receives the
+  action. Every planning turn includes all approved scope answers in order, even
+  after a planner session is replaced. Earlier confirmed plans remain valid. The implementer receives the
   accepted plan. Foreman records each reported criterion result and its evidence
   with the plan digest and verified candidate SHA. Every criterion must pass
   with evidence on that candidate before review or publication. Missing or

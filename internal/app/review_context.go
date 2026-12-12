@@ -88,16 +88,7 @@ func (a App) codeReview(ctx context.Context, rec *task.Record, kind task.ReviewK
 		if p.Prepared != nil {
 			brief.Acceptance = p.Prepared.CriteriaText()
 		}
-		for _, decision := range rec.Decisions {
-			if decision.Answer == "" || decision.BaselineValidation {
-				continue
-			}
-			switch decision.Question.Issue {
-			case reviewBudgetQuestion, replaceSessionQuestion:
-				continue
-			}
-			brief.ScopeDecisions = append(brief.ScopeDecisions, decision)
-		}
+		brief.ScopeDecisions = approvedScopeDecisions(rec)
 	}
 	if rec.ConfirmedPlan != nil {
 		brief.PreviousBlockers = previous.OpenBlockers()
@@ -131,4 +122,19 @@ func (a App) codeReview(ctx context.Context, rec *task.Record, kind task.ReviewK
 	}
 	out.BaseRef, out.BaseHead, out.FromHead = d.BaseRef, base, action.FromHead
 	return out, err
+}
+
+func approvedScopeDecisions(rec *task.Record) []task.Decision {
+	var decisions []task.Decision
+	for _, decision := range rec.Decisions {
+		if decision.Answer == "" || decision.BaselineValidation {
+			continue
+		}
+		switch decision.Question.Issue {
+		case reviewBudgetQuestion, replaceSessionQuestion:
+			continue
+		}
+		decisions = append(decisions, decision)
+	}
+	return decisions
 }
