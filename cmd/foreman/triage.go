@@ -127,7 +127,7 @@ Show a self-contained issue brief with the problem, agreed scope, constraints, a
 State which earlier requirements or decisions the agreed decisions replace.
 Write the brief so a planner can use it without the issue text or interview transcript.
 
-Show the brief together with one short implementation plan with ordered steps and acceptance criteria.
+Show the brief together with one short implementation plan with ordered steps and acceptance criteria. Put every agreed obligation and constraint in acceptance, one complete requirement per line. Use no headings or blank bullets in that field.
 Ask the maintainer to confirm the brief and plan together. Explain that confirmation starts a separate planning turn before implementation.
 Only after explicit confirmation, write a JSON object with "status": "confirmed_plan", "summary": "Confirmed",
 and a "confirmedPlan" object with string fields "issueBrief", "plan", "acceptance", and "decisions".

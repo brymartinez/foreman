@@ -43,7 +43,7 @@ func TestFinalReviewFailureRetriesOnlyTheFinalReview(t *testing.T) {
 	if len(f.codex.reviewed) != 2 || !strings.Contains(f.codex.reviewed[0], "Retry only 5xx.") ||
 		!strings.Contains(f.codex.reviewed[1], "basehead...commit1") ||
 		!strings.Contains(f.codex.reviewed[1], "final adversarial review") ||
-		strings.Contains(f.codex.reviewed[1], "Retry only 5xx.") {
+		!strings.Contains(f.codex.reviewed[1], "Retry only 5xx.") {
 		t.Fatalf("review prompts = %v", f.codex.reviewed)
 	}
 	if _, err := f.app.Start(ctx, StartRequest{Key: key, Repo: key.Repo}); err != nil {

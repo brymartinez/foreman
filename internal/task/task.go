@@ -797,9 +797,21 @@ type ConfirmedPlan struct {
 
 func (p ConfirmedPlan) Brief() string {
 	if p.Prepared != nil {
-		return p.Prepared.Brief()
+		return p.ScopeText() + "\n\n" + p.Prepared.Brief()
 	}
 	return p.Outline()
+}
+
+func (p ConfirmedPlan) ScopeText() string {
+	var text strings.Builder
+	if p.IssueBrief != "" {
+		fmt.Fprintf(&text, "## Confirmed issue brief\n\n%s\n\n", p.IssueBrief)
+	}
+	if p.Decisions != "" {
+		fmt.Fprintf(&text, "## Confirmed triage decisions\n\n%s\n\n", p.Decisions)
+	}
+	fmt.Fprintf(&text, "## Confirmed acceptance criteria\n\n%s", p.Acceptance)
+	return text.String()
 }
 
 func (p ConfirmedPlan) Outline() string {

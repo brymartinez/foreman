@@ -83,10 +83,10 @@ func (a App) codeReview(ctx context.Context, rec *task.Record, kind task.ReviewK
 		fullRevision = rec.FullResult.Revision
 	}
 	brief := agent.ReviewBrief{Final: final, BaseHead: base, FromHead: action.FromHead, Head: head, Passes: a.reviewRounds(), FullSuiteRevision: fullRevision}
-	if p := rec.ConfirmedPlan; p != nil && !final {
-		brief.Acceptance = p.Acceptance
+	if p := rec.ConfirmedPlan; p != nil {
+		brief.Acceptance = p.ScopeText()
 		if p.Prepared != nil {
-			brief.Acceptance = p.Prepared.CriteriaText()
+			brief.Acceptance += "\n\n" + p.Prepared.CriteriaText()
 		}
 		brief.ScopeDecisions = approvedScopeDecisions(rec)
 	}

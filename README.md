@@ -320,12 +320,14 @@ on a GitHub issue labeled `triaged`. It asks about open decisions that affect
 the work. It shows an issue brief with the problem, agreed scope, constraints,
 and decisions, plus a short implementation plan with acceptance criteria.
 Confirm the brief and outline together to save them and start the planner.
-The runner starts implementation once Foreman accepts the prepared plan.
+The runner starts implementation once the plan covers every confirmed requirement.
+Both code reviews use the confirmed scope and any later approved decisions.
 Exit the session to return to the dashboard. Use `s` on the task to see the
 saved plan and its brief, when present.
 
 A changed issue description before implementation requires a new confirmation.
-Saved plans from earlier versions can still start as approved.
+Saved triage stays valid. An unpublished prepared plan without requirement
+mappings returns to planning with its worktree intact.
 A legacy triage label or decisions-only record does not count as a plan.
 
 ## Agent instructions

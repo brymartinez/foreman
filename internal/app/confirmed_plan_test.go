@@ -86,7 +86,7 @@ func TestConfirmationSavesIssueBriefAndStartsSeparatePlannerOnce(t *testing.T) {
 		t.Fatalf("turn stages = %v", f.claude.stages)
 	}
 	if !strings.Contains(f.claude.prompts[0], plan.IssueBrief) || !strings.Contains(f.claude.prompts[1], "AC-1") ||
-		!strings.Contains(f.claude.prompts[1], "go test -run TestRetry") || strings.Contains(f.claude.prompts[1], plan.IssueBrief) {
+		!strings.Contains(f.claude.prompts[1], "go test -run TestRetry") || !strings.Contains(f.claude.prompts[1], plan.IssueBrief) {
 		t.Fatalf("wrong plan or implementation prompt: %v", f.claude.prompts)
 	}
 	saved, err := f.app.Store.Get(ctx, key)
@@ -183,7 +183,7 @@ func preparedPlanTurn() agent.Turn {
 			Status: agent.Planned, Summary: "Plan prepared",
 			PreparedPlan: &task.PreparedPlan{
 				Steps:    []string{"Change the retry client and test 4xx and 5xx."},
-				Criteria: []task.Criterion{{Requirement: "Retry only 5xx.", Verification: "go test -run TestRetry"}},
+				Criteria: []task.Criterion{{SourceID: "R1", Requirement: "Retry only 5xx.", Verification: "go test -run TestRetry"}},
 			},
 		},
 	}
@@ -255,5 +255,45 @@ func TestReplacementPlannerReceivesDeliveredScopeAnswers(t *testing.T) {
 	first, second := strings.Index(prompt, "Retry 503"), strings.Index(prompt, "Use three attempts")
 	if first < 0 || second <= first || strings.Contains(prompt, replaceSessionQuestion) || f.store.recs[key].ConfirmedPlan.Prepared == nil {
 		t.Fatalf("replacement lost approved scope answers: %s", prompt)
+	}
+}
+
+func TestPreparedPlanCannotOmitConfirmedRequirement(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	key := startPreparedTask(t, &f)
+	f.store.recs[key].ConfirmedPlan.Acceptance += "\nKeep the current retry limit."
+	f.claude.turns = []agent.Turn{preparedPlanTurn()}
+	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.store.recs[key]
+	if rec.State != task.Failed || rec.ConfirmedPlan.Prepared != nil || len(f.claude.steps) != 1 ||
+		len(f.codex.reviewed) != 0 || openTurns(f) != 0 ||
+		!strings.Contains(rec.LastOutcome.Summary, "omits confirmed requirement R2: Keep the current retry limit.") {
+		t.Fatalf("omitted requirement did not stop planning: %+v", rec)
+	}
+}
+
+func TestOldPreparedPlanReplansBeforePendingReview(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	key := startPreparedTask(t, &f)
+	rec := f.store.recs[key]
+	rec.ConfirmedPlan.Prepared = &task.PreparedPlan{
+		Steps: []string{"Change retry logic"}, Criteria: []task.Criterion{{ID: "AC-1", Requirement: "Retry only 5xx.", Verification: "Run tests"}},
+	}
+	rec.Delegation.LocalHead = "existing-work"
+	rec.Delegation.Implementer.ID = "old-implementer"
+	rec.Delegation.Action = &task.Action{Kind: task.AdversarialAction, Head: "existing-work"}
+	rec.State = task.AdversarialReviewing
+	f.claude.turns = []agent.Turn{preparedPlanTurn(), {Outcome: agent.Outcome{Status: agent.FailedRun, Summary: "stop after replanning"}}}
+	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec = f.store.recs[key]
+	if len(f.claude.steps) != 2 || f.claude.steps[0] != agent.StepPlan || len(f.codex.reviewed) != 0 ||
+		rec.ConfirmedPlan.Prepared.Criteria[0].SourceID != "R1" || rec.Delegation.LocalHead != "existing-work" {
+		t.Fatalf("replan lost existing work or let an old plan reach review: %+v", rec)
 	}
 }

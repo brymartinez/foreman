@@ -28,16 +28,23 @@ Read the repository and its instructions. Do not edit files, commit, push, or op
 Use the confirmed issue brief as the agreed scope and the outline as context. Keep all agreed requirements.
 If a material scope decision is needed, return blocked with a question. If a hard blocker prevents planning, explain it.
 Return planned with preparedPlan.steps in implementation order and preparedPlan.criteria.
-Each criterion needs a distinct requirement and a concrete verification method within the repository's validation policy.
+For every confirmed requirement below, return exactly one criterion with its sourceId and verbatim requirement text.
+Give each criterion a concrete verification method within the repository's validation policy.
+If a later approved answer supersedes a requirement, keep its ID and original text and verify the updated behavior from the answer.
+Use an empty sourceId for an extra criterion.
 Foreman assigns the criterion IDs. Set documents to null.
 
-## Confirmed issue brief
+## Confirmed scope
 
 %s
 
 ## Confirmed outline
 
-%s`, r.rec.Repo, d.Branch, d.BaseRef, plan.IssueBrief, plan.Outline())
+%s
+
+## Confirmed requirements
+
+%s`, r.rec.Repo, d.Branch, d.BaseRef, plan.ScopeText(), plan.Text, plan.RequirementsText())
 		if answers := approvedScopeDecisions(r.rec); len(answers) > 0 {
 			prompt += "\nApply the approved answers in order. A later answer supersedes an earlier requirement where they conflict.\n" + agent.ResumeMessage(answers, nil, true, true)
 		}
@@ -51,6 +58,9 @@ Foreman assigns the criterion IDs. Set documents to null.
 		switch out := res.turn.Outcome; out.Status {
 		case agent.Planned:
 			prepared, res.err = out.PreparedPlan.Checked()
+			if res.err == nil {
+				res.err = plan.CheckCoverage(prepared)
+			}
 			if res.err == nil {
 				issue, err := a.TriageIssue(r.ctx, r.rec.Key)
 				stale = err == nil && task.DescriptionFingerprint(issue.Body) != plan.Fingerprint
@@ -73,7 +83,7 @@ Foreman assigns the criterion IDs. Set documents to null.
 		if res.err == nil && prepared != nil {
 			cur.ConfirmedPlan.Prepared = prepared
 			cur.Delegation.PlanScopeDigest = cur.Delegation.ScopeDigest
-			cur.Delegation.PlanDigest = task.Digest(plan.Fingerprint + "\n" + prepared.Brief())
+			cur.Delegation.PlanDigest = task.Digest(plan.Fingerprint + "\n" + cur.ConfirmedPlan.Brief())
 			cur.State = task.Implementing
 		}
 	}, r.log)

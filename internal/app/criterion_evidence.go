@@ -30,8 +30,17 @@ func criterionPrompt(rec *task.Record, prompt string) string {
 		return prompt
 	}
 	prompt += "\n\nFor review_ready, set criterionEvidence.revision to the full commit SHA you verified. Report one result in criterionEvidence.results per criterion ID, with passed and concrete evidence from that commit. Use the accepted verification methods within the repository's check policy. Include the command, observed result, or code path that verifies each criterion. Follow any approved decisions that update a requirement. Use blocked for a material product decision or a hard blocker that needs the maintainer. Otherwise fix any gaps and report again.\n"
+	if scope := plan.ScopeText(); !strings.Contains(prompt, scope) {
+		prompt += "\n" + scope + "\n"
+	}
 	if criteria := plan.Prepared.CriteriaText(); !strings.Contains(prompt, criteria) {
 		prompt += "\n" + criteria
+	}
+	if answers := approvedScopeDecisions(rec); len(answers) > 0 {
+		prompt += "\nApply all approved scope answers below in order. A later answer supersedes an earlier requirement where they conflict. Keep reporting evidence under the original criterion ID.\n"
+		for _, answer := range answers {
+			prompt += fmt.Sprintf("Question: %s\nDecision: %s\n", answer.Question.Issue, answer.Answer)
+		}
 	}
 	if head, _ := rec.CurrentChange(); head != "" {
 		if gap := rec.CriterionGap(head); gap != "" {

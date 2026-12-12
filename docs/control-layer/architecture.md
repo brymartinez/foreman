@@ -705,11 +705,15 @@ the same commit. The commit message records why it changed.
   decisions, and chosen branch in the local task record. The existing launch
   claim starts a separate planner with this scope and the repository worktree.
   The issue fingerprint guards planning and the start of implementation. Foreman
-  accepts and saves the ordered steps and verifiable criteria, assigning each
-  criterion a stable ID. A retry reuses saved triage and the pending planner
-  action. Every planning turn includes all approved scope answers in order, even
-  after a planner session is replaced. Earlier confirmed plans remain valid. The implementer receives the
-  accepted plan. Foreman records each reported criterion result and its evidence
+  accepts ordered steps and gives each criterion a stable ID. The planner must
+  map every confirmed requirement to a criterion with its original text and a
+  verification method. Foreman rejects missing or altered requirements. A
+  retry reuses saved triage and the pending planner action. Every planning turn
+  includes approved scope answers in order, even after session replacement.
+  Older plans that went straight to implementation retain their confirmed scope.
+  An unpublished prepared plan without requirement mappings returns to planning
+  with its worktree intact. The implementer receives the accepted plan and the
+  original scope. Foreman records each reported criterion result and its evidence
   with the plan digest and verified candidate SHA. Every criterion must pass
   with evidence on that candidate before review or publication. Missing or
   failed evidence goes back to implementation without a decision prompt. After
@@ -796,8 +800,8 @@ the same commit. The commit message records why it changed.
   from the last reviewed commit when Foreman verifies its ancestry. The reviewer
   checks new regressions in that diff and rechecks open blockers on the candidate,
   even when the diff is empty. A changed base or unverified ancestry requires a
-  full diff. The read-only session receives acceptance criteria and approved
-  product decisions.
+  full diff. Both read-only reviews receive the original confirmed scope,
+  prepared acceptance criteria, and approved product decisions.
 - **Final adversarial review checks the full pinned diff.** A clean standard
   review of the candidate is required before this pass. A fresh read-only session
   looks for significant bugs in the full diff and may read surrounding code.

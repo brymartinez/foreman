@@ -193,7 +193,7 @@ func ReviewPrompt(b ReviewBrief) string {
 	if b.Final || b.Acceptance != "" {
 		s.WriteString("\nUse null blockerId for new findings and an empty resolvedBlockers list if none were closed.\nUse severity P0 for critical failure, P1 for serious failure, P2 for material correctness or requirements gaps, P3 for low-impact issues, and P4 for minor improvements. Return changes_requested when listing findings and clean when there are no findings.\n")
 		if b.Acceptance != "" {
-			s.WriteString("\n## Acceptance criteria\n\n" + b.Acceptance + "\n\n")
+			s.WriteString("\n" + b.Acceptance + "\n\n")
 		}
 		if len(b.ScopeDecisions) > 0 {
 			s.WriteString("## Developer decisions\n\nApply the answered decisions in order. The latest decision takes precedence wherever it changes an earlier decision or acceptance criterion.\n\n")

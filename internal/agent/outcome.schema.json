@@ -190,8 +190,9 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["requirement", "verification"],
+            "required": ["sourceId", "requirement", "verification"],
             "properties": {
+              "sourceId": {"type": "string"},
               "requirement": {"type": "string"},
               "verification": {"type": "string"}
             }
