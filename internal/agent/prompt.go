@@ -280,7 +280,7 @@ func openingSection(b TaskBrief) string {
 	if b.LocalReview {
 		return fmt.Sprintf(`## Proposing the pull request
 
-Do not push the branch or open a pull request. Another agent reviews your local branch first, and foreman asks you to push and open the pull request once that review is clean.
+Do not push the branch or open a pull request. The local branch must pass review before publication. Foreman will give you the opening instructions after approval.
 
 - When the change is review-ready: commit everything (the worktree must be clean) and run the validation.
 - Write the pull request you propose in prTitle and prBody. Summarize the change and verification. %s

@@ -37,6 +37,7 @@ func checkCriterionEvidence(rec *task.Record, res turnResult) turnResult {
 	res.criterionGap = withReport.CriterionGap(res.localHead)
 	if res.criterionGap != "" && prev != nil && prev.Plan == report.Plan &&
 		prev.Candidate == report.Candidate && prev.Decisions == report.Decisions &&
+		rec.CriterionGap(prev.Candidate) != "" &&
 		len(report.FailedChecks) >= len(prev.FailedChecks) &&
 		passedCriteria(plan.Prepared, report) <= passedCriteria(plan.Prepared, prev) {
 		report.Stalled = prev.Stalled + 1
@@ -94,7 +95,7 @@ func criterionPrompt(rec *task.Record, prompt string) string {
 	if plan == nil || plan.Prepared == nil {
 		return prompt
 	}
-	prompt += "\n\nFor review_ready, set criterionEvidence.revision to the full commit SHA you verified. Report one result in criterionEvidence.results per criterion ID, with passed and concrete evidence from that commit. Use the accepted verification methods within the repository's check policy. Include the command, observed result, or code path that verifies each criterion. Follow any approved decisions that update a requirement. Use blocked for a material product decision or a hard blocker that needs the maintainer. Otherwise fix any gaps and report again.\n"
+	prompt += "\n\nFor review_ready, set criterionEvidence.revision to the full commit SHA you verified. Report one result in criterionEvidence.results per criterion ID, with passed and concrete evidence from that commit. Use the accepted verification methods within the repository's check policy. Include the command, observed result, or code path that verifies each criterion. Follow any approved decisions that update a requirement. Use blocked with a question for a material product decision. If a hard blocker prevents further work, report failed and explain the blocker. Otherwise fix any gaps and report again.\n"
 	if scope := plan.ScopeText(); !strings.Contains(prompt, scope) {
 		prompt += "\n" + scope + "\n"
 	}

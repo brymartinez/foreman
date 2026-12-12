@@ -303,8 +303,10 @@ confirmed triage decisions before delegation.
 6. The task gets three automatic review passes by default, including the final
    pass. If a required pass remains at the limit, `NEEDS_DECISION` offers one more
    pass or a private Markdown handoff.
-7. The implementer opens a PR only after final approval of the current commit
-   and base. A changed commit or base goes through review again.
+7. Foreman pushes the approved commit. The implementer checks the branch and
+   base again before opening the PR. A changed commit or base goes through
+   review again. If publication stopped after the push, a newly approved
+   candidate can extend the recorded remote commit.
    Foreman verifies the PR and shows CI status. Changes on an open PR are the
    maintainer's to review. After a manual handoff, the task remains visible
    with the handoff path under `HANDED_OFF`.
