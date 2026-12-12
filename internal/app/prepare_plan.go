@@ -38,13 +38,9 @@ Foreman assigns the criterion IDs. Set documents to null.
 
 %s
 
-## Confirmed outline
-
-%s
-
 ## Confirmed requirements
 
-%s`, r.rec.Repo, d.Branch, d.BaseRef, plan.ScopeText(), plan.Text, plan.RequirementsText())
+%s`, r.rec.Repo, d.Branch, d.BaseRef, plan.ScopeText(), plan.RequirementsText())
 		if answers := approvedScopeDecisions(r.rec); len(answers) > 0 {
 			prompt += "\nApply the approved answers in order. A later answer supersedes an earlier requirement where they conflict.\n" + agent.ResumeMessage(answers, nil, true, true)
 		}

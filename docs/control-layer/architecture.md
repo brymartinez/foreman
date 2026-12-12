@@ -706,14 +706,16 @@ the same commit. The commit message records why it changed.
   claim starts a separate planner with this scope and the repository worktree.
   The issue fingerprint guards planning and the start of implementation. Foreman
   accepts ordered steps and gives each criterion a stable ID. The planner must
-  map every confirmed requirement to a criterion with its original text and a
-  verification method. Foreman rejects missing or altered requirements. A
+  map each line of confirmed acceptance criteria to a criterion with its
+  original text and a verification method. Foreman rejects missing or altered
+  requirements. A
   retry reuses saved triage and the pending planner action. Every planning turn
   includes approved scope answers in order, even after session replacement.
   Older plans that went straight to implementation retain their confirmed scope.
   An unpublished prepared plan without requirement mappings returns to planning
   with its worktree intact. The implementer receives the accepted plan and the
-  original scope. Foreman records each reported criterion result and its evidence
+  original brief, outline, acceptance criteria, and triage decisions. Foreman
+  records each reported criterion result and its evidence
   with the plan digest and verified candidate SHA. Every criterion must pass
   with evidence on that candidate before review or publication. Missing or
   failed evidence or reported validation goes back to implementation without a

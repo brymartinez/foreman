@@ -819,6 +819,7 @@ func (p ConfirmedPlan) ScopeText() string {
 	if p.Decisions != "" {
 		fmt.Fprintf(&text, "## Confirmed triage decisions\n\n%s\n\n", p.Decisions)
 	}
+	fmt.Fprintf(&text, "## Confirmed outline\n\n%s\n\n", p.Text)
 	fmt.Fprintf(&text, "## Confirmed acceptance criteria\n\n%s", p.Acceptance)
 	return text.String()
 }

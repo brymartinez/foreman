@@ -86,7 +86,8 @@ func TestConfirmationSavesIssueBriefAndStartsSeparatePlannerOnce(t *testing.T) {
 		t.Fatalf("turn stages = %v", f.claude.stages)
 	}
 	if !strings.Contains(f.claude.prompts[0], plan.IssueBrief) || !strings.Contains(f.claude.prompts[1], "AC-1") ||
-		!strings.Contains(f.claude.prompts[1], "go test -run TestRetry") || !strings.Contains(f.claude.prompts[1], plan.IssueBrief) {
+		!strings.Contains(f.claude.prompts[1], "go test -run TestRetry") || !strings.Contains(f.claude.prompts[1], plan.IssueBrief) ||
+		!strings.Contains(f.claude.prompts[1], "## Confirmed outline\n\n"+plan.Text) {
 		t.Fatalf("wrong plan or implementation prompt: %v", f.claude.prompts)
 	}
 	saved, err := f.app.Store.Get(ctx, key)
