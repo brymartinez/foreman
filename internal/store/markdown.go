@@ -157,6 +157,8 @@ func (m Markdown) List(_ context.Context) ([]*task.Record, error) {
 }
 
 type frontmatter struct {
+	Publication *task.PublicationIntent `yaml:"publication,omitempty"`
+
 	Repo                      string                 `yaml:"repo"`
 	Number                    int                    `yaml:"number"`
 	Source                    task.Source            `yaml:"issue_source,omitempty"`
@@ -459,6 +461,7 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 			PlanImplementationPending: fm.PlanImplementationPending,
 			PlanDraft:                 fm.PlanDraft,
 			Action:                    fm.Action,
+			Publication:               fm.Publication,
 		}
 		if fm.PlannerSession != nil {
 			rec.Delegation.Planner = *fm.PlannerSession
@@ -628,7 +631,7 @@ func fromRecord(rec *task.Record) frontmatter {
 		fm.FullSuiteGate, fm.FinalChecks = d.FullSuiteGate, d.FinalChecks
 		fm.ScopeDigest, fm.PlanScopeDigest, fm.PlanDigest = d.ScopeDigest, d.PlanScopeDigest, d.PlanDigest
 		fm.PlanDraft = d.PlanDraft
-		fm.Action = d.Action
+		fm.Action, fm.Publication = d.Action, d.Publication
 		if d.Planner != (task.Session{}) {
 			fm.PlannerSession = &d.Planner
 		}

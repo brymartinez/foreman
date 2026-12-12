@@ -603,12 +603,16 @@ type OpenPRBrief struct {
 	Decisions []task.Decision
 }
 
-// OpenPRPrompt has the implementer push the reviewed commit and open the PR. It is
+// OpenPRPrompt has the implementer open the PR and push only for older flows. It is
 // complete on its own, so it serves a resumed session and a fresh one alike. Foreman
 // checks the PR's head, title, and body against the review afterwards.
 func OpenPRPrompt(b OpenPRBrief) string {
 	var s strings.Builder
-	s.WriteString("Another agent reviewed your local change and found no blockers. Push it and open the pull request now.\n\n")
+	if b.BaseHead != "" {
+		s.WriteString("Foreman pushed the reviewed commit. Open the pull request now.\n\n")
+	} else {
+		s.WriteString("Another agent reviewed your local change and found no blockers. Push it and open the pull request now.\n\n")
+	}
 	if b.IssueURL != "" {
 		fmt.Fprintf(&s, "The issue is %s. Check it and repository instructions for requested screenshots, and use any screenshots already captured for this change.\n\n", b.IssueURL)
 	}
@@ -618,15 +622,14 @@ func OpenPRPrompt(b OpenPRBrief) string {
 			fmt.Fprintf(&s, "Question: %s\nDecision: %s\n\n", d.Question.Issue, d.Answer)
 		}
 	}
-	push := "git push -u origin " + b.Branch
+	branchCheck := "Push with `git push -u origin " + b.Branch + "`."
 	if b.BaseHead != "" {
-		fmt.Fprintf(&s, "Check that `git ls-remote --exit-code origin refs/heads/%s` reports %s. Repeat the same base check immediately before creating the pull request. If the remote base has moved, stop and report failed.\n\n", b.BaseBranch, b.BaseHead)
-		push = "git push -- origin " + b.Head + ":refs/heads/" + b.Branch
+		branchCheck = fmt.Sprintf("Check that `git ls-remote --heads origin refs/heads/%s refs/heads/%s` reports %s for the task branch and %s for the base. Repeat this immediately before creating the pull request. If either changed, stop and report failed. Do not push.", b.Branch, b.BaseBranch, b.Head, b.BaseHead)
 	}
-	fmt.Fprintf(&s, `Push exactly the reviewed commit, with exactly the reviewed title and description. Do not change the reviewed code or description, and do not commit, rebase, or amend.
+	fmt.Fprintf(&s, `Open the pull request for exactly the reviewed commit, with exactly the reviewed title and description. Do not change the reviewed code or description, and do not commit, rebase, or amend.
 
 1. Check that `+"`git rev-parse HEAD`"+` is %s and `+"`git status`"+` is clean. If not, stop and end with "failed".
-2. Push with `+"`%s`"+`.
+2. %s
 3. If `+"`gh pr view %s`"+` shows an open pull request, do not open another. Otherwise run `+"`gh pr create --base %s --head %s --title <title> --body-file %s`"+` with this title, quoted for the shell:
 
 %s
@@ -637,7 +640,7 @@ func OpenPRPrompt(b OpenPRBrief) string {
 End with JSON matching the provided schema: "pr_opened" with prNumber, prUrl, and the validation below; "blocked" with questions if the push or PR creation fails in a way you cannot fix without changing the branch; or "failed". Set fields that do not apply to null, or [] for questions. Set documents to null.
 
 Validation run on the reviewed commit:
-`, b.Head, push, b.Branch, b.BaseBranch, b.Branch, b.BodyFile, b.Title, screenshotCommentInstructions(true))
+`, b.Head, branchCheck, b.Branch, b.BaseBranch, b.Branch, b.BodyFile, b.Title, screenshotCommentInstructions(true))
 	for _, c := range b.Validation {
 		scope := ""
 		if c.Scope != "" {

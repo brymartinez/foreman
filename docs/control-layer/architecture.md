@@ -679,8 +679,8 @@ the same commit. The commit message records why it changed.
   set `approval_policy="never"`. Reviews stay read-only, with Git diff and file
   reads available without human approval.
 - **Foreman publishes the reviewed local commit.** For confirmed-triage tasks,
-  the implementer pushes the exact approved SHA and opens the PR with the
-  reviewed title and body. A retry adopts a matching open PR. For older workflows
+  Foreman pushes the exact approved SHA. The implementer opens the PR with the
+  reviewed title and body after checking the pushed head and base again. A retry adopts a matching open PR. For older workflows
   with no screenshots or unread answers, Foreman can publish directly. Foreman
   verifies the repository, branch, base, state, and head of the PR. A PR the
   developer retargets keeps its new base.
@@ -830,8 +830,12 @@ the same commit. The commit message records why it changed.
   base. A saved standard approval can start a pending final pass after restart.
   Foreman checks the live head and remote base before publication and checks
   both again when verifying the PR. A moved head needs new validation. A moved
-  head or base needs fresh reviews within the existing budget. A saved publish
-  action and branch lookup make an interrupted PR open retryable.
+  head or base needs fresh reviews within the existing budget. Before each
+  push, Foreman saves the approved head and base and the expected remote head.
+  If PR creation stops after the push, a corrected candidate may extend the
+  recorded remote commit. Foreman rejects other remote heads and only makes
+  fast-forward updates from the verified remote head. A branch lookup avoids
+  opening a duplicate PR.
 - **Conflicts are checked before review.** Foreman uses `git merge-tree` and
   lets the implementer resolve a conflicting base. A review starts once the
   candidate can merge. A merge turn does not spend a review.

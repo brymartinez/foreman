@@ -245,6 +245,14 @@ type ReviewBudget struct {
 	Used  int `yaml:"used"`
 }
 
+// PublicationIntent records the reviewed push that may have reached the remote.
+type PublicationIntent struct {
+	Head         string `yaml:"head"`
+	BaseHead     string `yaml:"base_head"`
+	BaseRef      string `yaml:"base_ref"`
+	PreviousHead string `yaml:"previous_head,omitempty"`
+}
+
 type Delegation struct {
 	ReviewBudget   ReviewBudget
 	HandoffPath    string
@@ -256,6 +264,7 @@ type Delegation struct {
 	Planner        Session
 	Implementer    Session
 	Action         *Action
+	Publication    *PublicationIntent
 	// Profile is set when routing chose the implementer; RouteReason says why.
 	// RouteLogged is set once the runner has written the route line to the log.
 	Profile     *Profile
@@ -307,7 +316,7 @@ type Delegation struct {
 	ReviewBeforePR bool
 	// SkipSelfReview is set when a task starts. Adversarial review is still required.
 	SkipSelfReview bool
-	// LocalHead is the committed, unpushed change the implementer last returned for
+	// LocalHead is the committed change the implementer last returned for
 	// review, and ProposedTitle and ProposedBody are the PR it proposed with it. The
 	// three change together, so a commit is always reviewed with its own description.
 	LocalHead            string

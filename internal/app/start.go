@@ -414,6 +414,7 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 		// A restart at the commit the last run returned for review keeps it with its
 		// proposal, so the review or the PR opening picks up where the run stopped.
 		if prev != nil && prev.Branch == wt.Branch && prev.ReviewBeforePR && prev.PR == 0 {
+			cur.Delegation.Publication = prev.Publication
 			recoveringChange := prev.Action != nil && prev.Action.Role() == task.ImplementerRole
 			if prev.LocalHead == head || recoveringChange {
 				cur.Delegation.LocalHead, cur.Delegation.ProposedTitle, cur.Delegation.ProposedBody = prev.LocalHead, prev.ProposedTitle, prev.ProposedBody

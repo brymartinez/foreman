@@ -228,7 +228,7 @@ func openTurns(f fixture) int {
 		}
 	}
 	for _, p := range f.claude.prompts {
-		if strings.Contains(p, "gh pr create") && strings.Contains(p, "Push it and open the pull request now") {
+		if strings.Contains(p, "gh pr create") {
 			n++
 		}
 	}

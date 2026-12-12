@@ -15,8 +15,8 @@ import (
 
 // openPR pushes a cleanly reviewed local commit and opens its PR. A matching open PR
 // for the branch, left by a run that stopped after creating it, is adopted without a
-// turn. Otherwise the implementer pushes and opens it, and foreman checks the PR
-// against the review. Either way the run ends there and the gate takes over.
+// turn. For a confirmed task, Foreman pushes and the implementer opens the PR.
+// Foreman checks the PR against the review. Either way the run ends there and the gate takes over.
 func (r *taskRun) openPR() (step, error) {
 	a := r.a
 	if r.rec.ConfirmedPlan != nil {
@@ -112,6 +112,20 @@ func (r *taskRun) openPR() (step, error) {
 		}))
 		return stepDone, err
 	}
+	if r.rec.ConfirmedPlan != nil {
+		if pushErr := r.pushApprovedCandidate(); pushErr != nil {
+			r.rec, err = a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+				failTask(cur, task.FailurePRPublication, pushErr.Error(), a.Now())
+			}))
+			return stepDone, err
+		}
+		if next, err := r.publicationRevision(); err != nil || next != stepOpenPR {
+			if err != nil {
+				return r.failCandidateValidation("verify the reviewed revisions after the push", err)
+			}
+			return next, nil
+		}
+	}
 	res := a.runTurn(r.ctx, r.rec, turnRequest{openBodyFile: bodyFile}, a.openedPR(r.log), r.log)
 	r.rec, err = a.finishTurn(r.ctx, r.final, r.rec.Key, "opening the pull request", res, func(cur *task.Record) {
 		applyTurnResult(cur, res, a.Now())
@@ -123,12 +137,61 @@ func (r *taskRun) openPR() (step, error) {
 	return stepDone, err
 }
 
+func (r *taskRun) pushApprovedCandidate() error {
+	a, d := r.a, r.rec.Delegation
+	if err := a.checkAccount(r.ctx, r.rec); err != nil {
+		return err
+	}
+	approval := r.rec.FinalApproval()
+	if approval == nil {
+		return errors.New("publication needs final adversarial approval")
+	}
+	remote, err := a.publicationBranch(r.ctx, r.rec, approval.Head)
+	if err != nil {
+		return err
+	}
+	rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+		cur.Delegation.Publication = &task.PublicationIntent{
+			Head: approval.Head, BaseHead: approval.BaseHead, BaseRef: approval.BaseRef, PreviousHead: remote,
+		}
+	}))
+	if err != nil {
+		return err
+	}
+	r.rec = rec
+	if err := a.Worktrees.PushReviewed(r.ctx, d.Worktree, d.Branch, approval.Head, &remote); err != nil {
+		return fmt.Errorf("push the reviewed commit: %w", err)
+	}
+	return nil
+}
+
+// publicationBranch accepts only the remote revision recorded before or during
+// the last approved push. A replacement candidate must extend that revision.
+func (a App) publicationBranch(ctx context.Context, rec *task.Record, head string) (string, error) {
+	d := rec.Delegation
+	remote, err := a.Worktrees.RemoteBranchHead(ctx, d.Worktree, d.Branch)
+	if err != nil {
+		return "", fmt.Errorf("read remote head for %s: %w", d.Branch, err)
+	}
+	intent := d.Publication
+	if (intent == nil && remote != "") ||
+		(intent != nil && remote != intent.Head && remote != intent.PreviousHead) {
+		return "", fmt.Errorf("unexpected remote branch %s at %q; keep the change local until a clean review", d.Branch, remote)
+	}
+	if remote != "" && remote != head {
+		if _, err := a.Worktrees.ChangedPaths(ctx, d.Worktree, remote, head); err != nil {
+			return "", fmt.Errorf("candidate %s must extend the previously published commit %s: %w", short(head), short(remote), err)
+		}
+	}
+	return remote, nil
+}
+
 func (r *taskRun) publishReviewedPR(bodyFile string) (*PullRequest, error) {
 	a, d := r.a, r.rec.Delegation
 	if err := a.checkAccount(r.ctx, r.rec); err != nil {
 		return nil, err
 	}
-	if err := a.Worktrees.PushReviewed(r.ctx, d.Worktree, d.Branch, d.LocalHead); err != nil {
+	if err := a.Worktrees.PushReviewed(r.ctx, d.Worktree, d.Branch, d.LocalHead, nil); err != nil {
 		return nil, fmt.Errorf("push the reviewed commit: %w", err)
 	}
 	base := strings.TrimPrefix(d.BaseRef, "origin/")
@@ -138,7 +201,7 @@ func (r *taskRun) publishReviewedPR(bodyFile string) (*PullRequest, error) {
 	return a.openedPR(r.log)(r.ctx, r.rec, agent.Outcome{})
 }
 
-// openTurn resumes the implementer to publish its reviewed commit.
+// openTurn lets the implementer open the pull request and attach screenshots.
 func (a App) openTurn(ctx context.Context, rec *task.Record, adapter AgentAdapter, in agent.StartInput, bodyFile string, log io.Writer) (agent.Turn, error) {
 	d := rec.Delegation
 	brief := agent.OpenPRBrief{
@@ -198,6 +261,13 @@ func (a App) checkOpenedPR(ctx context.Context, rec *task.Record, o agent.Outcom
 		if head != d.LocalHead {
 			return nil, errors.New("publication changed the reviewed worktree head")
 		}
+		remote, err := a.Worktrees.RemoteBranchHead(ctx, d.Worktree, d.Branch)
+		if err != nil {
+			return nil, fmt.Errorf("verify the published branch: %w", err)
+		}
+		if remote != approval.Head {
+			return nil, fmt.Errorf("the published branch moved from %s to %s", short(approval.Head), short(remote))
+		}
 	}
 	switch {
 	case pr.HeadSHA != d.LocalHead:
@@ -253,6 +323,7 @@ func coverOpenedPR(rec *task.Record) {
 		}
 	}
 	d.LocalHead, d.ProposedTitle, d.ProposedBody = "", "", ""
+	d.Publication = nil
 	d.ScreenshotsRequested = nil
 	d.FinalChecks = 0
 }

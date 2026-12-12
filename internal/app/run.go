@@ -35,7 +35,14 @@ func (a App) RunTask(ctx context.Context, key task.Key, pid int, token string, l
 			return nil, errors.New("this runner does not hold the task's launch; another launch owns the task")
 		}
 		cur.Delegation.Launch = nil
-		cur.Delegation.RunnerPID = pid
+		d := cur.Delegation
+		d.RunnerPID = pid
+		// Older runners saved the approved push only in the active action.
+		if action := d.Action; cur.ConfirmedPlan != nil && d.BeforePR() && d.Publication == nil &&
+			action != nil && action.Kind == task.PublishAction && action.Started &&
+			action.Head != "" && action.BaseHead != "" && action.BaseRef == d.BaseRef {
+			d.Publication = &task.PublicationIntent{Head: action.Head, BaseHead: action.BaseHead, BaseRef: action.BaseRef}
+		}
 		return cur, nil
 	})
 	if err != nil {

@@ -677,12 +677,12 @@ func TestPushReviewedPushesOnlyTheCleanReviewedHead(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(clone, "untracked"), []byte("work"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.PushReviewed(ctx, clone, branch, head); err == nil {
+	if err := g.PushReviewed(ctx, clone, branch, head, nil); err == nil {
 		t.Fatal("pushed a dirty worktree")
 	}
 	run(t, clone, "add", "untracked")
 	run(t, clone, "commit", "-m", "changes after review")
-	if err := g.PushReviewed(ctx, clone, branch, head); err == nil {
+	if err := g.PushReviewed(ctx, clone, branch, head, nil); err == nil {
 		t.Fatal("pushed a branch that advanced after review")
 	}
 	if got, err := g.RemoteBranchHead(ctx, clone, branch); got != "" || err != nil {
@@ -691,7 +691,7 @@ func TestPushReviewedPushesOnlyTheCleanReviewedHead(t *testing.T) {
 
 	head = run(t, clone, "rev-parse", "HEAD")
 	for range 2 {
-		if err := g.PushReviewed(ctx, clone, branch, head); err != nil {
+		if err := g.PushReviewed(ctx, clone, branch, head, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -700,5 +700,44 @@ func TestPushReviewedPushesOnlyTheCleanReviewedHead(t *testing.T) {
 	}
 	if got := run(t, clone, "rev-parse", "--abbrev-ref", "@{upstream}"); got != "origin/"+branch {
 		t.Fatalf("upstream = %q", got)
+	}
+}
+
+func TestPushReviewedWithExpectedRemoteOnlyFastForwards(t *testing.T) {
+	clone, _ := repoWithOrigin(t)
+	const branch = "agent/reviewed"
+	run(t, clone, "switch", "-c", branch)
+	first := run(t, clone, "rev-parse", "HEAD")
+	g := Git{}
+	ctx := context.Background()
+	absent := ""
+	if err := g.PushReviewed(ctx, clone, branch, first, &absent); err != nil {
+		t.Fatal(err)
+	}
+	run(t, clone, "commit", "-m", "someone else changes the pushed branch", "--allow-empty")
+	other := run(t, clone, "rev-parse", "HEAD")
+	run(t, clone, "push", "origin", branch)
+	run(t, clone, "commit", "-m", "reviewed replacement", "--allow-empty")
+	replacement := run(t, clone, "rev-parse", "HEAD")
+	if err := g.PushReviewed(ctx, clone, branch, replacement, &first); err == nil {
+		t.Fatal("an unexpected remote write was overwritten even though it was an ancestor")
+	}
+	if got, err := g.RemoteBranchHead(ctx, clone, branch); err != nil || got != other {
+		t.Fatalf("rejected update left remote at %q, %v, want %s", got, err, other)
+	}
+	if err := g.PushReviewed(ctx, clone, branch, replacement, &other); err != nil {
+		t.Fatalf("fast-forward from the expected remote: %v", err)
+	}
+
+	run(t, clone, "switch", "--detach", first)
+	run(t, clone, "commit", "-m", "divergent replacement", "--allow-empty")
+	divergent := run(t, clone, "rev-parse", "HEAD")
+	run(t, clone, "branch", "-f", branch, divergent)
+	run(t, clone, "switch", branch)
+	if err := g.PushReviewed(ctx, clone, branch, divergent, &replacement); err == nil {
+		t.Fatal("pushed a divergent candidate despite the fast-forward rule")
+	}
+	if got, err := g.RemoteBranchHead(ctx, clone, branch); err != nil || got != replacement {
+		t.Fatalf("rejected update left remote at %q, %v, want %s", got, err, replacement)
 	}
 }

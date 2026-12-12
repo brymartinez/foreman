@@ -206,3 +206,98 @@ func TestPublishRetryAdoptsThePRForTheFinallyApprovedCommit(t *testing.T) {
 		t.Fatalf("retry did not adopt the existing approved PR: %+v", rec)
 	}
 }
+
+func TestInterruptedPublishRepairsConflictOnNewBaseBeforeOpening(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	database, err := db.Open(filepath.Join(t.TempDir(), "foreman.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	f.app.Store = store.SQLite{DB: database}
+	f.app.MaxReviewRounds = 4
+	key := startPreparedTask(t, &f)
+	f.wt.head = "commit1"
+	f.wt.checkpointHeads = []string{"commit1"}
+	evidence := passedCriterion("AC-1", "TestRetry passed")
+	f.claude.turns = []agent.Turn{preparedPlanTurn(), readyWithCriteria("commit1", evidence), {}}
+	f.claude.turnErrs = []error{nil, nil, errors.New("publication interrupted before PR creation")}
+	if err := f.app.RunTask(ctx, key, 4242, f.runners.tokens[0], io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := f.app.Store.Get(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch := rec.Delegation.Branch
+	intent := rec.Delegation.Publication
+	if rec.State != task.Failed || rec.Delegation.PR != 0 || f.wt.remoteHeads[branch] != "commit1" ||
+		intent == nil || intent.Head != "commit1" || intent.BaseHead != "basehead" || len(f.gh.prs) != 0 {
+		t.Fatalf("interrupted publication lost its intent or opened a PR: %+v", rec)
+	}
+
+	f.wt.remoteHeads["main"] = "new-base"
+	f.wt.reviewBase = "new-base"
+	f.wt.conflicts = [][]string{{"retry.go"}}
+	f.wt.changed = map[string][]string{"commit1..commit2": {"retry.go"}}
+	f.wt.checkpointHeads = []string{"commit2"}
+	f.claude.turns = []agent.Turn{readyWithCriteria("commit2", evidence), prTurn("implementer")}
+	opensPR(t, f, "commit2", proposedTitle, proposedBody, 4)
+	open := f.claude.onResume
+	f.claude.onResume = func() {
+		if len(f.codex.reviewed) == 2 {
+			if f.wt.remoteHeads[branch] != "commit1" || len(f.gh.prs) != 0 {
+				t.Fatal("remote branch changed before the replacement was reviewed")
+			}
+			f.wt.head = "commit2"
+			return
+		}
+		if f.wt.remoteHeads[branch] != "commit2" {
+			t.Fatal("PR creation started before the approved replacement was pushed")
+		}
+		open()
+	}
+	if _, err := f.app.Start(ctx, StartRequest{Key: key, Repo: key.Repo}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.RunTask(ctx, key, 5242, f.runners.tokens[1], io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec, err = f.app.Store.Get(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State != task.WaitingForCI || rec.Delegation.PR != 912 || rec.Delegation.PRHead != "commit2" ||
+		rec.Delegation.Publication != nil || len(f.gh.prs) != 1 || openTurns(f) != 2 || len(rec.Reviews) != 4 ||
+		rec.Reviews[2].Kind != task.CompetingReview || rec.Reviews[2].Head != "commit2" || rec.Reviews[2].BaseHead != "new-base" ||
+		rec.Reviews[3].Kind != task.FinalReview || rec.Reviews[3].Head != "commit2" || rec.Reviews[3].BaseHead != "new-base" {
+		t.Fatalf("recovery did not publish the replacement after both new reviews: %+v", rec)
+	}
+}
+
+func TestInterruptedPublishRejectsAnUnrelatedRemoteWrite(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	key := confirmedReviewTask(t, &f, 4)
+	f.wt.head = "commit1"
+	f.wt.checkpointHeads = []string{"commit1"}
+	f.claude.turns = []agent.Turn{reviewReadyTurn("implementer", proposedBody), {}}
+	f.claude.turnErrs = []error{nil, errors.New("publication interrupted")}
+	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	branch := f.store.recs[key].Delegation.Branch
+	f.wt.remoteHeads[branch] = "someone-elses-commit"
+	if _, err := f.app.Start(ctx, StartRequest{Key: key, Repo: key.Repo}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.run(ctx, key, 5242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.store.recs[key]
+	if rec.State != task.Failed || !strings.Contains(rec.LastOutcome.Summary, "unexpected remote branch") ||
+		f.wt.remoteHeads[branch] != "someone-elses-commit" || len(f.gh.prs) != 0 || openTurns(f) != 1 {
+		t.Fatalf("publication did not reject an unrelated remote write: %+v", rec)
+	}
+}

@@ -112,7 +112,7 @@ func TestBoundedReviewOpensWithOnlyAdvisoryFindings(t *testing.T) {
 	}
 	rec := f.store.recs[key]
 	if rec.State != task.WaitingForCI || rec.Delegation.PR != 912 || rec.Delegation.ReviewBudget.Used != 2 ||
-		len(rec.Reviews[0].Findings) != 1 || !strings.Contains(f.claude.resumed[0], "git push -- origin commit1:refs/heads/") {
+		len(rec.Reviews[0].Findings) != 1 || f.wt.pushedHead != "commit1" || !strings.Contains(f.claude.resumed[0], "Do not push.") {
 		t.Fatalf("publication: state=%s outcome=%+v delegation=%+v turns=%v", rec.State, rec.LastOutcome, rec.Delegation, f.claude.resumed)
 	}
 }

@@ -199,7 +199,7 @@ func (a App) checkReviewReady(ctx context.Context, rec *task.Record, req turnReq
 			return turnResult{turn: turn, err: fmt.Errorf("review_ready has no commits beyond %s", d.BaseRef)}
 		}
 	}
-	if err := a.checkUnpublished(ctx, rec); err != nil {
+	if err := a.checkUnpublished(ctx, rec, head); err != nil {
 		return turnResult{turn: turn, err: err}
 	}
 	fmt.Fprintf(log, "foreman: verified local commit %s for review\n", short(head))
@@ -208,7 +208,7 @@ func (a App) checkReviewReady(ctx context.Context, rec *task.Record, req turnReq
 
 // checkUnpublished fails a review_ready turn that pushed the branch or opened a PR,
 // because automated reviews on GitHub may already be running on unreviewed code.
-func (a App) checkUnpublished(ctx context.Context, rec *task.Record) error {
+func (a App) checkUnpublished(ctx context.Context, rec *task.Record, head string) error {
 	d := rec.Delegation
 	pr, err := a.GitHub.OpenPullRequestForBranch(ctx, rec.Repo, d.Branch)
 	if err != nil {
@@ -216,6 +216,10 @@ func (a App) checkUnpublished(ctx context.Context, rec *task.Record) error {
 	}
 	if pr != nil {
 		return fmt.Errorf("the implementer opened PR #%d before a clean review; review_before_pr keeps the change local until then", pr.Key.Number)
+	}
+	if rec.ConfirmedPlan != nil && d.Publication != nil {
+		_, err := a.publicationBranch(ctx, rec, head)
+		return err
 	}
 	remote, err := a.Worktrees.RemoteBranchHead(ctx, d.Worktree, d.Branch)
 	if err != nil {

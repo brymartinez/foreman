@@ -88,7 +88,14 @@ func (f *fakeWorktrees) Head(_ context.Context, _ string) (string, error) {
 	return f.head, nil
 }
 
-func (f *fakeWorktrees) PushReviewed(_ context.Context, _, _, head string) error {
+func (f *fakeWorktrees) PushReviewed(_ context.Context, _, branch, head string, expectedRemote *string) error {
+	if expectedRemote != nil && f.remoteHeads[branch] != *expectedRemote {
+		return errors.New("remote branch changed")
+	}
+	if f.remoteHeads == nil {
+		f.remoteHeads = make(map[string]string)
+	}
+	f.remoteHeads[branch] = head
 	f.pushedHead = head
 	return nil
 }
