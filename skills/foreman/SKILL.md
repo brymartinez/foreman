@@ -5,7 +5,7 @@ description: Run one triaged GitHub issue through Foreman's planning, implementa
 
 # Foreman
 
-Coordinate one issue through four roles: planner, implementer, self-reviewer, and adversarial reviewer. Keep a planner and implementer context for the task; start a fresh read-only context for each code review. The coordinator owns scope, revision checks, publication, and handoff. Use Git, the issue tracker, and the host's agent tools. This skill does not require the Foreman CLI.
+Coordinate one issue through four roles: planner, implementer, self-reviewer, and adversarial reviewer. Keep a planner and implementer context for the task; start a fresh read-only context for each code review. The coordinator owns scope, revision checks, publication, and handoff. Use Git, the issue tracker, and the host's agent tools. This standalone skill runs without the Go CLI. See the [README](../../README.md#triage-and-planning) for the Go CLI workflow.
 
 ## Start or resume
 
@@ -28,7 +28,7 @@ Check that the requirements cover confirmed scope and that the plan covers every
 
 Give the implementer the checked requirements and plan, repository rules, and any recorded answers. Use the plan as the task specification. If it conflicts with the code or misses a material decision, preserve progress, state the exact blocker, and ask. Keep work on the task branch. Use behavior tests for acceptance criteria where appropriate and run focused checks after each fix. Run the repository's full supported suite, within the user's test permissions, before the first review. Record commands, exit results, omissions, and the tested commit; report an unavailable suite with a concrete reason. A known failure is not an unavailable check. Create a clean checkpoint commit when authorized and verify the worktree and revision before review.
 
-Prepare PR text using the repository's template and issue-linking rules, including requested evidence. Foreman's standard flow opens the PR after initial validation and before review. If the user chooses local review first, keep the commits and fixes local until both reviews and final validation cover the candidate. If external writes are outside the authorized scope, continue locally and leave publication pending.
+Prepare PR text using the repository's template and issue-linking rules, including requested evidence. This standalone skill can open the PR after initial validation and before review. If the user chooses local review first, keep the commits and fixes local until both reviews and final validation cover the candidate. If external writes are outside the authorized scope, continue locally and leave publication pending.
 
 ## Review, fix, and repeat
 

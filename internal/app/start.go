@@ -349,7 +349,9 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 				return nil, ErrAwaitingTriage
 			}
 			d := cur.Delegation
-			d.Planner = task.Session{}
+			if !plan.SeparatePlanning {
+				d.Planner = task.Session{}
+			}
 			d.ReviewBeforePR, d.SkipSelfReview = true, true
 			if d.ReviewBudget.Limit == 0 {
 				d.ReviewBudget.Limit = a.MaxReviewRounds
@@ -358,8 +360,14 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 				}
 			}
 			d.ScopeDigest = task.Digest(plan.Brief())
-			d.PlanScopeDigest = d.ScopeDigest
-			d.PlanDigest = task.Digest(plan.Fingerprint + "\n" + plan.Brief())
+			if plan.SeparatePlanning {
+				d.ScopeDigest = task.Digest(plan.IssueBrief + "\n" + plan.Outline())
+			}
+			d.PlanScopeDigest, d.PlanDigest = "", ""
+			if !plan.NeedsPlanning() {
+				d.PlanScopeDigest = d.ScopeDigest
+				d.PlanDigest = task.Digest(plan.Fingerprint + "\n" + plan.Brief())
+			}
 		}
 		// The pin belongs to the task, not the agent, so every restart keeps it.
 		if prev != nil {
@@ -406,6 +414,7 @@ func (a App) Start(ctx context.Context, req StartRequest) (*task.Record, error) 
 		// A restart at the commit the last run returned for review keeps it with its
 		// proposal, so the review or the PR opening picks up where the run stopped.
 		if prev != nil && prev.Branch == wt.Branch && prev.ReviewBeforePR && prev.PR == 0 {
+			cur.Delegation.Publication = prev.Publication
 			recoveringChange := prev.Action != nil && prev.Action.Role() == task.ImplementerRole
 			if prev.LocalHead == head || recoveringChange {
 				cur.Delegation.LocalHead, cur.Delegation.ProposedTitle, cur.Delegation.ProposedBody = prev.LocalHead, prev.ProposedTitle, prev.ProposedBody

@@ -138,10 +138,14 @@ func reviewBadge(r *task.Record) string {
 // reviewName tells the implementer's own review from the competing one, so a clean
 // self-review never reads as the review that hands the task over.
 func reviewName(rv *task.Review) string {
-	if rv.Kind == task.SelfReview {
+	switch rv.Kind {
+	case task.SelfReview:
 		return "self-review"
+	case task.FinalReview:
+		return "final adversarial review"
+	default:
+		return "review"
 	}
-	return "review"
 }
 
 // reviewState is reviewBadge without the round and the word findings, for a pane too
@@ -199,8 +203,11 @@ func Show(w io.Writer, r *task.Record) {
 	} else {
 		row("Agent", "not delegated")
 	}
-	if r.ConfirmedPlan != nil {
-		fmt.Fprintln(w, r.ConfirmedPlan.Brief())
+	if plan := r.ConfirmedPlan; plan != nil {
+		if plan.IssueBrief != "" {
+			fmt.Fprintf(w, "## Confirmed issue brief\n\n%s\n\n", plan.IssueBrief)
+		}
+		fmt.Fprintln(w, plan.Brief())
 	} else if r.Delegation != nil && r.Delegation.LocalDocuments && r.PlanPosted() {
 		row("Plan", "Requirements and Implementation plan saved in the local task file")
 	}

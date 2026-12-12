@@ -106,14 +106,14 @@ func TestBoundedReviewOpensWithOnlyAdvisoryFindings(t *testing.T) {
 	f.wt.checkpointHeads = []string{"commit1"}
 	f.claude.turns = []agent.Turn{reviewReadyTurn("implementer", proposedBody), prTurn("implementer")}
 	f.codex.reviews = []agent.ReviewOutcome{{Summary: "only minor", Findings: []task.Finding{{Severity: "P3", Summary: "Small paper cut"}}}}
-	opensPR(t, f, "commit1", proposedTitle, proposedBody+"\n\n## Advisory review findings\n\n- [P3] Small paper cut", 1)
+	opensPR(t, f, "commit1", proposedTitle, proposedBody+"\n\n## Advisory review findings\n\n- [P3] Small paper cut", 2)
 	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	rec := f.store.recs[key]
-	if rec.State != task.WaitingForCI || rec.Delegation.PR != 912 || rec.Delegation.ReviewBudget.Used != 1 ||
-		len(rec.Reviews[0].Findings) != 1 || !strings.Contains(f.claude.resumed[0], "git push -- origin commit1:refs/heads/") {
-		t.Fatalf("publication: state=%s delegation=%+v turns=%v", rec.State, rec.Delegation, f.claude.resumed)
+	if rec.State != task.WaitingForCI || rec.Delegation.PR != 912 || rec.Delegation.ReviewBudget.Used != 2 ||
+		len(rec.Reviews[0].Findings) != 1 || f.wt.pushedHead != "commit1" || !strings.Contains(f.claude.resumed[0], "Do not push.") {
+		t.Fatalf("publication: state=%s outcome=%+v delegation=%+v turns=%v", rec.State, rec.LastOutcome, rec.Delegation, f.claude.resumed)
 	}
 }
 
@@ -144,7 +144,7 @@ func TestConfirmedValidationAcceptsAReproducedFocusedFailure(t *testing.T) {
 	out.Outcome.FullSuite = &agent.FullSuite{Status: agent.FullSuiteBaselineFailure, Revision: "commit1",
 		BaseRevision: "basehead", Explanation: "go test ./... fails on both revisions with the same missing config error"}
 	f.claude.turns = []agent.Turn{out, prTurn("implementer")}
-	opensPR(t, f, "commit1", proposedTitle, proposedBody+"\n\n## Local validation exception\n\nLocal validation failed at commit1. The same failure was reproduced on unchanged base basehead.\n\nFailed checks: go test ./...", 1)
+	opensPR(t, f, "commit1", proposedTitle, proposedBody+"\n\n## Local validation exception\n\nLocal validation failed at commit1. The same failure was reproduced on unchanged base basehead.\n\nFailed checks: go test ./...", 2)
 	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestMovedHeadRequiresCandidateValidationBeforeAnotherReview(t *testing.T) {
 	f.wt.checkpointHeads = []string{"commit3", "commit3"}
 	moved.Outcome.Validation = []task.Check{{Command: "go test ./retry", Passed: true}}
 	f.claude.turns = []agent.Turn{moved, prTurn("implementer")}
-	opensPR(t, f, "commit3", proposedTitle, proposedBody, 2)
+	opensPR(t, f, "commit3", proposedTitle, proposedBody, 3)
 	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -247,14 +247,14 @@ func TestBaseMoveRechecksAnApplicableBaselineException(t *testing.T) {
 			f.wt.reviewBase = "new-base"
 		}
 	}
-	opensPR(t, f, "commit1", proposedTitle, proposedBody, 2)
+	opensPR(t, f, "commit1", proposedTitle, proposedBody, 3)
 	if err := f.run(context.Background(), key, 4242, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	rec := f.store.recs[key]
 	if rec.State != task.WaitingForCI || rec.FullResult != nil || len(f.claude.resumed) < 2 ||
 		!strings.Contains(f.claude.resumed[0], "candidate commit1 against base new-base") ||
-		rec.Delegation.ReviewBudget != (task.ReviewBudget{Limit: 3, Used: 2}) {
+		rec.Delegation.ReviewBudget != (task.ReviewBudget{Limit: 3, Used: 3}) {
 		t.Fatalf("baseline refresh: state=%s reviews=%+v turns=%v", rec.State, rec.Delegation.ReviewBudget, f.claude.resumed)
 	}
 }

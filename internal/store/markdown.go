@@ -157,6 +157,8 @@ func (m Markdown) List(_ context.Context) ([]*task.Record, error) {
 }
 
 type frontmatter struct {
+	Publication *task.PublicationIntent `yaml:"publication,omitempty"`
+
 	Repo                      string                 `yaml:"repo"`
 	Number                    int                    `yaml:"number"`
 	Source                    task.Source            `yaml:"issue_source,omitempty"`
@@ -229,6 +231,7 @@ type frontmatter struct {
 	Calls                     []task.ModelCall       `yaml:"calls,omitempty"`
 	Usage                     usageFM                `yaml:"usage,omitempty"`
 	Validation                []task.Check           `yaml:"validation,omitempty"`
+	CriterionReport           *task.CriterionReport  `yaml:"criterion_report,omitempty"`
 	FullResult                *task.FullResult       `yaml:"full_result,omitempty"`
 	Reviews                   []reviewFM             `yaml:"reviews,omitempty"`
 	Plan                      []task.PlanComment     `yaml:"plan,omitempty"`
@@ -458,6 +461,7 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 			PlanImplementationPending: fm.PlanImplementationPending,
 			PlanDraft:                 fm.PlanDraft,
 			Action:                    fm.Action,
+			Publication:               fm.Publication,
 		}
 		if fm.PlannerSession != nil {
 			rec.Delegation.Planner = *fm.PlannerSession
@@ -499,6 +503,7 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 		rec.LastGitHubSync = *fm.LastGitHubSync
 	}
 	rec.Validation, rec.FullResult = fm.Validation, fm.FullResult
+	rec.CriterionReport = fm.CriterionReport
 	rec.Plan = fm.Plan
 	for _, f := range fm.Feedback {
 		switch f.Kind {
@@ -513,14 +518,14 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 		rec.Feedback = append(rec.Feedback, item)
 	}
 	for _, r := range fm.Reviews {
-		if r.Verdict == "skipped" && r.Kind == task.SelfReview {
-			return nil, fmt.Errorf("self-review round %d cannot be skipped", r.Round)
+		if r.Verdict == "skipped" && (r.Kind == task.SelfReview || r.Kind == task.FinalReview) {
+			return nil, fmt.Errorf("review round %d of kind %q cannot be skipped", r.Round, r.Kind)
 		}
 		if r.Verdict != "clean" && r.Verdict != "changes_requested" && r.Verdict != "skipped" {
 			return nil, fmt.Errorf("review round %d has unknown verdict %q", r.Round, r.Verdict)
 		}
 		// An unknown kind is refused rather than read as competing, which could pass the gate.
-		if r.Kind != task.CompetingReview && r.Kind != task.SelfReview {
+		if r.Kind != task.CompetingReview && r.Kind != task.SelfReview && r.Kind != task.FinalReview {
 			return nil, fmt.Errorf("review round %d has unknown kind %q", r.Round, r.Kind)
 		}
 		rec.Reviews = append(rec.Reviews, task.Review{BaseRef: r.BaseRef, BaseHead: r.BaseHead, FromHead: r.FromHead, Round: r.Round, Kind: r.Kind, Reviewer: r.Reviewer, PR: r.PR, Clean: r.Verdict == "clean", Skipped: r.Verdict == "skipped", Summary: r.Summary, Findings: r.Findings, At: r.At, Head: r.Head, Proposal: r.Proposal,
@@ -626,7 +631,7 @@ func fromRecord(rec *task.Record) frontmatter {
 		fm.FullSuiteGate, fm.FinalChecks = d.FullSuiteGate, d.FinalChecks
 		fm.ScopeDigest, fm.PlanScopeDigest, fm.PlanDigest = d.ScopeDigest, d.PlanScopeDigest, d.PlanDigest
 		fm.PlanDraft = d.PlanDraft
-		fm.Action = d.Action
+		fm.Action, fm.Publication = d.Action, d.Publication
 		if d.Planner != (task.Session{}) {
 			fm.PlannerSession = &d.Planner
 		}
@@ -640,6 +645,7 @@ func fromRecord(rec *task.Record) frontmatter {
 		fm.LastGitHubSync = &t
 	}
 	fm.Validation, fm.FullResult = rec.Validation, rec.FullResult
+	fm.CriterionReport = rec.CriterionReport
 	fm.Plan = rec.Plan
 	fm.Attempts = rec.Attempts
 	fm.Imported = rec.Imported

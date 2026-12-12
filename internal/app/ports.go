@@ -261,8 +261,9 @@ type WorktreeManager interface {
 	// ReviewHead applies the same checks while allowing HEAD to equal prior.
 	// Existing committed work may already be ready for review after a retry.
 	ReviewHead(ctx context.Context, dir, branch, prior string) (string, error)
-	// PushReviewed checks the clean worktree and pushes the exact reviewed SHA without force.
-	PushReviewed(ctx context.Context, dir, branch, head string) error
+	// PushReviewed checks the clean worktree and fast-forwards to the reviewed SHA.
+	// A non-nil expectedRemote requires that exact remote SHA, or an absent branch if empty.
+	PushReviewed(ctx context.Context, dir, branch, head string, expectedRemote *string) error
 	// ChangedPaths lists the paths that differ between from and to, both sides of a
 	// rename included. It fails when from is not a commit SHA, or is neither to nor
 	// an ancestor of it.

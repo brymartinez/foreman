@@ -10,6 +10,8 @@
     "validation",
     "questions",
     "documents",
+    "preparedPlan",
+    "criterionEvidence",
     "prTitle",
     "prBody",
     "screenshotsRequested",
@@ -152,6 +154,48 @@
           },
           "impactIfWrong": {
             "type": "string"
+          }
+        }
+      }
+    },
+    "criterionEvidence": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["revision", "results"],
+      "properties": {
+        "revision": {"type": "string"},
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "passed", "evidence"],
+            "properties": {
+              "id": {"type": "string"},
+              "passed": {"type": "boolean"},
+              "evidence": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "preparedPlan": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["steps", "criteria"],
+      "properties": {
+        "steps": {"type": "array", "items": {"type": "string"}},
+        "criteria": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sourceId", "requirement", "verification"],
+            "properties": {
+              "sourceId": {"type": "string"},
+              "requirement": {"type": "string"},
+              "verification": {"type": "string"}
+            }
           }
         }
       }

@@ -164,6 +164,7 @@ func ParseReview(raw []byte) (ReviewOutcome, error) {
 
 // ReviewBrief pins the code under review to two Git revisions.
 type ReviewBrief struct {
+	Final              bool
 	BaseHead           string
 	FromHead           string
 	Head               string
@@ -178,6 +179,9 @@ type ReviewBrief struct {
 // ReviewPrompt gives a fresh reviewer the pinned branch or fix diff.
 func ReviewPrompt(b ReviewBrief) string {
 	var s strings.Builder
+	if b.Final {
+		s.WriteString("This is the final adversarial review. Search the full diff for significant bugs, including regressions, edge cases, and failure paths. Report only findings you can substantiate with a concrete case and its impact.\n\n")
+	}
 	s.WriteString("You are reviewing this revision in a fresh read-only session. Inspect the entire assigned diff and surrounding code as needed. Report concrete regressions with a failing case and its effect. Use a blocking limitation if you cannot inspect the whole diff. Return JSON matching the provided schema.\n\n")
 	silentWorkSection(&s)
 	s.WriteString("## Review data\n\n")
@@ -186,9 +190,11 @@ func ReviewPrompt(b ReviewBrief) string {
 	} else {
 		fmt.Fprintf(&s, "Assigned diff command: `git diff --no-ext-diff --no-textconv --ignore-submodules=none %s...%s --`\n\n", b.BaseHead, b.Head)
 	}
-	if b.Acceptance != "" {
+	if b.Final || b.Acceptance != "" {
 		s.WriteString("\nUse null blockerId for new findings and an empty resolvedBlockers list if none were closed.\nUse severity P0 for critical failure, P1 for serious failure, P2 for material correctness or requirements gaps, P3 for low-impact issues, and P4 for minor improvements. Return changes_requested when listing findings and clean when there are no findings.\n")
-		s.WriteString("\n## Acceptance criteria\n\n" + b.Acceptance + "\n\n")
+		if b.Acceptance != "" {
+			s.WriteString("\n" + b.Acceptance + "\n\n")
+		}
 		if len(b.ScopeDecisions) > 0 {
 			s.WriteString("## Developer decisions\n\nApply the answered decisions in order. The latest decision takes precedence wherever it changes an earlier decision or acceptance criterion.\n\n")
 			for _, d := range b.ScopeDecisions {
@@ -207,6 +213,9 @@ func ReviewPrompt(b ReviewBrief) string {
 		}
 	} else {
 		fmt.Fprintf(&s, "Review passes: %d\n", b.Passes)
+	}
+	if b.Final {
+		return s.String()
 	}
 	if b.FullSuiteRevision != "" {
 		fmt.Fprintf(&s, "Full suite revision: %s\n", b.FullSuiteRevision)
@@ -286,7 +295,7 @@ func assessmentInstructions(s *strings.Builder, r task.Review) {
 	if r.Kind == task.SelfReview {
 		fmt.Fprintf(s, "Always account for self-review findings in reviewAssessment when returning a correction. For rejected self-review findings, set reviewAssessment to {\"round\": %d, \"rejected\": [{\"finding\": 1, \"reason\": \"concrete evidence\"}]}, using the one-based finding numbers above. Omit fixed findings from rejected; an empty rejected list means all findings were fixed and still requires review. Rejecting every finding without changing the reviewed commit ends self-review early. Otherwise the new commit gets another independent self-review.\n", r.Round)
 	} else {
-		s.WriteString("The next adversarial reviewer starts fresh and checks the assigned diff. Before returning a successful correction, verify that every finding is resolved on the resulting revision. If any finding remains unresolved, return blocked and explain what is needed. Set reviewAssessment to null. A clean adversarial re-review is required.\n")
+		s.WriteString("The next adversarial reviewer starts fresh and checks the assigned diff. Before returning a successful correction, verify that every finding is resolved on the resulting revision. If any finding remains unresolved, return blocked and explain what is needed. Set reviewAssessment to null. The candidate still needs to pass review.\n")
 	}
 }
 

@@ -42,23 +42,26 @@ cannot share a `#0` log. Repository and PR operations always use `GitHubClient`.
 
 ## Execution model
 
-Triage is interactive. The maintainer selects an issue and confirms the
-implementation plan. The runner's implementer and review turns are headless.
+Triage is interactive. The maintainer selects an issue and confirms the issue
+brief and implementation outline together. The runner's planning, implementation,
+and review turns are headless.
 
 ```
 Dashboard triage or saved plan
   ├─ for new tasks, confirm the repository and branch in the dashboard
   ├─ read the selected issue and verify the confirmed description revision
-  ├─ save the confirmed plan and read the managed repository's default branch
+  ├─ save the brief with the plan and read the managed repository's default branch
   ├─ ensure the worktree and record the launch claim
   └─ spawn the detached runner
 
 Runner
-  ├─ implement the plan, run relevant checks, and commit locally
-  ├─ review the pinned candidate in a fresh read-only session
-  │    P0–P2 with rounds available → correct, then review
-  │    P0–P2 at the limit → NEEDS_DECISION → extend one round or write handoff
-  │    zero P0–P2 → verify head and base, then let the implementer open the PR
+  ├─ prepare and save ordered steps and verifiable criteria from confirmed triage
+  ├─ implement the plan, run relevant checks, and record evidence for each criterion
+  ├─ run standard review of the pinned candidate
+  ├─ after standard approval, run a fresh adversarial review of the full diff
+  │    P0–P2 in either review → correct, then review the candidate again
+  │    review still needed at the limit → NEEDS_DECISION → extend or hand off
+  ├─ verify final approval against the current head and base, then open the PR
   └─ preserve the current action on provider quota or interrupted review
 
 Refresh
@@ -571,10 +574,12 @@ the same commit. The commit message records why it changed.
   enters NEEDS_DECISION, FAILED, READY_FOR_HUMAN, or REVIEWED, and closes the local
   issue when a local task reaches DONE. Call sites never notify
   on their own. A test fails on any other `Store.Update` or `Store.Save` in `app`.
-- **The state is the stage.** New tasks use IMPLEMENTING, ADVERSARIAL_REVIEW,
-  OPENING_PR, and WAITING_FOR_CI while working. The runner writes each stage
-  before its turn. The next step is derived from the durable action and evidence.
-  Historical task records keep their planner and self-review states readable.
+- **The state is the stage.** New tasks use PLANNING, IMPLEMENTING,
+  ADVERSARIAL_REVIEW, OPENING_PR, and WAITING_FOR_CI while working. Both
+  review passes use ADVERSARIAL_REVIEW. The review action identifies the
+  pass. The runner writes each stage before its turn and derives the next
+  step from the durable action and evidence. Historical self-review states
+  remain readable.
 - **Attempts record where the time went.** An attempt is one run of work that produces
   one PR. `App.Start` opens one unless it keeps the PR or the current attempt has no PR
   yet, and stores the task log's size
@@ -651,9 +656,9 @@ the same commit. The commit message records why it changed.
 
 ### Agents
 
-- **Task roles use configured model targets.** `config.yaml` selects a provider and
-  model for interactive triage, implementation, and review. The task stores the
-  resolved implementation and review targets so retries and config
+- **Task roles use configured model targets.** `config.yaml` selects a provider
+  and model for interactive triage and planning, implementation, and both
+  review passes. The task stores the resolved targets so retries and config
   edits cannot switch a retained role's provider or model.
 - **Headless turns with a structured outcome.** Each turn ends in a final message that
   matches `internal/agent/outcome.schema.json`: `planned`, `checkpoint`, `pr_opened`,
@@ -675,14 +680,12 @@ the same commit. The commit message records why it changed.
   including when Git's top-level files already exist. All Codex turns explicitly
   set `approval_policy="never"`. Reviews stay read-only, with Git diff and file
   reads available without human approval.
-- **Foreman publishes the reviewed local commit.** If the implementer confirms that
-  the change needs no screenshots and has received every answer, Foreman verifies
-  the worktree is clean, pushes the reviewed SHA without force, and opens the PR with
-  the reviewed title and body. A retry adopts a matching open PR. The implementer
-  handles publication if screenshots are required or their status is unknown, or if
-  it has an unread answer. When review starts after opening the PR, the implementer
-  also publishes. Foreman verifies the repo, branch, base, state, and head of the PR.
-  A PR the developer retargets keeps its new base.
+- **Foreman publishes the reviewed local commit.** For confirmed-triage tasks,
+  Foreman pushes the exact approved SHA. The implementer opens the PR with the
+  reviewed title and body after checking the pushed head and base again. A retry adopts a matching open PR. For older workflows
+  with no screenshots or unread answers, Foreman can publish directly. Foreman
+  verifies the repository, branch, base, state, and head of the PR. A PR the
+  developer retargets keeps its new base.
 - **Retain the active implementation session.** The implementer continues through
   tested commits in the same call. It reports a checkpoint when it needs to end
   the call and hand off unfinished implementation. Foreman verifies the commit
@@ -695,21 +698,46 @@ the same commit. The commit message records why it changed.
   implementation follow-ups resume the active session when present. A missing
   or uncertain session pauses the role with progress preserved. Other provider
   errors stop the turn.
-- **The triage agent writes the plan.** It interviews the maintainer about the
+- **The triage agent confirms scope before the planner writes the plan.** It interviews the maintainer about the
   selected issue and uses existing triage decision and correction comments on
-  GitHub issues labeled `triaged`. Foreman saves the confirmed plan, acceptance criteria,
-  decisions, and chosen branch in the task record. The issue description fingerprint
-  guards the first turn.
-  Foreman uses the existing launch claim to start once confirmation is saved.
-  The implementer receives the confirmed plan. If the plan needs a material
+  GitHub issues labeled `triaged`. It shows the maintainer an issue brief with
+  the problem, agreed scope, constraints, and decisions, including decisions
+  that replace earlier requirements. Foreman requires a brief in new dashboard
+  confirmations. It saves the brief, outline, acceptance criteria, interview
+  decisions, and chosen branch in the local task record. The existing launch
+  claim starts a separate planner with this scope and the repository worktree.
+  The issue fingerprint guards planning and the start of implementation. Foreman
+  accepts ordered steps and gives each criterion a stable ID. The planner must
+  map each distinct line of confirmed acceptance criteria to a criterion with
+  its original text and a verification method. Identical lines share a
+  requirement. Source IDs keep their original line positions, and Foreman
+  still accepts a valid mapping to any of the identical lines. Foreman rejects
+  missing or altered requirements. A retry reuses saved triage and the pending
+  planner action. Every planning turn
+  includes approved scope answers in order, even after session replacement.
+  Older plans that went straight to implementation retain their confirmed scope.
+  An unpublished prepared plan without requirement mappings returns to planning
+  with its worktree intact. The implementer receives the accepted plan and the
+  original brief, outline, acceptance criteria, and triage decisions. Foreman
+  records each reported criterion result and its evidence
+  with the plan digest and verified candidate SHA. Every criterion must pass
+  with evidence on that candidate before review or publication. Missing or
+  failed evidence or reported validation goes back to implementation without a
+  decision prompt. Foreman saves the gap and failed commands. A usage write
+  failure stops the run before another agent call. The commands must
+  pass on the returned candidate or qualify under the existing baseline policy.
+  The runner continues while the candidate changes, more criteria pass, or
+  fewer checks remain unresolved. Two consecutive reports without progress
+  stop the run. A restart keeps the report and work. Repository check policy
+  and run resource limits apply to these turns. If the plan needs a material
   change, the implementer returns `blocked` with a question for the maintainer.
   An approved answer supersedes any conflicting acceptance criterion.
 - **Merge lessons sit outside the agent workflow.** Refresh records lessons
   after GitHub confirms the merge.
 - **Stage model policy is explicit:** `models.planning`, `models.implementation`,
   and `models.adversarial_review` each store an agent, model, and reasoning effort. All three
-  default to medium for Claude and Codex. Fixes, merges,
-  final checks, and PR creation use that same target. Each task snapshots the resolved
+  default to medium for Claude and Codex. Fixes, merges, final checks, and
+  PR creation use the implementation target. Each task snapshots the resolved
   policy before its first call, and each task turn logs an `agent:model:step` line.
   Learning uses the task's saved planning target. Foreman looks up `claude` and
   `codex` on `PATH`.
@@ -777,15 +805,20 @@ the same commit. The commit message records why it changed.
 
 ### Review
 
-- **One reviewer checks each candidate.** The first review uses the pinned
-  base-to-head diff. A follow-up on the same base uses the diff from the last
-  reviewed commit when Foreman verifies its ancestry. The reviewer reports
-  new regressions in that diff and rechecks open blockers on the candidate,
-  even when the diff is empty. A changed base or unverified ancestry requires
-  a full diff. Each review starts in a fresh read-only session with the
-  acceptance criteria and later approved decisions. Foreman stores the
-  revisions, verdict, and priority-ordered findings. The implementation
-  transcript and PR prose stay out of the reviewer brief.
+- **Standard review checks the candidate against the plan.** The first review
+  uses the pinned base-to-head diff. A follow-up on the same base uses the diff
+  from the last reviewed commit when Foreman verifies its ancestry. The reviewer
+  checks new regressions in that diff and rechecks open blockers on the candidate,
+  even when the diff is empty. A changed base or unverified ancestry requires a
+  full diff. Both read-only reviews receive the original confirmed scope,
+  prepared acceptance criteria, and approved product decisions.
+- **Final adversarial review checks the full pinned diff.** A clean standard
+  review of the candidate is required before this pass. A fresh read-only session
+  looks for significant bugs in the full diff and may read surrounding code.
+  An open blocker from a prior final pass goes back to the final reviewer for
+  verification. Foreman keeps the implementation transcript, PR prose, and
+  standard-review feedback out of the brief. It stores each review's kind,
+  revisions, verdict, and priority-ordered findings.
 - **Priority sets the publication gate.** P0 through P2 receive stable IDs and
   remain open until a reviewer explicitly resolves them with evidence on the
   pinned candidate. Omitting a blocker keeps it open. A correction for a
@@ -794,20 +827,34 @@ the same commit. The commit message records why it changed.
   is missing. The reviewer independently checks the evidence and the new
   candidate. P3 and P4 can accompany a clean gate and are disclosed in the PR.
 - **The run owns its review budget.** Foreman saves `max_review_rounds` on
-  delegation and increments the count with each accepted review report.
-  Invalid or interrupted reviews spend no round. A blocked run at the limit
-  enters `NEEDS_DECISION`. Each explicit continuation grants one more round.
-  Choosing handoff writes a private Markdown file and stops agent work.
-- **Publication targets the reviewed revision.** Foreman verifies the
-  current head and remote base before opening. If either moves, a fresh
-  review is required within the existing budget. A saved publish action and
-  branch lookup make an interrupted PR open retryable without cloning the PR.
+  delegation and increments the count with each accepted standard or final
+  review report. Invalid or interrupted reviews spend no round. When a pass
+  remains at the limit, the task enters `NEEDS_DECISION`. Each continuation
+  grants one more pass. Choosing handoff writes a private Markdown file and
+  stops agent work.
+- **Publication targets the finally approved revision.** For a confirmed-triage
+  task, both standard and final approval must cover the current candidate and
+  base. A saved standard approval can start a pending final pass after restart.
+  Foreman checks the live head and remote base before publication and checks
+  both again when verifying the PR. A moved head needs new validation. A moved
+  head or base needs fresh reviews within the existing budget. Before each
+  push, Foreman saves the approved head and base and the expected remote head.
+  If PR creation stops after the push, a corrected candidate may extend the
+  recorded remote commit. Foreman rejects other remote heads and only makes
+  fast-forward updates from the verified remote head. A branch lookup avoids
+  opening a duplicate PR. Before replacing an unmapped plan, Foreman can adopt
+  an existing PR with a saved publish action or intent and matching approval,
+  validation, title, description, branch, head, and base. A task with an
+  unmapped plan must replan and pass the current checks before opening a PR.
+  If an earlier retry lost the publish action and no intent remains, Foreman
+  stops on an existing remote branch and reports its head.
 - **Conflicts are checked before review.** Foreman uses `git merge-tree` and
   lets the implementer resolve a conflicting base. A review starts once the
   candidate can merge. A merge turn does not spend a review.
-- **Unfinished older runs are handed off at upgrade.** Foreman keeps their
-  worktrees, saved documents and PR associations. An existing live runner is
-  left alone until it stops.
+- **Runs without a confirmed plan are handed off at upgrade.** Foreman keeps
+  their worktrees, saved documents and PR associations. It lets live runners
+  finish. Runs with a saved confirmed plan retain it and need final approval
+  before publishing an unopened PR.
 
 ### CI and handover
 
@@ -832,7 +879,7 @@ the same commit. The commit message records why it changed.
   needs the developer.
 - **Every new run requires a confirmed plan.** The selected issue supplies its
   source-qualified key and description. Triage confirmation saves one local
-  plan and launches the task. Auto mode still operates on the same inbox and
+  outline and launches the task. Auto mode still operates on the same inbox and
   consumes ready plans through the same issue reservation. The inbox shows a GitHub
   issue labeled `triaged` as awaiting a plan until it has a current confirmation.
   A decisions-only record still needs a plan before start.
@@ -911,7 +958,7 @@ the same commit. The commit message records why it changed.
 - **Manual branch proposals use a focused prompt.** The model keeps the complete
   rationale, uncertainty, scroll position, and rune-index branch cursor separately.
   New tasks started through triage use the same prompt before the interview.
-  Confirming the plan starts implementation on the selected branch.
+  Confirming triage starts planning on the selected branch.
   The frame wraps the rationale across the available columns and shows its line range
   above a fixed branch field and action hint. Up/Down and PageUp/PageDown scroll the
   rationale. Left/Right, Home/End, Backspace/Delete, and typed runes edit the name at

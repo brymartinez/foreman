@@ -38,17 +38,19 @@ type Check = task.Check
 // Outcome is how every implementation turn ends. For pr_opened, PRNumber may be 0
 // when the agent could not report it; foreman then looks the PR up by branch.
 type Outcome struct {
-	BlockerEvidence  []task.BlockerEvidence
-	ConfirmedPlan    *task.ConfirmedPlan
-	Repository       string
-	ReviewAssessment *task.ReviewAssessment
-	Status           Status
-	Summary          string
-	NextObjective    string
-	PRNumber         int
-	PRURL            string
-	Validation       []Check
-	Questions        []task.Question
+	BlockerEvidence   []task.BlockerEvidence
+	ConfirmedPlan     *task.ConfirmedPlan
+	PreparedPlan      *task.PreparedPlan
+	CriterionEvidence *task.CandidateEvidence
+	Repository        string
+	ReviewAssessment  *task.ReviewAssessment
+	Status            Status
+	Summary           string
+	NextObjective     string
+	PRNumber          int
+	PRURL             string
+	Validation        []Check
+	Questions         []task.Question
 	// Documents are the planning documents a planned turn wrote, by task.PlanDocs.
 	Documents map[task.PlanDoc]string
 	// PRTitle and PRBody are the pull request a review_ready turn proposes.
@@ -88,28 +90,39 @@ func (e *CheckpointValidationError) Error() string {
 	return "checkpoint validation must pass: " + strings.Join(e.Failed, ", ")
 }
 
+// ReviewValidationError preserves a rejected outcome for runner-side repair.
+type ReviewValidationError struct {
+	Failed []string
+}
+
+func (e *ReviewValidationError) Error() string {
+	return "review_ready validation must pass: " + strings.Join(e.Failed, ", ")
+}
+
 type wireDocuments struct {
 	PRD  string `json:"prd"`
 	Plan string `json:"plan"`
 }
 
 type wireOutcome struct {
-	BlockerEvidence      []task.BlockerEvidence `json:"blockerEvidence"`
-	ConfirmedPlan        *task.ConfirmedPlan    `json:"confirmedPlan"`
-	Repository           string                 `json:"repository"`
-	ReviewAssessment     *task.ReviewAssessment `json:"reviewAssessment"`
-	Status               Status                 `json:"status"`
-	Summary              string                 `json:"summary"`
-	NextObjective        *string                `json:"nextObjective"`
-	PRNumber             *int                   `json:"prNumber"`
-	PRURL                *string                `json:"prUrl"`
-	Validation           []Check                `json:"validation"`
-	Questions            []task.Question        `json:"questions"`
-	Documents            *wireDocuments         `json:"documents"`
-	PRTitle              *string                `json:"prTitle"`
-	PRBody               *string                `json:"prBody"`
-	ScreenshotsRequested *bool                  `json:"screenshotsRequested"`
-	FullSuite            *wireFullSuite         `json:"fullSuite"`
+	BlockerEvidence      []task.BlockerEvidence  `json:"blockerEvidence"`
+	ConfirmedPlan        *task.ConfirmedPlan     `json:"confirmedPlan"`
+	PreparedPlan         *task.PreparedPlan      `json:"preparedPlan"`
+	CriterionEvidence    *task.CandidateEvidence `json:"criterionEvidence"`
+	Repository           string                  `json:"repository"`
+	ReviewAssessment     *task.ReviewAssessment  `json:"reviewAssessment"`
+	Status               Status                  `json:"status"`
+	Summary              string                  `json:"summary"`
+	NextObjective        *string                 `json:"nextObjective"`
+	PRNumber             *int                    `json:"prNumber"`
+	PRURL                *string                 `json:"prUrl"`
+	Validation           []Check                 `json:"validation"`
+	Questions            []task.Question         `json:"questions"`
+	Documents            *wireDocuments          `json:"documents"`
+	PRTitle              *string                 `json:"prTitle"`
+	PRBody               *string                 `json:"prBody"`
+	ScreenshotsRequested *bool                   `json:"screenshotsRequested"`
+	FullSuite            *wireFullSuite          `json:"fullSuite"`
 }
 
 type wireFullSuite struct {
@@ -155,15 +168,34 @@ func ParseOutcome(raw []byte) (Outcome, error) {
 	if len(w.BlockerEvidence) > 0 && w.Status != ReviewReady {
 		return Outcome{}, errors.New("blockerEvidence requires review_ready")
 	}
-	out := Outcome{BlockerEvidence: w.BlockerEvidence, Status: w.Status, Summary: w.Summary, ReviewAssessment: w.ReviewAssessment}
+	if w.PreparedPlan != nil && w.Status != Planned {
+		return Outcome{}, errors.New("preparedPlan requires planned")
+	}
+	if w.CriterionEvidence != nil && w.Status != ReviewReady {
+		return Outcome{}, errors.New("criterionEvidence requires review_ready")
+	}
+	out := Outcome{CriterionEvidence: w.CriterionEvidence, BlockerEvidence: w.BlockerEvidence, Status: w.Status, Summary: w.Summary, ReviewAssessment: w.ReviewAssessment}
 	var err error
 	switch w.Status {
 	case ConfirmedPlan:
 		if p := w.ConfirmedPlan; p == nil || strings.TrimSpace(p.Text) == "" || strings.TrimSpace(p.Acceptance) == "" {
 			return Outcome{}, errors.New("confirmed plan needs steps and acceptance criteria")
 		}
+		if strings.TrimSpace(w.ConfirmedPlan.IssueBrief) == "" {
+			return Outcome{}, errors.New("confirmed plan needs an issue brief")
+		}
 		out.ConfirmedPlan, out.Repository = w.ConfirmedPlan, w.Repository
 	case Planned:
+		if w.PreparedPlan != nil {
+			if w.Documents != nil {
+				return Outcome{}, errors.New("planned outcome has both preparedPlan and documents")
+			}
+			out.PreparedPlan, err = w.PreparedPlan.Checked()
+			if err != nil {
+				return Outcome{}, err
+			}
+			break
+		}
 		if w.Documents == nil {
 			return Outcome{}, errors.New("planned outcome has no documents")
 		}
@@ -203,9 +235,15 @@ func ParseOutcome(raw []byte) (Outcome, error) {
 		if out.FullSuite, err = parseFullSuite(w.FullSuite); err != nil {
 			return Outcome{}, err
 		}
-		for _, check := range w.Validation {
-			if !check.Passed && (out.FullSuite == nil || out.FullSuite.Status != FullSuiteBaselineFailure) {
-				return Outcome{}, fmt.Errorf("review_ready validation must pass: %s failed", check.Command)
+		if out.FullSuite == nil || out.FullSuite.Status != FullSuiteBaselineFailure {
+			var failed []string
+			for _, check := range w.Validation {
+				if !check.Passed {
+					failed = append(failed, check.Command)
+				}
+			}
+			if len(failed) != 0 {
+				return out, &ReviewValidationError{Failed: failed}
 			}
 		}
 	case Checkpoint:

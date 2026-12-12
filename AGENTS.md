@@ -11,6 +11,14 @@ Read these only when the task needs them:
 
 ## Rules
 
+- Name new branches `<type>/<short-kebab-case-description>`. Match `<type>` to
+  the main change's Conventional Commit type. Use `feat`, `fix`, `ci`,
+  `docs`, `chore`, `refactor`, `perf`, `test`, or `build`. Include the
+  issue number when there is one, as in `fix/825-provider-retries`. For a new
+  tool-created branch, set the name or rename it before its first push. Keep
+  the head branch of an open PR when adding commits to it.
+- Use `type(scope): subject` for commit messages and PR titles, with the scope
+  optional. Use the same type as the branch for the PR title.
 - `architecture.md` is the single source of truth for the design. When a change alters
   behavior or a design rule, update it in the same commit; edit the rule in place, don't
   append history.

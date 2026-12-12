@@ -235,13 +235,21 @@ EOF
 	cat >"$sandbox/bin/claude" <<'EOF'
 #!/usr/bin/env bash
 # full is the validation of a full run on HEAD and its report, for a finished change.
-full() { printf '"validation":[{"command":"go test ./...","passed":true,"scope":"full"}],"fullSuite":{"status":"run","revision":"%s","docOnly":[],"explanation":null}' "$(git rev-parse HEAD)"; }
+full() {
+	printf '"validation":[{"command":"go test ./...","passed":true,"scope":"full"}],"fullSuite":{"status":"run","revision":"%s","docOnly":[],"explanation":null}' "$(git rev-parse HEAD)"
+	criterion_evidence
+}
+criterion_evidence() {
+	if [[ "$prompt" == *"criterionEvidence.revision"* ]]; then
+		printf ',"criterionEvidence":{"revision":"%s","results":[{"id":"AC-1","passed":true,"evidence":"5xx retry check passed"},{"id":"AC-2","passed":true,"evidence":"Other responses check passed"}]}' "$(git rev-parse HEAD)"
+	fi
+}
 for arg in "$@"; do case "$arg" in sonnet|opus) echo "claude model=$arg" >>"$E2E_STATE/models.log" ;; esac; done
 prompt=$2
 if [[ "${@: -1}" == *"You are the interactive triage agent"* ]]; then
   path=$(printf '%s\n' "${@: -1}" | sed -n 's/.*next to "\([^"]*\)".*/\1/p')
   [ -n "$path" ] || exit 1
-  echo '{"status":"confirmed_plan","summary":"Confirmed","confirmedPlan":{"plan":"Add retry handling.","acceptance":"Retry 5xx only.","decisions":"Keep other calls unchanged."}}' >"$path.tmp"
+  echo '{"status":"confirmed_plan","summary":"Confirmed","confirmedPlan":{"issueBrief":"Failed requests need retries. Add retries for 5xx responses and keep other calls unchanged.","plan":"Add retry handling.","acceptance":"Retry 5xx only.\nKeep other calls unchanged.","decisions":"Keep other calls unchanged."}}' >"$path.tmp"
   mv "$path.tmp" "$path"
   echo "claude triage" >>"$E2E_STATE/agents.log"
   exit 0
@@ -266,7 +274,7 @@ if [[ "$prompt" == *"You are the self-reviewer"* || "$prompt" == *"You are the a
   exit 0
 fi
 
-if [[ -f "$E2E_STATE/correction-committed" && "$2" != *"Push it and open the pull request now"* && "$2" != *"## Final full check"* ]]; then
+if [[ -f "$E2E_STATE/correction-committed" && "$2" != *"Push it and open the pull request now"* && "$2" != *"Open the pull request now"* && "$2" != *"## Final full check"* ]]; then
 	echo "claude reuse-correction" >>"$E2E_STATE/agents.log"
 	echo '{"type":"result","session_id":"s1","subtype":"success","structured_output":{"status":"review_ready","summary":"The old finding is already fixed in this commit","reviewAssessment":{"round":1,"rejected":[{"finding":1,"reason":"Already fixed in the committed correction; no further edit is needed."}]},"nextObjective":null,"prNumber":null,"prUrl":null,'"$(full)"',"questions":[],"documents":null,"prTitle":"feat: add retries","prBody":"Retry 5xx and 429.\n\nCloses #42"}}'
 	exit 0
@@ -282,7 +290,11 @@ if [[ "$*" == *"You evaluate one finished task"* ]]; then
 fi
 # Planner and implementer prompts are dispatched to retained task sessions.
 planning=
-if [[ "$2" == *"You are the planner"* || "$2" == *"## Plan first"* ]]; then
+if [[ "$prompt" == *"Prepare the implementation plan for"* ]]; then
+	echo "claude planner" >>"$E2E_STATE/agents.log"
+	printf '%s' "$prompt" >"$E2E_STATE/prompt.txt"
+	planning=confirmed
+elif [[ "$2" == *"You are the planner"* || "$2" == *"## Plan first"* ]]; then
 	echo "claude planner" >>"$E2E_STATE/agents.log"
 	if [[ " $* " == *" --resume "* ]]; then echo "planner resume" >>"$E2E_STATE/role-sessions.log"; else echo "planner start" >>"$E2E_STATE/role-sessions.log"; fi
 	printf '%s' "$2" >"$E2E_STATE/prompt.txt"
@@ -292,7 +304,7 @@ elif [[ "$2" == "The previous turn for this action was interrupted"* && "$2" == 
 	# implement stage text mentions review findings, so it must not look like a fix.
 	echo "claude implement" >>"$E2E_STATE/agents.log"
 	printf '%s' "$*" >"$E2E_STATE/plan-posted-prompt.txt"
-elif [[ " $* " == *" --resume "* || "$2" == *"You are correcting the latest review"* || "$2" == *"## Final full check"* || "$2" == *"Push it and open the pull request now"* ]]; then
+elif [[ " $* " == *" --resume "* || "$2" == *"You are correcting the latest review"* || "$2" == *"## Final full check"* || "$2" == *"Push it and open the pull request now"* || "$2" == *"Open the pull request now"* ]]; then
 	if [[ "$2" == *"foreman posted your documents"* ]]; then
 		echo "claude implement" >>"$E2E_STATE/agents.log"
 		printf '%s' "$2" >"$E2E_STATE/plan-posted-prompt.txt"
@@ -348,15 +360,20 @@ elif [[ " $* " == *" --resume "* || "$2" == *"You are correcting the latest revi
 			fi
 			# focused-fixes: the fix runs focused checks only and reports no full result.
 			v=$(full)
-			[ ! -f "$E2E_STATE/focused-fixes" ] || v='"validation":[{"command":"go test ./widgets","passed":true,"scope":"focused"}],"fullSuite":null'
+			[ ! -f "$E2E_STATE/focused-fixes" ] || v='"validation":[{"command":"go test ./widgets","passed":true,"scope":"focused"}],"fullSuite":null'"$(criterion_evidence)"
 			echo '{"type":"result","session_id":"s1","subtype":"success","total_cost_usd":0.01,"structured_output":{"status":"review_ready","summary":"retried 429",'"$assessment"',"nextObjective":null,"prNumber":null,"prUrl":null,'"$v"',"questions":[],"documents":null,"prTitle":"feat: add retries","prBody":"Retry 5xx and 429.\n\nCloses #42"}}'
 			exit 0
 		fi
-		if [[ "$2" == *"Push it and open the pull request now"* ]]; then
+		if [[ "$prompt" == *"Push it and open the pull request now"* || "$prompt" == *"Open the pull request now"* ]]; then
 			echo "claude open-pr" >>"$E2E_STATE/agents.log"
 			b=$(git branch --show-current); i=${b#*/}; pr=$((900 + ${i%%-*}))
-			git push -q origin "$b"
-			echo "push $b $(git rev-parse HEAD)" >>"$E2E_STATE/pushes.log"
+			head=$(git rev-parse HEAD)
+			if [[ "$prompt" == *"Foreman pushed the reviewed commit."* ]]; then
+				[ "$(git --git-dir="$E2E_ORIGIN" rev-parse "refs/heads/$b")" = "$head" ] || exit 1
+			else
+				git push -q origin "$b" || exit 1
+				echo "push $b $head" >>"$E2E_STATE/pushes.log"
+			fi
 			file=$(printf '%s' "$2" | sed -n 's/.*--body-file \([^`]*\)`.*/\1/p' | head -n 1)
 			body=$(sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' "$file" | awk '{printf "%s\\n", $0}')
 			printf '{"number":%s,"url":"https://github.com/acme/widgets/pull/%s","state":"OPEN","headRefName":"%s","headRefOid":"%s","baseRefName":"main","isCrossRepository":false,"title":"feat: add retries","body":"%s"}\n' "$pr" "$pr" "$b" "$(git rev-parse HEAD)" "$body" >"$E2E_STATE/pr-$pr.json"
@@ -418,6 +435,10 @@ if [ -f "$E2E_STATE/block-once" ]; then
 	q() { printf '{"issue":"%s","context":"c","options":[{"label":"A","description":"%s"},{"label":"B","description":"%s"}],"recommendation":"A","impactIfWrong":"i"}' "$1" "$2" "$3"; }
 	printf '{"type":"result","session_id":"s1","subtype":"success","total_cost_usd":0.01,"structured_output":{"status":"blocked","summary":"two decisions","prNumber":null,"prUrl":null,"validation":[],"questions":[%s,%s]}}\n' \
 		"$(q 'Retry 4xx?' '5xx only' '4xx and 5xx')" "$(q 'Cap retries?' '3 tries' 'no cap')"
+	exit 0
+fi
+if [ "$planning" = confirmed ]; then
+	echo '{"type":"result","session_id":"p1","subtype":"success","total_cost_usd":0.02,"structured_output":{"status":"planned","summary":"prepared retry plan","validation":[],"questions":[],"documents":null,"preparedPlan":{"steps":["Add retry handling and verify which responses retry."],"criteria":[{"sourceId":"R1","requirement":"Retry 5xx only.","verification":"Check retries on 5xx responses."},{"sourceId":"R2","requirement":"Keep other calls unchanged.","verification":"Check that other responses behave as before."}]}}}'
 	exit 0
 fi
 if [ -n "$planning" ]; then
@@ -486,6 +507,7 @@ fi
 review_role=
 [[ "$prompt" == *"You are the self-reviewer"* ]] && review_role=self-review
 [[ "$prompt" == *"You are the adversarial reviewer"* || "$prompt" == *"You are the competing reviewer"* || "$prompt" == *"You are reviewing this change"* || "$prompt" == *"You are reviewing this revision"* ]] && review_role=adversarial-review
+[[ "$prompt" == *"This is the final adversarial review."* ]] && review_role=final-review
 if [ -n "$review_role" ]; then
   echo "codex review" >>"$E2E_STATE/agents.log"
   if [ -f "$E2E_STATE/codex-exhausted" ]; then
@@ -517,7 +539,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens"
 if [ -f "$E2E_STATE/priority-blocker" ]; then
   blocker_id=null
   [[ "$prompt" != *"R1-B1"* ]] || blocker_id='"R1-B1"'
-  printf '{"verdict":"changes_requested","summary":"Retry guard still missing","findings":[{"category":"defect","severity":"P2","file":"widgets.go","line":2,"summary":"Retried non-5xx responses","detail":"A 404 must return without retrying.","blockerId":%s}]}\n' "$blocker_id" >"$last"
+  printf '{"verdict":"changes_requested","summary":"Retry guard still missing","findings":[{"category":"defect","severity":"P2","file":"widgets.go","line":2,"summary":"Retried non-5xx responses","detail":"A 404 must return without retrying.","blockerId":%s}],"resolvedBlockers":[],"limitations":[]}\n' "$blocker_id" >"$last"
   exit 0
 fi
 if { [ "$review_role" = adversarial-review ] && [ -f "$E2E_STATE/findings-once" ]; } || { [ "$review_role" = self-review ] && [ -f "$E2E_STATE/self-findings-once" ]; }; then
@@ -525,7 +547,7 @@ if { [ "$review_role" = adversarial-review ] && [ -f "$E2E_STATE/findings-once" 
 	echo '{"verdict":"changes_requested","summary":"429 is missing","findings":[{"category":"defect","severity":"blocking","file":"widgets.go","line":1,"summary":"429 is not retried","detail":"retry 429 too"}]}' >"$last"
 	exit 0
 fi
-echo '{"verdict":"clean","summary":"looks right","findings":[]}' >"$last"
+echo '{"verdict":"clean","summary":"looks right","findings":[],"resolvedBlockers":[],"limitations":[]}' >"$last"
 EOF
 
 	chmod +x "$sandbox/bin/"*
@@ -1731,14 +1753,27 @@ scenario_simplified() {
 	setup simple-pass
 	check "confirmation starts without a second delegation" triage_42
 	check "the reviewed change opens a PR" eventually 25 test -s "$state/pr-942.json"
-	check "the reviewer sees a local candidate" contains "$state/review-origin.log" "local"
-	check "there is one review" test "$(grep -c '^codex review$' "$state/agents.log")" = 1
+	local task_file="$sandbox/tasks/acme-widgets-42.md" pushed
+	check "Foreman records the opened PR" eventually 20 contains "$task_file" "pr: 942"
+	check "the planner sees both confirmed requirements" contains "$state/prompt.txt" "- R2: Keep other calls unchanged."
+	check "the implementer receives the prepared criteria" contains "$state/plan-posted-prompt.txt" "AC-2 (R2)"
+	check "Foreman saves retry evidence" contains "$task_file" "5xx retry check passed"
+	check "Foreman saves evidence for other responses" contains "$task_file" "Other responses check passed"
+	check "the standard review checks the local candidate" contains "$state/adversarial-review-prompt.txt" "AC-2 (R2)"
+	check "the final review checks the same scope" contains "$state/final-review-prompt.txt" "AC-2 (R2)"
+	check "both reviewers see an unpublished branch" test "$(cat "$state/review-origin.log")" = $'local\nlocal'
+	check "there are two reviews" test "$(grep -c '^codex review$' "$state/agents.log")" = 2
+	pushed=$(jq -r '.headRefOid' "$state/pr-942.json")
+	check "the standard review covers the published commit" contains "$state/adversarial-review-prompt.txt" "...$pushed"
+	check "the final review covers the published commit" contains "$state/final-review-prompt.txt" "...$pushed"
+	check "evidence names the published commit" contains "$task_file" "revision: $pushed"
 
 	setup simple-handoff
 	touch "$state/priority-blocker"
 	check "confirmation starts the blocked task" triage_42
 	check "three reviews ask for a decision" wait_status "NEEDS_DECISION"
 	check "three reviews have completed" test "$(grep -c '^codex review$' "$state/agents.log")" = 3
+	check "standard blockers prevent the final review" test ! -e "$state/final-review-prompt.txt"
 	check "the blocked task has no PR" test ! -e "$state/pr-942.json"
 	check "choosing a handoff opens no fourth review" dash -- refreshed keys=l 'pick=acme/widgets#42' 'keys=\rB\r' 'wait=HANDED_OFF'
 	check "the handoff contains the outstanding priority" bash -c "grep -qF '[P2]' '$sandbox/logs/'*-handoff-*.md"

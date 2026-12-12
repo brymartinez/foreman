@@ -35,7 +35,14 @@ func (a App) RunTask(ctx context.Context, key task.Key, pid int, token string, l
 			return nil, errors.New("this runner does not hold the task's launch; another launch owns the task")
 		}
 		cur.Delegation.Launch = nil
-		cur.Delegation.RunnerPID = pid
+		d := cur.Delegation
+		d.RunnerPID = pid
+		// Older runners saved the approved push only in the active action.
+		if action := d.Action; cur.ConfirmedPlan != nil && d.BeforePR() && d.Publication == nil &&
+			action != nil && action.Kind == task.PublishAction && action.Started &&
+			action.Head != "" && action.BaseHead != "" && action.BaseRef == d.BaseRef {
+			d.Publication = &task.PublicationIntent{Head: action.Head, BaseHead: action.BaseHead, BaseRef: action.BaseRef}
+		}
 		return cur, nil
 	})
 	if err != nil {
@@ -182,7 +189,7 @@ func firstStep(rec *task.Record, waiting int) step {
 			return stepReview
 		case task.FinalCheckAction:
 			return stepFinalCheck
-		case task.SelfReviewAction, task.AdversarialAction:
+		case task.SelfReviewAction, task.AdversarialAction, task.FinalReviewAction:
 			if rec.Delegation.PR != 0 {
 				return stepPickUpReview
 			}
@@ -208,6 +215,8 @@ func firstStep(rec *task.Record, waiting int) step {
 		return stepPickUpReview
 	case rec.FinalCheckPending():
 		return stepFinalCheck
+	case rec.FinalReviewPending():
+		return stepReview
 	}
 	return stepImplement
 }
@@ -267,6 +276,26 @@ func (r *taskRun) loop(next step) error {
 // prior plan and code reviews. A missing or unreadable scope stops the run.
 func (r *taskRun) scopeBoundary(next step) (step, bool, error) {
 	if plan := r.rec.ConfirmedPlan; plan != nil {
+		if plan.NeedsPlanning() && r.rec.Delegation.BeforePR() {
+			if plan.Prepared != nil || len(r.rec.Reviews) != 0 || r.rec.Delegation.Publication != nil {
+				if stopped, err := r.recoverUnmappedPublication(); stopped || err != nil {
+					return stepDone, true, err
+				}
+			}
+			if plan.Prepared != nil || next != stepImplement {
+				rec, err := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+					cur.ConfirmedPlan.Prepared = nil
+					cur.CriterionReport = nil
+					d := cur.Delegation
+					d.Action = nil
+					d.Planner.ID, d.Implementer.ID = "", ""
+					d.PlanDigest, d.PlanScopeDigest = "", ""
+					cur.State = task.Planning
+				}))
+				r.rec = rec
+				return stepImplement, false, err
+			}
+		}
 		if next != stepImplement || !firstConfirmedTurn(r.rec) {
 			return next, false, nil
 		}
@@ -375,6 +404,9 @@ func (r *taskRun) implement() (step, error) {
 			r.findings = latest
 		}
 	}
+	if plan := r.rec.ConfirmedPlan; plan != nil && plan.NeedsPlanning() {
+		return r.prepareConfirmedPlan(plan)
+	}
 	if r.planNeeded() {
 		if err := r.enter(task.Planning); err != nil {
 			return stepDone, err
@@ -403,12 +435,12 @@ func (r *taskRun) implement() (step, error) {
 	}
 	rec, err := a.finishTurn(r.ctx, r.final, r.rec.Key, during, res, func(cur *task.Record) {
 		applyTurnResult(cur, res, a.Now())
-		if res.err == nil && finishesChange(res.turn.Outcome.Status) {
+		if res.err == nil && res.criterionGap == "" && finishesChange(res.turn.Outcome.Status) {
 			cur.Delegation.PlanImplementationPending = false
 			if r.findings != nil && stage == task.Implementing {
 				head, _ := cur.CurrentChange()
 				kind := cur.Delegation.InitialReviewAction()
-				if r.findings.Kind == task.CompetingReview || cur.SelfReviewPassed() {
+				if r.findings.Kind != task.SelfReview || cur.SelfReviewPassed() {
 					kind = task.AdversarialAction
 				}
 				cur.Delegation.Action = &task.Action{
@@ -444,6 +476,9 @@ func (r *taskRun) implement() (step, error) {
 		return stepDone, err
 	}
 	r.rec = rec
+	if res.criterionGap != "" {
+		return r.repairCriteria(stepImplement, res.criterionGap)
+	}
 	if res.err == nil && res.turn.Outcome.Status == agent.PlanRevision {
 		r.findings = nil
 		return stepImplement, nil
@@ -724,8 +759,8 @@ func (a App) reviewRounds() int {
 // needsPlan is true until every planning document is on the issue. A task that
 // already has a PR is handled by taskRun.forcePlan at the start of its next run.
 func (a App) needsPlan(rec *task.Record) bool {
-	if rec.ConfirmedPlan != nil {
-		return false
+	if plan := rec.ConfirmedPlan; plan != nil {
+		return plan.NeedsPlanning()
 	}
 	if d := rec.Delegation; d.LocalDocuments {
 		return !rec.PlanPosted() || d.PlanDigest == "" || d.PlanScopeDigest != d.ScopeDigest
@@ -781,7 +816,7 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 		}
 	} else if !planning && findings != nil && merge == nil && !d.ConflictPending {
 		action.Kind, action.ReviewRound = task.FixSelfAction, findings.Round
-		if findings.Kind == task.CompetingReview {
+		if findings.Kind != task.SelfReview {
 			action.Kind = task.FixAdverseAction
 		}
 		in.Purpose = "correction"
@@ -821,7 +856,7 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 	if atSelfReviewLimit {
 		resume += agent.SelfReviewLimitInstruction
 	}
-	if resume != "" && rec.ConfirmedPlan != nil && findings != nil && findings.Kind == task.CompetingReview {
+	if resume != "" && rec.ConfirmedPlan != nil && findings != nil && findings.Kind != task.SelfReview {
 		resume += agent.BlockerEvidenceInstructions(rec.RecurringBlockers(findings))
 	}
 	if resume != "" && !planning {
@@ -876,7 +911,7 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 	brief.Merge = merge
 	brief.LocalReview = d.BeforePR()
 	brief.ConfirmedPlan = rec.ConfirmedPlan != nil
-	if brief.ConfirmedPlan && brief.Correction && review.Kind == task.CompetingReview {
+	if brief.ConfirmedPlan && brief.Correction && review.Kind != task.SelfReview {
 		brief.OpenFindings = review.OpenBlockers()
 		brief.RecurringBlockers = rec.RecurringBlockers(review)
 	}
@@ -1372,13 +1407,15 @@ func markDelivered(rec *task.Record, now time.Time) {
 // verified commit with the proposed PR in the same write, so the reviewer always
 // reads the description the commit came with.
 func applyTurnResult(rec *task.Record, res turnResult, now time.Time) {
-	applyReviewAssessment(rec, res)
+	if res.criterionGap == "" {
+		applyReviewAssessment(rec, res)
+	}
 	applyTurn(rec, res.turn, res.pr, res.err, now)
 	recordFull(rec, res)
 	if res.err != nil || res.turn.Outcome.Status != agent.ReviewReady {
 		return
 	}
-	if latest := rec.LatestCompeting(); res.blockerCorrection != nil && latest != nil {
+	if latest := rec.LatestReview(); res.blockerCorrection != nil && latest != nil {
 		latest.BlockerCorrection = res.blockerCorrection
 	}
 	o, d := res.turn.Outcome, rec.Delegation
@@ -1386,6 +1423,21 @@ func applyTurnResult(rec *task.Record, res turnResult, now time.Time) {
 	d.ScreenshotsRequested = o.ScreenshotsRequested
 	d.CheckpointNext = ""
 	rec.Validation = o.Validation
+	if res.criterionReport != nil {
+		rec.CriterionReport = res.criterionReport
+	}
+	if res.criterionGap != "" {
+		if res.criterionReport.Stalled >= maxCriterionRepairs {
+			failTask(rec, task.FailureValidation, "acceptance criterion evidence stopped improving: "+res.criterionGap, now)
+			return
+		}
+		rec.LastOutcome.Summary = "Acceptance criterion evidence needs correction: " + res.criterionGap
+		if action := d.Action; action != nil {
+			retry := *action
+			retry.Started = false
+			d.Action = &retry
+		}
+	}
 }
 
 // Cancelled is the outcome status of a run stopped by a cancel or a signal.
@@ -1421,8 +1473,11 @@ func short(sha string) string {
 
 func applyReview(rec *task.Record, kind task.ReviewKind, reviewer task.Agent, r agent.ReviewOutcome, reviewErr error, now time.Time) {
 	name := "review"
-	if kind == task.SelfReview {
+	switch kind {
+	case task.SelfReview:
 		name = "self-review"
+	case task.FinalReview:
+		name = "final adversarial review"
 	}
 	if reviewErr != nil {
 		failTask(rec, turnFailureReason(reviewErr), fmt.Sprintf("%s %s failed: %v", reviewer, name, reviewErr), now)
@@ -1451,8 +1506,11 @@ func applyReview(rec *task.Record, kind task.ReviewKind, reviewer task.Agent, r 
 	rec.Reviews = append(rec.Reviews, review)
 	if r.Clean {
 		status := "review_clean"
-		if kind == task.SelfReview {
+		switch kind {
+		case task.SelfReview:
 			status = "self_review_clean"
+		case task.FinalReview:
+			status = "final_review_clean"
 		}
 		rec.LastOutcome = &task.Outcome{Status: status, Summary: r.Summary, At: now}
 		switch {

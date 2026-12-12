@@ -64,6 +64,7 @@ func seed(t *testing.T, s Service) (awaiting, worked localissues.Issue) {
 		Reviews: []task.Review{
 			{Kind: task.SelfReview, Round: 1, Reviewer: task.Claude, Summary: "one finding", Findings: []task.Finding{{Severity: "blocking", File: "cache.go", Line: 12, Summary: "leak", Detail: "close the body"}}, Head: "abc1234", At: t0},
 			{Round: 1, Reviewer: task.Codex, Clean: true, Summary: "clean", Head: "def5678", At: t0.Add(time.Hour)},
+			{Kind: task.FinalReview, Round: 2, Reviewer: task.Codex, Clean: true, Summary: "full diff checked", Head: "def5678", At: t0.Add(2 * time.Hour)},
 		},
 		Delegation: &task.Delegation{
 			Implementer: task.Session{Agent: task.Claude, ID: secretSession}, Planner: task.Session{Agent: task.Claude, ID: secretSession + "-plan"},
@@ -316,7 +317,7 @@ func TestImportRestoresRecordsWithoutStartingAnything(t *testing.T) {
 	if rec.Imported == nil || rec.Imported.Documents[task.PRD] == "" || rec.Imported.CheckpointHead != "abc1234" {
 		t.Fatalf("imported work = %+v", rec.Imported)
 	}
-	if len(rec.Decisions) != 1 || len(rec.Reviews) != 2 || !strings.Contains(rec.Body, "my notes") {
+	if len(rec.Decisions) != 1 || len(rec.Reviews) != 3 || rec.LatestFinal() == nil || !strings.Contains(rec.Body, "my notes") {
 		t.Fatalf("decisions %d, reviews %d, body %q", len(rec.Decisions), len(rec.Reviews), rec.Body)
 	}
 	triage, _ := (store.SQLiteTriage{DB: dst.DB}).Read(task.Key{Source: task.Local, ExternalID: worked.ID})

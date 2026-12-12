@@ -345,22 +345,34 @@ func (r *taskRun) validateCandidate() (step, error) {
 	res := a.runTurn(r.ctx, r.rec, turnRequest{finalCheck: &check}, a.verifiedPR(r.log), r.log)
 	rec, err := a.finishTurn(r.ctx, r.final, r.rec.Key, "validating the candidate", res, func(cur *task.Record) {
 		applyTurnResult(cur, res, a.Now())
+		if res.criterionGap != "" {
+			if cur.State == task.Failed {
+				return
+			}
+			cur.Delegation.Action = &task.Action{Kind: task.ImplementAction, Head: res.localHead}
+			return
+		}
 		if res.err != nil || res.turn.Outcome.Status != agent.ReviewReady {
 			return
 		}
-		review := cur.LatestCompeting()
-		if cur.OpenPending() && review.BaseHead == base {
-			cur.Delegation.Action = &task.Action{Kind: task.PublishAction, Head: head}
-			cur.State = task.OpeningPR
-			return
+		d := cur.Delegation
+		d.Action = &task.Action{Kind: task.AdversarialAction, Head: head}
+		if standard := cur.StandardApproval(); standard != nil && standard.BaseHead == base {
+			d.Action.Kind = task.FinalReviewAction
+			d.Action.BaseRef, d.Action.BaseHead = standard.BaseRef, standard.BaseHead
+			if cur.OpenPending() {
+				d.Action.Kind = task.PublishAction
+			}
 		}
-		cur.Delegation.Action = &task.Action{Kind: task.AdversarialAction, Head: head}
-		cur.State = task.AdversarialReviewing
+		cur.State = d.Action.State()
 	}, r.log)
 	if err != nil {
 		return stepDone, err
 	}
 	r.rec = rec
+	if res.criterionGap != "" {
+		return r.repairCriteria(stepImplement, res.criterionGap)
+	}
 	switch rec.State {
 	case task.OpeningPR:
 		return stepOpenPR, nil

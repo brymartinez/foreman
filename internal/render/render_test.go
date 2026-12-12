@@ -149,6 +149,26 @@ func TestShowPlanLinks(t *testing.T) {
 	}
 }
 
+func TestShowConfirmedPlanWithOrWithoutIssueBrief(t *testing.T) {
+	const brief = "Retry failed requests only when the server returned 5xx."
+	plan := &task.ConfirmedPlan{Text: "Change the retry client.", Acceptance: "Retry only 5xx."}
+	rec := &task.Record{ConfirmedPlan: plan}
+	var output bytes.Buffer
+	for _, issueBrief := range []string{"", brief} {
+		plan.IssueBrief = issueBrief
+		output.Reset()
+		Show(&output, rec)
+		details := output.String()
+		if !strings.Contains(details, plan.Text) || !strings.Contains(details, plan.Acceptance) {
+			t.Fatalf("details did not show the confirmed plan: %q", details)
+		}
+		if strings.Contains(details, "## Confirmed issue brief") != (issueBrief != "") ||
+			strings.Contains(details, brief) != (issueBrief != "") {
+			t.Fatalf("details did not match the saved issue brief %q: %q", issueBrief, details)
+		}
+	}
+}
+
 func TestShowUndelegated(t *testing.T) {
 	var buf bytes.Buffer
 	Show(&buf, &task.Record{Key: task.Key{Repo: "a/b", Number: 1}, Title: "T", URL: "u", State: task.Discovered})

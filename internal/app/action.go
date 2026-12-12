@@ -10,7 +10,7 @@ import (
 	"github.com/brymartinez/foreman/internal/task"
 )
 
-const replaceSessionQuestion = "How should Foreman recover the pending agent session?"
+const replaceSessionQuestion = task.ReplaceSessionQuestion
 
 type missingRoleSession struct{ role task.Role }
 
@@ -24,10 +24,10 @@ func sameAction(pending *task.Action, next task.Action) bool {
 	}
 	switch next.Role() {
 	case task.SelfReviewRole, task.AdversarialRole:
-		return pending.BaseHead == next.BaseHead && pending.Head == next.Head && pending.FromHead == next.FromHead
+		return pending.BaseRef == next.BaseRef && pending.BaseHead == next.BaseHead && pending.Head == next.Head && pending.FromHead == next.FromHead
 	}
-	if next.Kind == task.FinalCheckAction && next.BaseHead != "" {
-		return pending.Head == next.Head && pending.BaseHead == next.BaseHead
+	if (next.Kind == task.FinalCheckAction || next.Kind == task.PublishAction) && next.BaseHead != "" {
+		return pending.Head == next.Head && pending.BaseRef == next.BaseRef && pending.BaseHead == next.BaseHead
 	}
 	return !next.IsCorrection() || pending.ReviewRound == next.ReviewRound
 }
@@ -88,6 +88,7 @@ func (a App) callRole(ctx context.Context, rec *task.Record, adapter AgentAdapte
 	role := action.Role()
 	session := *rec.Delegation.RoleSession(role)
 	if role == task.ImplementerRole && action.Kind != task.PublishAction {
+		in.Prompt = criterionPrompt(rec, in.Prompt)
 		switch {
 		case !rec.Delegation.FullSuiteGate:
 			in.Prompt += agent.ChangedTestsMessage

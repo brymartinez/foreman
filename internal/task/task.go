@@ -245,6 +245,14 @@ type ReviewBudget struct {
 	Used  int `yaml:"used"`
 }
 
+// PublicationIntent records the reviewed push that may have reached the remote.
+type PublicationIntent struct {
+	Head         string `yaml:"head"`
+	BaseHead     string `yaml:"base_head"`
+	BaseRef      string `yaml:"base_ref"`
+	PreviousHead string `yaml:"previous_head,omitempty"`
+}
+
 type Delegation struct {
 	ReviewBudget   ReviewBudget
 	HandoffPath    string
@@ -256,6 +264,7 @@ type Delegation struct {
 	Planner        Session
 	Implementer    Session
 	Action         *Action
+	Publication    *PublicationIntent
 	// Profile is set when routing chose the implementer; RouteReason says why.
 	// RouteLogged is set once the runner has written the route line to the log.
 	Profile     *Profile
@@ -307,7 +316,7 @@ type Delegation struct {
 	ReviewBeforePR bool
 	// SkipSelfReview is set when a task starts. Adversarial review is still required.
 	SkipSelfReview bool
-	// LocalHead is the committed, unpushed change the implementer last returned for
+	// LocalHead is the committed change the implementer last returned for
 	// review, and ProposedTitle and ProposedBody are the PR it proposed with it. The
 	// three change together, so a commit is always reviewed with its own description.
 	LocalHead            string
@@ -723,7 +732,8 @@ type Record struct {
 	Validation []Check
 	// FullResult is the latest full-suite report Foreman verified. Handoff needs one
 	// that covers the change it hands off.
-	FullResult *FullResult
+	CriterionReport *CriterionReport
+	FullResult      *FullResult
 	// Reviews are the review rounds, oldest first.
 	Reviews       []Review
 	ConfirmedPlan *ConfirmedPlan
@@ -781,17 +791,40 @@ func (d PlanDoc) Title() string {
 	return string(d)
 }
 
-// ConfirmedPlan is the single local artifact approved during interactive triage.
+// ConfirmedPlan stores the approved scope and the plan prepared for it.
 type ConfirmedPlan struct {
-	Fingerprint string `yaml:"description_fingerprint" json:"-"`
-	BranchName  string `yaml:"branch_name,omitempty" json:"-"`
-	Text        string `yaml:"text" json:"plan"`
-	Acceptance  string `yaml:"acceptance" json:"acceptance"`
-	Decisions   string `yaml:"decisions,omitempty" json:"decisions"`
-	Stale       bool   `yaml:"stale,omitempty" json:"-"`
+	Fingerprint      string        `yaml:"description_fingerprint" json:"-"`
+	BranchName       string        `yaml:"branch_name,omitempty" json:"-"`
+	IssueBrief       string        `yaml:"issue_brief,omitempty" json:"issueBrief"`
+	Text             string        `yaml:"text" json:"plan"`
+	Acceptance       string        `yaml:"acceptance" json:"acceptance"`
+	Decisions        string        `yaml:"decisions,omitempty" json:"decisions"`
+	Stale            bool          `yaml:"stale,omitempty" json:"-"`
+	SeparatePlanning bool          `yaml:"separate_planning,omitempty" json:"-"`
+	Prepared         *PreparedPlan `yaml:"prepared,omitempty" json:"-"`
 }
 
 func (p ConfirmedPlan) Brief() string {
+	if p.Prepared != nil {
+		return p.ScopeText() + "\n\n" + p.Prepared.Brief()
+	}
+	return p.Outline()
+}
+
+func (p ConfirmedPlan) ScopeText() string {
+	var text strings.Builder
+	if p.IssueBrief != "" {
+		fmt.Fprintf(&text, "## Confirmed issue brief\n\n%s\n\n", p.IssueBrief)
+	}
+	if p.Decisions != "" {
+		fmt.Fprintf(&text, "## Confirmed triage decisions\n\n%s\n\n", p.Decisions)
+	}
+	fmt.Fprintf(&text, "## Confirmed outline\n\n%s\n\n", p.Text)
+	fmt.Fprintf(&text, "## Confirmed acceptance criteria\n\n%s", p.Acceptance)
+	return text.String()
+}
+
+func (p ConfirmedPlan) Outline() string {
 	return "## Implementation plan\n\n" + p.Text + "\n\n## Acceptance criteria\n\n" + p.Acceptance
 }
 
@@ -822,7 +855,7 @@ type LocalPlan struct {
 // PlanPosted reports whether every planning document is saved.
 func (r *Record) PlanPosted() bool {
 	if r.ConfirmedPlan != nil {
-		return !r.ConfirmedPlan.Stale
+		return !r.ConfirmedPlan.Stale && !r.ConfirmedPlan.NeedsPlanning()
 	}
 	if d := r.Delegation; d != nil && d.LocalDocuments {
 		if d.LocalPlan == nil {
@@ -878,7 +911,8 @@ const (
 	CompetingReview ReviewKind = ""
 	// SelfReview is the implementing agent's review in a fresh, read-only session. It
 	// must be clean before the competing review runs, and it never passes the gate.
-	SelfReview ReviewKind = "self"
+	SelfReview  ReviewKind = "self"
+	FinalReview ReviewKind = "final_adversarial"
 )
 
 // Limitation is a behavior a reviewer could not check, and why. A blocking one keeps
@@ -929,7 +963,7 @@ func (r *Review) Accepted() bool {
 	return r != nil && r.Clean
 }
 
-// LatestReview is the most recent review round of either kind, or nil. Its findings
+// LatestReview is the most recent review round, or nil. Its findings
 // are the ones the implementer fixes next.
 func (r *Record) LatestReview() *Review {
 	if len(r.Reviews) == 0 {
@@ -938,9 +972,10 @@ func (r *Record) LatestReview() *Review {
 	return &r.Reviews[len(r.Reviews)-1]
 }
 
-// LatestCompeting is the most recent competing review, or nil. Only it can pass the
-// gate or open a PR.
+// LatestCompeting is the most recent standard competing review, or nil.
 func (r *Record) LatestCompeting() *Review { return r.latest(CompetingReview) }
+
+func (r *Record) LatestFinal() *Review { return r.latest(FinalReview) }
 
 // LatestSelf is the most recent self-review, or nil.
 func (r *Record) LatestSelf() *Review { return r.latest(SelfReview) }
@@ -1128,7 +1163,7 @@ func (r *Record) competingCovers(review *Review) bool {
 }
 
 func (r *Record) ScopeCovered(review *Review) bool {
-	if review == nil || (review.Kind == CompetingReview && review.Decisions != DecisionsDigest(r.Decisions)) {
+	if review == nil || (review.Kind != SelfReview && review.Decisions != DecisionsDigest(r.Decisions)) {
 		return false
 	}
 	if r.Delegation == nil || r.Delegation.ScopeDigest == "" {
@@ -1149,12 +1184,13 @@ func (r *Record) LocalReview() bool {
 	return r.Delegation.BeforePR() && r.Delegation.LocalHead != ""
 }
 
-// OpenPending reports a local commit with an accepted competing review and no PR yet, so
-// the next step pushes that commit and opens the PR with the reviewed description.
-// Answers the implementer has not received go to it with that step.
+// OpenPending reports a local candidate with the approvals it needs before publication.
 func (r *Record) OpenPending() bool {
 	if !r.LocalReview() {
 		return false
+	}
+	if r.ConfirmedPlan != nil {
+		return r.FinalApproval() != nil
 	}
 	latest := r.LatestCompeting()
 	return r.competingCovers(latest) && latest.Accepted()
@@ -1168,9 +1204,12 @@ func (r *Record) FinalCheckPending() bool {
 	if d == nil || !d.FullSuiteGate {
 		return false
 	}
-	latest := r.LatestCompeting()
 	head, _ := r.CurrentChange()
-	return latest != nil && latest.Accepted() && r.competingCovers(latest) && !r.FullResult.AllowsHandoff(head)
+	if r.ConfirmedPlan != nil && r.LocalReview() {
+		return r.StandardApproval() != nil && !r.FullResult.AllowsHandoff(head)
+	}
+	latest := r.LatestCompeting()
+	return latest.Accepted() && r.competingCovers(latest) && !r.FullResult.AllowsHandoff(head)
 }
 
 // coversLocal checks the stored local commit. PR text is checked when published.
@@ -1209,7 +1248,7 @@ func (r *Record) NextStage() State {
 		return Implementing
 	case r.OpenPending():
 		return OpeningPR
-	case r.ReviewPending():
+	case r.ReviewPending() || r.FinalReviewPending():
 		return r.ReviewStage()
 	case !r.PlanPosted() && d.PR == 0:
 		return Planning

@@ -4,12 +4,12 @@ A local CLI that hands GitHub issues, and local issues saved in Foreman, to Clau
 PR back to you once it is ready for your review.
 
 ```
-Select issue → confirm triage plan → implement locally → review
-                                              ↑             │
-                                              └── fix P0–P2 ┘
-                                             no blockers → open PR
-                                         review limit → extend or hand off
-                         merged PR → append lesson on the next refresh
+Confirm triage → prepare plan → implement locally → standard review
+                                       ↑              │
+                                       └── fix P0–P2 ─┘
+Clean standard review → final full-diff review → open PR for the approved commit
+Final review blockers → fix locally and review the new commit
+Review limit → extend or hand off
 ```
 
 You review and merge. Foreman never merges, and it doesn't run as a background service.
@@ -21,8 +21,19 @@ an issue you started.
 - Go 1.27 or newer, to build.
 - [`gh`](https://cli.github.com), authenticated (`gh auth status`).
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`) and/or
-  [Codex](https://github.com/openai/codex) (`codex`), both logged in. Each agent reviews
-  the other's work, so install both for the review loop.
+  [Codex](https://github.com/openai/codex) (`codex`). Install and sign in to
+  each provider selected by your model settings. The defaults use both.
+
+## Contributing
+
+Use the main change's [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/)
+type as the branch prefix. For example, use `feat/triage-planning`,
+`fix/825-provider-retries`, or `ci/release-checks`. Name the branch before
+its first push. Follow the [repository rules](AGENTS.md) for branch names,
+commit messages, and PR titles.
+
+The [architecture guide](docs/control-layer/architecture.md) describes the
+current Go workflow. [Plans](docs/plans) record the work as it was proposed.
 
 ## Install
 
@@ -279,25 +290,34 @@ confirmed triage decisions before delegation.
      `fix/local-l-0000002a-fix-cache`.
 2. It launches a detached runner that logs to `~/.local/share/foreman/logs/`. The
    runner keeps going after you quit the dashboard.
-3. The implementer follows the confirmed plan, runs the relevant repository checks,
+3. A separate planner reads the confirmed brief and the repository. Foreman saves
+   the ordered steps and assigns an ID to each criterion with a way to verify it.
+   The implementer follows that plan, runs the relevant repository checks,
    and commits locally. It adds tests where existing coverage misses the change.
+   Before review, Foreman needs a passing result and evidence for each criterion
+   at that commit. It sends missing or failed results back to the implementer.
+   The implementer can still pause for a product decision or a hard blocker.
    If a required check fails, the implementer compares it with the unchanged base.
    A reproduced baseline failure is disclosed in the PR. A new failure or an
    inconclusive comparison prevents publication.
-4. A fresh read-only reviewer checks the full pinned diff on the first round.
-   On the same base, follow-ups check what changed since the previous reviewed
-   commit and recheck open blockers. If the base changes or Foreman cannot
-   verify the previous commit's ancestry, the reviewer uses the full diff.
-   The reviewer gets the acceptance criteria and later approved decisions.
-   Foreman records P0 through P4 findings in order. P0 through P2 go
-   back to the implementer for correction and stay open under stable IDs until
-   the reviewer records evidence that they are fixed or invalid. Recurring
-   blockers need verification of both the original and latest case before
-   another review. P3 and P4 remain advisory.
-5. The task gets three automatic reviews by default. When blockers remain at
-   the limit, `NEEDS_DECISION` offers one more round or a private Markdown
-   handoff for another agent. Each extension grants exactly one review.
-6. With no blockers, the implementer opens a PR for the reviewed commit.
+4. Standard review starts with the full diff. Follow-ups on the same base check
+   the changes since the last reviewed commit and recheck open blockers.
+   Foreman uses the full diff again when the base moves or Git cannot verify
+   the previous commit's ancestry. Both reviewers get the confirmed scope,
+   acceptance criteria, and later approved decisions.
+5. After standard approval, a fresh read-only session checks the full diff for
+   significant bugs, including regressions, edge cases, and failure paths.
+   In both stages, P0 through P2 go back to the implementer. They stay open under
+   stable IDs until the reviewer verifies the fix or finds the report invalid.
+   A recurring blocker needs evidence for the original and latest cases.
+   P3 and P4 are advisory.
+6. The task gets three automatic review passes by default, including the final
+   pass. If a required pass remains at the limit, `NEEDS_DECISION` offers one more
+   pass or a private Markdown handoff.
+7. Foreman pushes the approved commit. The implementer checks the branch and
+   base again before opening the PR. A changed commit or base goes through
+   review again. If publication stopped after the push, a newly approved
+   candidate can extend the recorded remote commit.
    Foreman verifies the PR and shows CI status. Changes on an open PR are the
    maintainer's to review. After a manual handoff, the task remains visible
    with the handoff path under `HANDED_OFF`.
@@ -310,11 +330,20 @@ Enter to open the triage session. If a local issue has no repository, choose
 the repository first. A task you triage again keeps its existing branch.
 The agent reads the issue and any existing GitHub triage decisions and corrections
 on a GitHub issue labeled `triaged`. It asks about open decisions that affect
-the work and proposes a short implementation plan with acceptance criteria.
-Confirm the plan to save it and start the implementation runner. Exit the
-session to return to the dashboard. Use `s` on the task to see its plan.
+the work. It shows an issue brief with the problem, agreed scope, constraints,
+and decisions, plus a short outline with acceptance criteria.
+Confirm the brief and outline together to save them and start the planner.
+The runner starts implementation once the plan covers every confirmed requirement.
+Both code reviews use the confirmed scope and any later approved decisions.
+Exit the session to return to the dashboard. Use `s` on the task to see the
+saved plan and its brief, when present.
 
 A changed issue description before implementation requires a new confirmation.
+Saved triage stays valid. An unpublished prepared plan without requirement
+mappings returns to planning with its worktree intact. If the previous run
+already opened a PR, Foreman adopts it when it can verify the saved approval
+and the PR. A retry stops if the remote branch already exists and Foreman has
+no saved record of the publish attempt.
 A legacy triage label or decisions-only record does not count as a plan.
 
 ## Agent instructions
@@ -399,8 +428,9 @@ PR's CI and merge status. It does not start agent work for the reopened PR.
 
 | State | Meaning | Your move |
 |---|---|---|
+| `PLANNING` | The planner turns confirmed triage into steps and verifiable criteria | Wait, or `c` on the task to stop it |
 | `IMPLEMENTING` | The implementer changes the branch: code, review fixes, answers, or a merge | Wait, or `c` on the task to stop it |
-| `ADVERSARIAL_REVIEW` | The reviewer checks the pinned candidate | Wait, or `c` on the task to stop it |
+| `ADVERSARIAL_REVIEW` | Standard review or final adversarial review checks the pinned candidate | Wait, or `c` on the task to stop it |
 | `OPENING_PR` | Foreman publishes the reviewed commit and verifies its PR | Wait, or `c` on the task to stop it |
 | `WAITING_FOR_CI` | The PR is open and CI is pending | Wait |
 | `NEEDS_DECISION` | The agent needs input or the review limit was reached | Enter on the task to answer |
@@ -460,8 +490,8 @@ has been installed. A key foreman does not know, such as a misspelling, stops it
 with an error that names the key and its line.
 
 The shipped `defaults/config.yaml` is installed by `make setup` only when you have
-no config. Its `models` block fixes the provider and model for triage
-(`planning`), implementation, and review (`adversarial_review`). Each task
+no config. Its `models` block fixes the provider and model for triage and
+planning (`planning`), implementation, and both reviews (`adversarial_review`). Each task
 saves its policy, so config edits affect new tasks only.
 
 Set `run_full_suite: true` to require the repository's full validation suite,
@@ -615,9 +645,9 @@ do. Save Linear work you still want as local issues.
 one way; edits to the copies are not read back.
 
 Task models are selected by stage. PR creation, fixes, merges, and final checks use
-the implementation target. Self-review uses that same target. Adversarial review uses
-its own target. `agent` selects the CLI provider for each target; model strings pass
-through to that CLI. Run `foreman -c` to edit the values. For example:
+the implementation target. Standard and final adversarial review use the review
+target. The `agent` field selects the CLI provider. Model strings pass through to
+that CLI. Run `foreman -c` to edit the values. For example:
 
 ```yaml
 models:
@@ -652,7 +682,7 @@ automatic starts until both sources refresh successfully.
 ## Model policy
 
 The configured targets choose the providers and models. Foreman uses
-`models.planning` for triage, `models.implementation` for implementation and
-corrections, and `models.adversarial_review` for review. Each defaults to
-`reasoning_effort: medium`. The resolved implementation and review targets
+`models.planning` for triage and planning, `models.implementation` for
+implementation and corrections, and `models.adversarial_review` for both
+reviews. Each defaults to `reasoning_effort: medium`. The resolved targets
 stay with the task across retries and config edits.

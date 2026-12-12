@@ -12,7 +12,7 @@ import (
 
 func TestOmittedBlockerPausesBeforeAnotherReviewUntilBothCasesAreVerified(t *testing.T) {
 	f := newFixture()
-	key := confirmedReviewTask(t, &f, 3)
+	key := confirmedReviewTask(t, &f, 4)
 	ctx := context.Background()
 	f.wt.checkpointHeads = []string{"commit1", "commit2", "commit3", "commit3"}
 	corrected := reviewReadyTurn("correction", proposedBody)
@@ -34,7 +34,7 @@ func TestOmittedBlockerPausesBeforeAnotherReviewUntilBothCasesAreVerified(t *tes
 		}}},
 	}
 	f.wt.head = "commit3"
-	opensPR(t, f, "commit3", proposedTitle, proposedBody, 3)
+	opensPR(t, f, "commit3", proposedTitle, proposedBody, 4)
 	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestOmittedBlockerPausesBeforeAnotherReviewUntilBothCasesAreVerified(t *tes
 		t.Fatal(err)
 	}
 	rec = f.store.recs[key]
-	if rec.State != task.WaitingForCI || rec.Delegation.ReviewBudget.Used != 3 || len(rec.Reviews[2].ResolvedBlockers) != 1 ||
+	if rec.State != task.WaitingForCI || rec.Delegation.ReviewBudget.Used != 4 || len(rec.Reviews[2].ResolvedBlockers) != 1 ||
 		rec.Reviews[1].BlockerCorrection == nil || rec.Reviews[1].BlockerCorrection.Head != "commit3" {
 		t.Fatalf("verified evidence did not reach publication: state=%s outcome=%+v reviews=%+v", rec.State, rec.LastOutcome, rec.Reviews)
 	}

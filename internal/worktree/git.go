@@ -346,7 +346,7 @@ func canonical(p string) string {
 	return filepath.Clean(p)
 }
 
-func (g Git) PushReviewed(ctx context.Context, dir, branch, head string) error {
+func (g Git) PushReviewed(ctx context.Context, dir, branch, head string, expectedRemote *string) error {
 	current, err := g.ReviewHead(ctx, dir, branch, head)
 	if err != nil {
 		return err
@@ -354,7 +354,19 @@ func (g Git) PushReviewed(ctx context.Context, dir, branch, head string) error {
 	if current != head {
 		return fmt.Errorf("worktree HEAD is %s, expected reviewed commit %s", current, head)
 	}
-	if _, err := git(ctx, dir, "push", "--", "origin", current+":refs/heads/"+branch); err != nil {
+	ref := "refs/heads/" + branch
+	push := []string{"push"}
+	if expectedRemote != nil {
+		if *expectedRemote != "" && *expectedRemote != head {
+			if _, err := g.ChangedPaths(ctx, dir, *expectedRemote, head); err != nil {
+				return fmt.Errorf("the reviewed push must be a fast-forward: %w", err)
+			}
+		}
+		// An ancestry check keeps the update fast-forward. The lease rejects a
+		// remote ref change between that check and the push.
+		push = append(push, "--force-with-lease="+ref+":"+*expectedRemote)
+	}
+	if _, err := git(ctx, dir, append(push, "--", "origin", current+":"+ref)...); err != nil {
 		return err
 	}
 	_, err = git(ctx, dir, "branch", "--set-upstream-to=origin/"+branch, "--", branch)
