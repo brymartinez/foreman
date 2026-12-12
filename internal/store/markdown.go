@@ -515,14 +515,14 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 		rec.Feedback = append(rec.Feedback, item)
 	}
 	for _, r := range fm.Reviews {
-		if r.Verdict == "skipped" && r.Kind == task.SelfReview {
-			return nil, fmt.Errorf("self-review round %d cannot be skipped", r.Round)
+		if r.Verdict == "skipped" && (r.Kind == task.SelfReview || r.Kind == task.FinalReview) {
+			return nil, fmt.Errorf("review round %d of kind %q cannot be skipped", r.Round, r.Kind)
 		}
 		if r.Verdict != "clean" && r.Verdict != "changes_requested" && r.Verdict != "skipped" {
 			return nil, fmt.Errorf("review round %d has unknown verdict %q", r.Round, r.Verdict)
 		}
 		// An unknown kind is refused rather than read as competing, which could pass the gate.
-		if r.Kind != task.CompetingReview && r.Kind != task.SelfReview {
+		if r.Kind != task.CompetingReview && r.Kind != task.SelfReview && r.Kind != task.FinalReview {
 			return nil, fmt.Errorf("review round %d has unknown kind %q", r.Round, r.Kind)
 		}
 		rec.Reviews = append(rec.Reviews, task.Review{BaseRef: r.BaseRef, BaseHead: r.BaseHead, FromHead: r.FromHead, Round: r.Round, Kind: r.Kind, Reviewer: r.Reviewer, PR: r.PR, Clean: r.Verdict == "clean", Skipped: r.Verdict == "skipped", Summary: r.Summary, Findings: r.Findings, At: r.At, Head: r.Head, Proposal: r.Proposal,

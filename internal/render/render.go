@@ -138,10 +138,14 @@ func reviewBadge(r *task.Record) string {
 // reviewName tells the implementer's own review from the competing one, so a clean
 // self-review never reads as the review that hands the task over.
 func reviewName(rv *task.Review) string {
-	if rv.Kind == task.SelfReview {
+	switch rv.Kind {
+	case task.SelfReview:
 		return "self-review"
+	case task.FinalReview:
+		return "final adversarial review"
+	default:
+		return "review"
 	}
-	return "review"
 }
 
 // reviewState is reviewBadge without the round and the word findings, for a pane too

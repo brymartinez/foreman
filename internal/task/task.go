@@ -889,7 +889,8 @@ const (
 	CompetingReview ReviewKind = ""
 	// SelfReview is the implementing agent's review in a fresh, read-only session. It
 	// must be clean before the competing review runs, and it never passes the gate.
-	SelfReview ReviewKind = "self"
+	SelfReview  ReviewKind = "self"
+	FinalReview ReviewKind = "final_adversarial"
 )
 
 // Limitation is a behavior a reviewer could not check, and why. A blocking one keeps
@@ -940,7 +941,7 @@ func (r *Review) Accepted() bool {
 	return r != nil && r.Clean
 }
 
-// LatestReview is the most recent review round of either kind, or nil. Its findings
+// LatestReview is the most recent review round, or nil. Its findings
 // are the ones the implementer fixes next.
 func (r *Record) LatestReview() *Review {
 	if len(r.Reviews) == 0 {
@@ -949,9 +950,10 @@ func (r *Record) LatestReview() *Review {
 	return &r.Reviews[len(r.Reviews)-1]
 }
 
-// LatestCompeting is the most recent competing review, or nil. Only it can pass the
-// gate or open a PR.
+// LatestCompeting is the most recent standard competing review, or nil.
 func (r *Record) LatestCompeting() *Review { return r.latest(CompetingReview) }
+
+func (r *Record) LatestFinal() *Review { return r.latest(FinalReview) }
 
 // LatestSelf is the most recent self-review, or nil.
 func (r *Record) LatestSelf() *Review { return r.latest(SelfReview) }
@@ -1139,7 +1141,7 @@ func (r *Record) competingCovers(review *Review) bool {
 }
 
 func (r *Record) ScopeCovered(review *Review) bool {
-	if review == nil || (review.Kind == CompetingReview && review.Decisions != DecisionsDigest(r.Decisions)) {
+	if review == nil || (review.Kind != SelfReview && review.Decisions != DecisionsDigest(r.Decisions)) {
 		return false
 	}
 	if r.Delegation == nil || r.Delegation.ScopeDigest == "" {
@@ -1160,12 +1162,13 @@ func (r *Record) LocalReview() bool {
 	return r.Delegation.BeforePR() && r.Delegation.LocalHead != ""
 }
 
-// OpenPending reports a local commit with an accepted competing review and no PR yet, so
-// the next step pushes that commit and opens the PR with the reviewed description.
-// Answers the implementer has not received go to it with that step.
+// OpenPending reports a local candidate with the approvals it needs before publication.
 func (r *Record) OpenPending() bool {
 	if !r.LocalReview() {
 		return false
+	}
+	if r.ConfirmedPlan != nil {
+		return r.FinalApproval() != nil
 	}
 	latest := r.LatestCompeting()
 	return r.competingCovers(latest) && latest.Accepted()
@@ -1179,9 +1182,12 @@ func (r *Record) FinalCheckPending() bool {
 	if d == nil || !d.FullSuiteGate {
 		return false
 	}
-	latest := r.LatestCompeting()
 	head, _ := r.CurrentChange()
-	return latest != nil && latest.Accepted() && r.competingCovers(latest) && !r.FullResult.AllowsHandoff(head)
+	if r.ConfirmedPlan != nil && r.LocalReview() {
+		return r.StandardApproval() != nil && !r.FullResult.AllowsHandoff(head)
+	}
+	latest := r.LatestCompeting()
+	return latest.Accepted() && r.competingCovers(latest) && !r.FullResult.AllowsHandoff(head)
 }
 
 // coversLocal checks the stored local commit. PR text is checked when published.
@@ -1220,7 +1226,7 @@ func (r *Record) NextStage() State {
 		return Implementing
 	case r.OpenPending():
 		return OpeningPR
-	case r.ReviewPending():
+	case r.ReviewPending() || r.FinalReviewPending():
 		return r.ReviewStage()
 	case !r.PlanPosted() && d.PR == 0:
 		return Planning

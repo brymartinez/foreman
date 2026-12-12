@@ -36,11 +36,16 @@ func (r *Review) AllFindingsRejected() bool {
 	return true
 }
 
+const (
+	ReviewBudgetQuestion   = "Continue one more review round or create a handoff for another agent?"
+	ReplaceSessionQuestion = "How should Foreman recover the pending agent session?"
+)
+
 // DecisionsDigest binds adversarial coverage to the answers and their meaning.
 func DecisionsDigest(decisions []Decision) string {
 	var s strings.Builder
 	for _, d := range decisions {
-		if d.Answer == "" || d.BaselineValidation {
+		if d.Answer == "" || d.BaselineValidation || d.Question.Issue == ReviewBudgetQuestion || d.Question.Issue == ReplaceSessionQuestion {
 			continue
 		}
 		fmt.Fprintf(&s, "%q %q %q\n", d.Question.Issue, d.Question.Context, d.Answer)

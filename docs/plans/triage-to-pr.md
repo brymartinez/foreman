@@ -51,12 +51,12 @@ check that the report covers every criterion in the plan.
 The existing review loop checks the full diff first, then usually checks
 the fix diff and open blockers. Use that loop for standard review.
 
-- [ ] After standard review clears, start a fresh read-only adversarial
+- [x] After standard review clears, start a fresh read-only adversarial
   review of the full diff for the final candidate. Focus on significant bugs,
   including regressions, edge cases, and failure paths. Route blockers to the
   implementer and require review of the corrected candidate before opening
   the PR.
-- [ ] Check that standard approval alone cannot open a PR. Check that final
+- [x] Check that standard approval alone cannot open a PR. Check that final
   blockers trigger corrections, that a moved head or base invalidates final
   approval, and that publication uses the approved commit.
 

@@ -57,10 +57,11 @@ Dashboard triage or saved plan
 Runner
   ├─ prepare and save ordered steps and verifiable criteria from confirmed triage
   ├─ implement the plan, run relevant checks, and record evidence for each criterion
-  ├─ review the pinned candidate in a fresh read-only session
-  │    P0–P2 with rounds available → correct, then review
-  │    P0–P2 at the limit → NEEDS_DECISION → extend one round or write handoff
-  │    zero P0–P2 → verify head and base, then let the implementer open the PR
+  ├─ run standard review of the pinned candidate
+  ├─ after standard approval, run a fresh adversarial review of the full diff
+  │    P0–P2 in either review → correct, then review the candidate again
+  │    review still needed at the limit → NEEDS_DECISION → extend or hand off
+  ├─ verify final approval against the current head and base, then open the PR
   └─ preserve the current action on provider quota or interrupted review
 
 Refresh
@@ -677,14 +678,12 @@ the same commit. The commit message records why it changed.
   including when Git's top-level files already exist. All Codex turns explicitly
   set `approval_policy="never"`. Reviews stay read-only, with Git diff and file
   reads available without human approval.
-- **Foreman publishes the reviewed local commit.** If the implementer confirms that
-  the change needs no screenshots and has received every answer, Foreman verifies
-  the worktree is clean, pushes the reviewed SHA without force, and opens the PR with
-  the reviewed title and body. A retry adopts a matching open PR. The implementer
-  handles publication if screenshots are required or their status is unknown, or if
-  it has an unread answer. When review starts after opening the PR, the implementer
-  also publishes. Foreman verifies the repo, branch, base, state, and head of the PR.
-  A PR the developer retargets keeps its new base.
+- **Foreman publishes the reviewed local commit.** For confirmed-triage tasks,
+  the implementer pushes the exact approved SHA and opens the PR with the
+  reviewed title and body. A retry adopts a matching open PR. For older workflows
+  with no screenshots or unread answers, Foreman can publish directly. Foreman
+  verifies the repository, branch, base, state, and head of the PR. A PR the
+  developer retargets keeps its new base.
 - **Retain the active implementation session.** The implementer continues through
   tested commits in the same call. It reports a checkpoint when it needs to end
   the call and hand off unfinished implementation. Foreman verifies the commit
@@ -791,15 +790,20 @@ the same commit. The commit message records why it changed.
 
 ### Review
 
-- **One reviewer checks each candidate.** The first review uses the pinned
-  base-to-head diff. A follow-up on the same base uses the diff from the last
-  reviewed commit when Foreman verifies its ancestry. The reviewer reports
-  new regressions in that diff and rechecks open blockers on the candidate,
-  even when the diff is empty. A changed base or unverified ancestry requires
-  a full diff. Each review starts in a fresh read-only session with the
-  acceptance criteria and later approved decisions. Foreman stores the
-  revisions, verdict, and priority-ordered findings. The implementation
-  transcript and PR prose stay out of the reviewer brief.
+- **Standard review checks the candidate against the plan.** The first review
+  uses the pinned base-to-head diff. A follow-up on the same base uses the diff
+  from the last reviewed commit when Foreman verifies its ancestry. The reviewer
+  checks new regressions in that diff and rechecks open blockers on the candidate,
+  even when the diff is empty. A changed base or unverified ancestry requires a
+  full diff. The read-only session receives acceptance criteria and approved
+  product decisions.
+- **Final adversarial review checks the full pinned diff.** A clean standard
+  review of the candidate is required before this pass. A fresh read-only session
+  looks for significant bugs in the full diff and may read surrounding code.
+  An open blocker from a prior final pass goes back to the final reviewer for
+  verification. Foreman keeps the implementation transcript, PR prose, and
+  standard-review feedback out of the brief. It stores each review's kind,
+  revisions, verdict, and priority-ordered findings.
 - **Priority sets the publication gate.** P0 through P2 receive stable IDs and
   remain open until a reviewer explicitly resolves them with evidence on the
   pinned candidate. Omitting a blocker keeps it open. A correction for a
@@ -808,20 +812,25 @@ the same commit. The commit message records why it changed.
   is missing. The reviewer independently checks the evidence and the new
   candidate. P3 and P4 can accompany a clean gate and are disclosed in the PR.
 - **The run owns its review budget.** Foreman saves `max_review_rounds` on
-  delegation and increments the count with each accepted review report.
-  Invalid or interrupted reviews spend no round. A blocked run at the limit
-  enters `NEEDS_DECISION`. Each explicit continuation grants one more round.
-  Choosing handoff writes a private Markdown file and stops agent work.
-- **Publication targets the reviewed revision.** Foreman verifies the
-  current head and remote base before opening. If either moves, a fresh
-  review is required within the existing budget. A saved publish action and
-  branch lookup make an interrupted PR open retryable without cloning the PR.
+  delegation and increments the count with each accepted standard or final
+  review report. Invalid or interrupted reviews spend no round. When a pass
+  remains at the limit, the task enters `NEEDS_DECISION`. Each continuation
+  grants one more pass. Choosing handoff writes a private Markdown file and
+  stops agent work.
+- **Publication targets the finally approved revision.** For a confirmed-triage
+  task, both standard and final approval must cover the current candidate and
+  base. A saved standard approval can start a pending final pass after restart.
+  Foreman checks the live head and remote base before publication and checks
+  both again when verifying the PR. A moved head needs new validation. A moved
+  head or base needs fresh reviews within the existing budget. A saved publish
+  action and branch lookup make an interrupted PR open retryable.
 - **Conflicts are checked before review.** Foreman uses `git merge-tree` and
   lets the implementer resolve a conflicting base. A review starts once the
   candidate can merge. A merge turn does not spend a review.
-- **Unfinished older runs are handed off at upgrade.** Foreman keeps their
-  worktrees, saved documents and PR associations. An existing live runner is
-  left alone until it stops.
+- **Runs without a confirmed plan are handed off at upgrade.** Foreman keeps
+  their worktrees, saved documents and PR associations. It lets live runners
+  finish. Runs with a saved confirmed plan retain it and need final approval
+  before publishing an unopened PR.
 
 ### CI and handover
 

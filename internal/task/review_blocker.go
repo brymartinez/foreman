@@ -51,7 +51,7 @@ func (r *Record) RecurringBlockers(review *Review) []Finding {
 		if prior.Round >= review.Round || len(open) == 0 {
 			break
 		}
-		if prior.Kind != CompetingReview {
+		if prior.Kind != review.Kind {
 			continue
 		}
 		for _, finding := range prior.OpenBlockers() {

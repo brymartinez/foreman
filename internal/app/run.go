@@ -182,7 +182,7 @@ func firstStep(rec *task.Record, waiting int) step {
 			return stepReview
 		case task.FinalCheckAction:
 			return stepFinalCheck
-		case task.SelfReviewAction, task.AdversarialAction:
+		case task.SelfReviewAction, task.AdversarialAction, task.FinalReviewAction:
 			if rec.Delegation.PR != 0 {
 				return stepPickUpReview
 			}
@@ -208,6 +208,8 @@ func firstStep(rec *task.Record, waiting int) step {
 		return stepPickUpReview
 	case rec.FinalCheckPending():
 		return stepFinalCheck
+	case rec.FinalReviewPending():
+		return stepReview
 	}
 	return stepImplement
 }
@@ -412,7 +414,7 @@ func (r *taskRun) implement() (step, error) {
 			if r.findings != nil && stage == task.Implementing {
 				head, _ := cur.CurrentChange()
 				kind := cur.Delegation.InitialReviewAction()
-				if r.findings.Kind == task.CompetingReview || cur.SelfReviewPassed() {
+				if r.findings.Kind != task.SelfReview || cur.SelfReviewPassed() {
 					kind = task.AdversarialAction
 				}
 				cur.Delegation.Action = &task.Action{
@@ -789,7 +791,7 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 		}
 	} else if !planning && findings != nil && merge == nil && !d.ConflictPending {
 		action.Kind, action.ReviewRound = task.FixSelfAction, findings.Round
-		if findings.Kind == task.CompetingReview {
+		if findings.Kind != task.SelfReview {
 			action.Kind = task.FixAdverseAction
 		}
 		in.Purpose = "correction"
@@ -829,7 +831,7 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 	if atSelfReviewLimit {
 		resume += agent.SelfReviewLimitInstruction
 	}
-	if resume != "" && rec.ConfirmedPlan != nil && findings != nil && findings.Kind == task.CompetingReview {
+	if resume != "" && rec.ConfirmedPlan != nil && findings != nil && findings.Kind != task.SelfReview {
 		resume += agent.BlockerEvidenceInstructions(rec.RecurringBlockers(findings))
 	}
 	if resume != "" && !planning {
@@ -884,7 +886,7 @@ func (a App) implement(ctx context.Context, rec *task.Record, req turnRequest, l
 	brief.Merge = merge
 	brief.LocalReview = d.BeforePR()
 	brief.ConfirmedPlan = rec.ConfirmedPlan != nil
-	if brief.ConfirmedPlan && brief.Correction && review.Kind == task.CompetingReview {
+	if brief.ConfirmedPlan && brief.Correction && review.Kind != task.SelfReview {
 		brief.OpenFindings = review.OpenBlockers()
 		brief.RecurringBlockers = rec.RecurringBlockers(review)
 	}
@@ -1386,7 +1388,7 @@ func applyTurnResult(rec *task.Record, res turnResult, now time.Time) {
 	if res.err != nil || res.turn.Outcome.Status != agent.ReviewReady {
 		return
 	}
-	if latest := rec.LatestCompeting(); res.blockerCorrection != nil && latest != nil {
+	if latest := rec.LatestReview(); res.blockerCorrection != nil && latest != nil {
 		latest.BlockerCorrection = res.blockerCorrection
 	}
 	o, d := res.turn.Outcome, rec.Delegation
@@ -1440,8 +1442,11 @@ func short(sha string) string {
 
 func applyReview(rec *task.Record, kind task.ReviewKind, reviewer task.Agent, r agent.ReviewOutcome, reviewErr error, now time.Time) {
 	name := "review"
-	if kind == task.SelfReview {
+	switch kind {
+	case task.SelfReview:
 		name = "self-review"
+	case task.FinalReview:
+		name = "final adversarial review"
 	}
 	if reviewErr != nil {
 		failTask(rec, turnFailureReason(reviewErr), fmt.Sprintf("%s %s failed: %v", reviewer, name, reviewErr), now)
@@ -1470,8 +1475,11 @@ func applyReview(rec *task.Record, kind task.ReviewKind, reviewer task.Agent, r 
 	rec.Reviews = append(rec.Reviews, review)
 	if r.Clean {
 		status := "review_clean"
-		if kind == task.SelfReview {
+		switch kind {
+		case task.SelfReview:
 			status = "self_review_clean"
+		case task.FinalReview:
+			status = "final_review_clean"
 		}
 		rec.LastOutcome = &task.Outcome{Status: status, Summary: r.Summary, At: now}
 		switch {

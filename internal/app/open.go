@@ -149,10 +149,14 @@ func (a App) openTurn(ctx context.Context, rec *task.Record, adapter AgentAdapte
 		brief.Unverified = f.Unverified
 	}
 	if rec.ConfirmedPlan != nil {
-		brief.BaseHead = rec.LatestCompeting().BaseHead
+		approval := rec.FinalApproval()
+		if approval == nil {
+			return agent.Turn{}, errors.New("publication needs final adversarial approval")
+		}
+		brief.BaseHead = approval.BaseHead
 	}
 	in.Prompt = agent.OpenPRPrompt(brief)
-	return a.callRole(ctx, rec, adapter, in, task.Action{Kind: task.PublishAction, Head: d.LocalHead})
+	return a.callRole(ctx, rec, adapter, in, task.Action{Kind: task.PublishAction, Head: d.LocalHead, BaseHead: brief.BaseHead, BaseRef: d.BaseRef})
 }
 
 // openedPR is the check of the open turn's pr_opened claim.
@@ -176,6 +180,17 @@ func (a App) checkOpenedPR(ctx context.Context, rec *task.Record, o agent.Outcom
 	}
 	d := rec.Delegation
 	if rec.ConfirmedPlan != nil {
+		approval := rec.FinalApproval()
+		if approval == nil {
+			return nil, errors.New("publication needs final adversarial approval")
+		}
+		base, err := a.baselineBase(ctx, rec)
+		if err != nil {
+			return nil, fmt.Errorf("verify the approved base after publication: %w", err)
+		}
+		if base != approval.BaseHead {
+			return nil, errors.New("the approved base moved during publication")
+		}
 		head, err := a.Worktrees.Head(ctx, d.Worktree)
 		if err != nil {
 			return nil, fmt.Errorf("read the reviewed worktree after publication: %w", err)
@@ -232,8 +247,10 @@ func adoptOpenedPR(rec *task.Record, pr *PullRequest, now time.Time) {
 // head, so the task goes on to CI without a second review, and clears the local proposal.
 func coverOpenedPR(rec *task.Record) {
 	d := rec.Delegation
-	if latest := rec.LatestCompeting(); latest != nil && latest.Accepted() && latest.PR == 0 && latest.Head == d.PRHead {
-		latest.PR = d.PR
+	for _, latest := range []*task.Review{rec.LatestCompeting(), rec.LatestFinal()} {
+		if latest.Accepted() && latest.PR == 0 && latest.Head == d.PRHead {
+			latest.PR = d.PR
+		}
 	}
 	d.LocalHead, d.ProposedTitle, d.ProposedBody = "", "", ""
 	d.ScreenshotsRequested = nil

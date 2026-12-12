@@ -18,6 +18,7 @@ const (
 	FixAdverseAction  ActionKind = "fix_adversarial_review"
 	SelfReviewAction  ActionKind = "self_review"
 	AdversarialAction ActionKind = "adversarial_review"
+	FinalReviewAction ActionKind = "final_adversarial_review"
 	PublishAction     ActionKind = "publish"
 	FinalCheckAction  ActionKind = "final_check"
 	MergeAction       ActionKind = "merge"
@@ -47,7 +48,7 @@ func (a Action) Role() Role {
 		return PlannerRole
 	case SelfReviewAction:
 		return SelfReviewRole
-	case AdversarialAction:
+	case AdversarialAction, FinalReviewAction:
 		return AdversarialRole
 	default:
 		return ImplementerRole
@@ -70,7 +71,7 @@ func (a Action) State() State {
 		return Planning
 	case SelfReviewAction:
 		return SelfReviewing
-	case AdversarialAction:
+	case AdversarialAction, FinalReviewAction:
 		return AdversarialReviewing
 	case PublishAction:
 		return OpeningPR

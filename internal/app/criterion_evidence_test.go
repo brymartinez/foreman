@@ -17,7 +17,9 @@ import (
 func startPreparedTask(t *testing.T, f *fixture) task.Key {
 	t.Helper()
 	ctx := context.Background()
-	f.app.MaxReviewRounds = 3
+	if f.app.MaxReviewRounds == 0 {
+		f.app.MaxReviewRounds = 3
+	}
 	f.app.ReplyToPRFeedback = false
 	f.app.Models = legacyModelPolicy(task.Claude, nil)
 	delete(f.gh.prs, 912)

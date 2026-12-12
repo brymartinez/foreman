@@ -620,7 +620,7 @@ func OpenPRPrompt(b OpenPRBrief) string {
 	}
 	push := "git push -u origin " + b.Branch
 	if b.BaseHead != "" {
-		fmt.Fprintf(&s, "Check that `git ls-remote --exit-code origin refs/heads/%s` reports %s. If the remote base has moved, stop and report failed.\n\n", b.BaseBranch, b.BaseHead)
+		fmt.Fprintf(&s, "Check that `git ls-remote --exit-code origin refs/heads/%s` reports %s. Repeat the same base check immediately before creating the pull request. If the remote base has moved, stop and report failed.\n\n", b.BaseBranch, b.BaseHead)
 		push = "git push -- origin " + b.Head + ":refs/heads/" + b.Branch
 	}
 	fmt.Fprintf(&s, `Push exactly the reviewed commit, with exactly the reviewed title and description. Do not change the reviewed code or description, and do not commit, rebase, or amend.

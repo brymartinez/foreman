@@ -53,7 +53,7 @@ func reconcileBlockers(out *agent.ReviewOutcome, previous *task.Review, round in
 
 func checkBlockerEvidence(rec *task.Record, review *task.Review, res turnResult) turnResult {
 	if rec.ConfirmedPlan == nil || res.err != nil || res.turn.Outcome.Status != agent.ReviewReady ||
-		review == nil || review.Kind != task.CompetingReview {
+		review == nil || review.Kind == task.SelfReview {
 		return res
 	}
 	required := rec.RecurringBlockers(review)

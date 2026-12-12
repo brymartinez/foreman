@@ -213,8 +213,8 @@ func WorkOf(rec *task.Record) *Work {
 		if r.Clean {
 			verdict = "clean"
 		}
-		if r.Kind == task.SelfReview {
-			kind = "self"
+		if r.Kind != task.CompetingReview {
+			kind = string(r.Kind)
 		}
 		w.Reviews = append(w.Reviews, Review{Kind: kind, Round: r.Round, Reviewer: string(r.Reviewer), Verdict: verdict, Summary: r.Summary, Findings: r.Findings, Head: r.Head, At: r.At.UTC()})
 	}
@@ -353,8 +353,13 @@ func (w Work) validate() error {
 		}
 	}
 	for i, r := range w.Reviews {
-		if r.Kind != "self" && r.Kind != "adversarial" || r.Verdict != "clean" && r.Verdict != "changes_requested" {
-			return fmt.Errorf("review %d has an unknown kind or verdict", i+1)
+		switch r.Kind {
+		case "adversarial", string(task.SelfReview), string(task.FinalReview):
+		default:
+			return fmt.Errorf("review %d has an unknown kind %q", i+1, r.Kind)
+		}
+		if r.Verdict != "clean" && r.Verdict != "changes_requested" {
+			return fmt.Errorf("review %d has an unknown verdict %q", i+1, r.Verdict)
 		}
 		if r.Reviewer != "" {
 			if _, err := task.ParseAgent(r.Reviewer); err != nil {
@@ -393,9 +398,9 @@ func RecordFor(i Issue, at time.Time) *task.Record {
 	}
 	for _, r := range w.Reviews {
 		agent, _ := task.ParseAgent(r.Reviewer)
-		kind := task.CompetingReview
-		if r.Kind == "self" {
-			kind = task.SelfReview
+		kind := task.ReviewKind(r.Kind)
+		if r.Kind == "adversarial" {
+			kind = task.CompetingReview
 		}
 		rec.Reviews = append(rec.Reviews, task.Review{Kind: kind, Round: r.Round, Reviewer: agent, Clean: r.Verdict == "clean", Summary: r.Summary, Findings: r.Findings, Head: r.Head, At: r.At})
 	}

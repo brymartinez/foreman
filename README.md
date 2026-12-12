@@ -4,12 +4,12 @@ A local CLI that hands GitHub issues, and local issues saved in Foreman, to Clau
 PR back to you once it is ready for your review.
 
 ```
-Select issue → confirm triage → prepare plan → implement locally → review
-                                              ↑             │
-                                              └── fix P0–P2 ┘
-                                             no blockers → open PR
-                                         review limit → extend or hand off
-                         merged PR → append lesson on the next refresh
+Confirm triage → prepare plan → implement locally → standard review
+                                       ↑              │
+                                       └── fix P0–P2 ─┘
+Clean standard review → final full-diff review → open PR for the approved commit
+Final review blockers → fix locally and review the new commit
+Review limit → extend or hand off
 ```
 
 You review and merge. Foreman never merges, and it doesn't run as a background service.
@@ -289,20 +289,22 @@ confirmed triage decisions before delegation.
    If a required check fails, the implementer compares it with the unchanged base.
    A reproduced baseline failure is disclosed in the PR. A new failure or an
    inconclusive comparison prevents publication.
-4. A fresh read-only reviewer checks the full pinned diff on the first round.
-   On the same base, follow-ups check what changed since the previous reviewed
-   commit and recheck open blockers. If the base changes or Foreman cannot
-   verify the previous commit's ancestry, the reviewer uses the full diff.
-   The reviewer gets the acceptance criteria and later approved decisions.
-   Foreman records P0 through P4 findings in order. P0 through P2 go
-   back to the implementer for correction and stay open under stable IDs until
-   the reviewer records evidence that they are fixed or invalid. Recurring
-   blockers need verification of both the original and latest case before
-   another review. P3 and P4 remain advisory.
-5. The task gets three automatic reviews by default. When blockers remain at
-   the limit, `NEEDS_DECISION` offers one more round or a private Markdown
-   handoff for another agent. Each extension grants exactly one review.
-6. With no blockers, the implementer opens a PR for the reviewed commit.
+4. Standard review starts with the full diff. Follow-ups on the same base check
+   the changes since the last reviewed commit and recheck open blockers.
+   Foreman uses the full diff again when the base moves or Git cannot verify
+   the previous commit's ancestry. The reviewer gets the acceptance criteria
+   and later approved decisions.
+5. After standard approval, a fresh read-only session checks the full diff for
+   significant bugs, including regressions, edge cases, and failure paths.
+   In both stages, P0 through P2 go back to the implementer. They stay open under
+   stable IDs until the reviewer verifies the fix or finds the report invalid.
+   A recurring blocker needs evidence for the original and latest cases.
+   P3 and P4 are advisory.
+6. The task gets three automatic review passes by default, including the final
+   pass. If a required pass remains at the limit, `NEEDS_DECISION` offers one more
+   pass or a private Markdown handoff.
+7. The implementer opens a PR only after final approval of the current commit
+   and base. A changed commit or base goes through review again.
    Foreman verifies the PR and shows CI status. Changes on an open PR are the
    maintainer's to review. After a manual handoff, the task remains visible
    with the handoff path under `HANDED_OFF`.
@@ -318,8 +320,9 @@ on a GitHub issue labeled `triaged`. It asks about open decisions that affect
 the work. It shows an issue brief with the problem, agreed scope, constraints,
 and decisions, plus a short implementation plan with acceptance criteria.
 Confirm the brief and outline together to save them and start the planner.
-The runner starts implementation once Foreman accepts the prepared plan. Exit the session to return to the dashboard. Use `s` on the task to see
-the saved plan and its brief, when present.
+The runner starts implementation once Foreman accepts the prepared plan.
+Exit the session to return to the dashboard. Use `s` on the task to see the
+saved plan and its brief, when present.
 
 A changed issue description before implementation requires a new confirmation.
 Saved plans from earlier versions can still start as approved.
