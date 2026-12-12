@@ -1,14 +1,14 @@
 # Go Foreman workflow
 
-The target flow starts with a confirmed issue brief and ends with a pull
-request for the commit that passed final review. Build the stages below in
-order. Each stage depends on the one before it.
+This plan records the stages of the Go workflow change. For current
+behavior, see the [README](../../README.md#triage-and-planning) and
+[architecture guide](../control-layer/architecture.md#execution-model).
 
 ## 1. Save a confirmed issue brief
 
-Today the dashboard interview saves decisions alongside the plan. The
-implementer receives the plan and acceptance criteria. Add a complete issue
-brief that a later planner can read without the interview transcript.
+Before this stage, the dashboard interview saved decisions alongside the
+plan. The issue brief gives a planner the confirmed scope without the
+interview transcript.
 
 - [x] Ask the triage agent to restate the problem, agreed scope, constraints,
   and decisions, including any decision that replaces an earlier requirement.
@@ -23,8 +23,8 @@ brief that a later planner can read without the interview transcript.
 
 ## 2. Run a separate planning agent
 
-The triage agent currently writes the plan. Give planning its own turn and
-use the issue brief as its agreed scope.
+Before this stage, the triage agent wrote the plan. The separate planner
+uses the issue brief as its agreed scope.
 
 - [x] Save triage before planning. Start a planning agent with the confirmed
   brief and repository context. Save its ordered implementation steps and
@@ -35,8 +35,7 @@ use the issue brief as its agreed scope.
 
 ## 3. Require evidence for each acceptance criterion
 
-Foreman checks the validation that the implementer reports. It needs to
-check that the report covers every criterion in the plan.
+The implementation report must cover every criterion in the plan.
 
 - [x] Send the accepted plan to the implementer. Record the result and
   evidence for each criterion against the candidate commit. Send missing
@@ -48,8 +47,8 @@ check that the report covers every criterion in the plan.
 
 ## 4. Require final adversarial review before opening the PR
 
-The existing review loop checks the full diff first, then usually checks
-the fix diff and open blockers. Use that loop for standard review.
+Standard review checks the full diff first, then usually checks the fix
+diff and open blockers. The final reviewer checks the full diff again.
 
 - [x] After standard review clears, start a fresh read-only adversarial
   review of the full diff for the final candidate. Focus on significant bugs,

@@ -21,8 +21,19 @@ an issue you started.
 - Go 1.27 or newer, to build.
 - [`gh`](https://cli.github.com), authenticated (`gh auth status`).
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`) and/or
-  [Codex](https://github.com/openai/codex) (`codex`), both logged in. Each agent reviews
-  the other's work, so install both for the review loop.
+  [Codex](https://github.com/openai/codex) (`codex`). Install and sign in to
+  each provider selected by your model settings. The defaults use both.
+
+## Contributing
+
+Use the main change's [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/)
+type as the branch prefix. For example, use `feat/triage-planning`,
+`fix/825-provider-retries`, or `ci/release-checks`. Name the branch before
+its first push. Follow the [repository rules](AGENTS.md) for branch names,
+commit messages, and PR titles.
+
+The [architecture guide](docs/control-layer/architecture.md) describes the
+current Go workflow. [Plans](docs/plans) record the work as it was proposed.
 
 ## Install
 
@@ -292,8 +303,8 @@ confirmed triage decisions before delegation.
 4. Standard review starts with the full diff. Follow-ups on the same base check
    the changes since the last reviewed commit and recheck open blockers.
    Foreman uses the full diff again when the base moves or Git cannot verify
-   the previous commit's ancestry. The reviewer gets the acceptance criteria
-   and later approved decisions.
+   the previous commit's ancestry. Both reviewers get the confirmed scope,
+   acceptance criteria, and later approved decisions.
 5. After standard approval, a fresh read-only session checks the full diff for
    significant bugs, including regressions, edge cases, and failure paths.
    In both stages, P0 through P2 go back to the implementer. They stay open under
@@ -320,7 +331,7 @@ the repository first. A task you triage again keeps its existing branch.
 The agent reads the issue and any existing GitHub triage decisions and corrections
 on a GitHub issue labeled `triaged`. It asks about open decisions that affect
 the work. It shows an issue brief with the problem, agreed scope, constraints,
-and decisions, plus a short implementation plan with acceptance criteria.
+and decisions, plus a short outline with acceptance criteria.
 Confirm the brief and outline together to save them and start the planner.
 The runner starts implementation once the plan covers every confirmed requirement.
 Both code reviews use the confirmed scope and any later approved decisions.
@@ -417,8 +428,9 @@ PR's CI and merge status. It does not start agent work for the reopened PR.
 
 | State | Meaning | Your move |
 |---|---|---|
+| `PLANNING` | The planner turns confirmed triage into steps and verifiable criteria | Wait, or `c` on the task to stop it |
 | `IMPLEMENTING` | The implementer changes the branch: code, review fixes, answers, or a merge | Wait, or `c` on the task to stop it |
-| `ADVERSARIAL_REVIEW` | The reviewer checks the pinned candidate | Wait, or `c` on the task to stop it |
+| `ADVERSARIAL_REVIEW` | Standard review or final adversarial review checks the pinned candidate | Wait, or `c` on the task to stop it |
 | `OPENING_PR` | Foreman publishes the reviewed commit and verifies its PR | Wait, or `c` on the task to stop it |
 | `WAITING_FOR_CI` | The PR is open and CI is pending | Wait |
 | `NEEDS_DECISION` | The agent needs input or the review limit was reached | Enter on the task to answer |
@@ -478,8 +490,8 @@ has been installed. A key foreman does not know, such as a misspelling, stops it
 with an error that names the key and its line.
 
 The shipped `defaults/config.yaml` is installed by `make setup` only when you have
-no config. Its `models` block fixes the provider and model for triage
-(`planning`), implementation, and review (`adversarial_review`). Each task
+no config. Its `models` block fixes the provider and model for triage and
+planning (`planning`), implementation, and both reviews (`adversarial_review`). Each task
 saves its policy, so config edits affect new tasks only.
 
 Set `run_full_suite: true` to require the repository's full validation suite,
@@ -633,9 +645,9 @@ do. Save Linear work you still want as local issues.
 one way; edits to the copies are not read back.
 
 Task models are selected by stage. PR creation, fixes, merges, and final checks use
-the implementation target. Self-review uses that same target. Adversarial review uses
-its own target. `agent` selects the CLI provider for each target; model strings pass
-through to that CLI. Run `foreman -c` to edit the values. For example:
+the implementation target. Standard and final adversarial review use the review
+target. The `agent` field selects the CLI provider. Model strings pass through to
+that CLI. Run `foreman -c` to edit the values. For example:
 
 ```yaml
 models:
@@ -670,7 +682,7 @@ automatic starts until both sources refresh successfully.
 ## Model policy
 
 The configured targets choose the providers and models. Foreman uses
-`models.planning` for triage, `models.implementation` for implementation and
-corrections, and `models.adversarial_review` for review. Each defaults to
-`reasoning_effort: medium`. The resolved implementation and review targets
+`models.planning` for triage and planning, `models.implementation` for
+implementation and corrections, and `models.adversarial_review` for both
+reviews. Each defaults to `reasoning_effort: medium`. The resolved targets
 stay with the task across retries and config edits.

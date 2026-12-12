@@ -574,10 +574,12 @@ the same commit. The commit message records why it changed.
   enters NEEDS_DECISION, FAILED, READY_FOR_HUMAN, or REVIEWED, and closes the local
   issue when a local task reaches DONE. Call sites never notify
   on their own. A test fails on any other `Store.Update` or `Store.Save` in `app`.
-- **The state is the stage.** New tasks use IMPLEMENTING, ADVERSARIAL_REVIEW,
-  OPENING_PR, and WAITING_FOR_CI while working. The runner writes each stage
-  before its turn. The next step is derived from the durable action and evidence.
-  Historical task records keep their planner and self-review states readable.
+- **The state is the stage.** New tasks use PLANNING, IMPLEMENTING,
+  ADVERSARIAL_REVIEW, OPENING_PR, and WAITING_FOR_CI while working. Both
+  review passes use ADVERSARIAL_REVIEW. The review action identifies the
+  pass. The runner writes each stage before its turn and derives the next
+  step from the durable action and evidence. Historical self-review states
+  remain readable.
 - **Attempts record where the time went.** An attempt is one run of work that produces
   one PR. `App.Start` opens one unless it keeps the PR or the current attempt has no PR
   yet, and stores the task log's size
@@ -654,9 +656,9 @@ the same commit. The commit message records why it changed.
 
 ### Agents
 
-- **Task roles use configured model targets.** `config.yaml` selects a provider and
-  model for interactive triage, implementation, and review. The task stores the
-  resolved implementation and review targets so retries and config
+- **Task roles use configured model targets.** `config.yaml` selects a provider
+  and model for interactive triage and planning, implementation, and both
+  review passes. The task stores the resolved targets so retries and config
   edits cannot switch a retained role's provider or model.
 - **Headless turns with a structured outcome.** Each turn ends in a final message that
   matches `internal/agent/outcome.schema.json`: `planned`, `checkpoint`, `pr_opened`,
@@ -734,8 +736,8 @@ the same commit. The commit message records why it changed.
   after GitHub confirms the merge.
 - **Stage model policy is explicit:** `models.planning`, `models.implementation`,
   and `models.adversarial_review` each store an agent, model, and reasoning effort. All three
-  default to medium for Claude and Codex. Fixes, merges,
-  final checks, and PR creation use that same target. Each task snapshots the resolved
+  default to medium for Claude and Codex. Fixes, merges, final checks, and
+  PR creation use the implementation target. Each task snapshots the resolved
   policy before its first call, and each task turn logs an `agent:model:step` line.
   Learning uses the task's saved planning target. Foreman looks up `claude` and
   `codex` on `PATH`.
