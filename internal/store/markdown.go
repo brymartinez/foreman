@@ -229,6 +229,7 @@ type frontmatter struct {
 	Calls                     []task.ModelCall       `yaml:"calls,omitempty"`
 	Usage                     usageFM                `yaml:"usage,omitempty"`
 	Validation                []task.Check           `yaml:"validation,omitempty"`
+	CriterionReport           *task.CriterionReport  `yaml:"criterion_report,omitempty"`
 	FullResult                *task.FullResult       `yaml:"full_result,omitempty"`
 	Reviews                   []reviewFM             `yaml:"reviews,omitempty"`
 	Plan                      []task.PlanComment     `yaml:"plan,omitempty"`
@@ -499,6 +500,7 @@ func (fm frontmatter) toRecord(body string) (*task.Record, error) {
 		rec.LastGitHubSync = *fm.LastGitHubSync
 	}
 	rec.Validation, rec.FullResult = fm.Validation, fm.FullResult
+	rec.CriterionReport = fm.CriterionReport
 	rec.Plan = fm.Plan
 	for _, f := range fm.Feedback {
 		switch f.Kind {
@@ -640,6 +642,7 @@ func fromRecord(rec *task.Record) frontmatter {
 		fm.LastGitHubSync = &t
 	}
 	fm.Validation, fm.FullResult = rec.Validation, rec.FullResult
+	fm.CriterionReport = rec.CriterionReport
 	fm.Plan = rec.Plan
 	fm.Attempts = rec.Attempts
 	fm.Imported = rec.Imported

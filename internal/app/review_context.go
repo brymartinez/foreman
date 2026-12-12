@@ -66,6 +66,9 @@ func (a App) codeReview(ctx context.Context, rec *task.Record, kind task.ReviewK
 	brief := agent.ReviewBrief{BaseHead: base, FromHead: action.FromHead, Head: head, Passes: a.reviewRounds(), FullSuiteRevision: fullRevision}
 	if p := rec.ConfirmedPlan; p != nil {
 		brief.Acceptance = p.Acceptance
+		if p.Prepared != nil {
+			brief.Acceptance = p.Prepared.CriteriaText()
+		}
 		for _, decision := range rec.Decisions {
 			if decision.Answer == "" || decision.BaselineValidation {
 				continue

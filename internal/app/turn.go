@@ -34,6 +34,8 @@ type turnRequest struct {
 // reported pr_opened and the check passed; err is the turn's or the check's error.
 type turnResult struct {
 	blockerCorrection *task.BlockerCorrection
+	criterionReport   *task.CriterionReport
+	criterionGap      string
 	turn              agent.Turn
 	pr                *PullRequest
 	checkpointHead    string
@@ -127,7 +129,7 @@ func (a App) runTurn(ctx context.Context, rec *task.Record, req turnRequest, che
 			res.err = errors.New("self-review fix limit reached: ask the developer before another correction")
 		}
 	}
-	return checkBlockerEvidence(rec, req.findings, res)
+	return checkCriterionEvidence(rec, checkBlockerEvidence(rec, req.findings, res))
 }
 
 // checkChange verifies the change a review_ready or pr_opened turn reports.
@@ -300,7 +302,7 @@ func (a App) requireFullCheck(ctx context.Context, rec *task.Record, req turnReq
 		prompt = fmt.Sprintf("Your outcome for pinned candidate %s is missing full-suite coverage: %s. Keep HEAD at that commit. Do not edit tracked files, commit, push, or open a PR. Return the same outcome with the full-suite result.", res.head(), reason) + agent.FullCandidateChecksMessage
 	}
 	in := agent.StartInput{
-		Worktree: d.Worktree, Prompt: prompt + req.baselineMessage,
+		Worktree: d.Worktree, Prompt: criterionPrompt(rec, prompt+req.baselineMessage),
 		Stage: task.StageImplement, Step: agent.StepImplement,
 		Log: log, MaxBudgetUSD: a.ImplementerBudgetUSD, Profile: d.Profile,
 	}
@@ -316,7 +318,7 @@ func (a App) requireFullCheck(ctx context.Context, rec *task.Record, req turnReq
 		return turnResult{turn: turn, err: err}
 	}
 	turn.Outcome = next.Outcome
-	if turn.Outcome.Status == agent.FailedRun {
+	if turn.Outcome.Status == agent.FailedRun || turn.Outcome.Status == agent.Blocked {
 		return turnResult{turn: turn}
 	}
 	if turn.Outcome.Status != status {

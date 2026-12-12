@@ -47,6 +47,9 @@ func (r *taskRun) boundedReview() (step, error) {
 		return stepDone, err
 	}
 	r.rec = rec
+	if gap := rec.CriterionGap(rec.Delegation.LocalHead); gap != "" {
+		return r.repairCriteria(stepImplement, gap)
+	}
 	latest := rec.LatestCompeting()
 	if head, _ := rec.CurrentChange(); len(rec.RecurringBlockers(latest)) > 0 &&
 		(latest.BlockerCorrection == nil || latest.BlockerCorrection.Head != head) {

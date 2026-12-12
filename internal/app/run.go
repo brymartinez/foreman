@@ -215,16 +215,17 @@ func firstStep(rec *task.Record, waiting int) step {
 // taskRun is the state one RunTask carries between steps. ctx stops the agents;
 // final writes results to the task file even after ctx is cancelled.
 type taskRun struct {
-	a          App
-	ctx, final context.Context
-	log        io.Writer
-	rec        *task.Record
-	findings   *task.Review // the latest review's findings, for the next fix turn
-	feedback   []PRComment  // the comments the next stepAnswer answers
-	rounds     int          // how many times this run has answered comments
-	plan       issuePlan    // the plan on the issue, read before a planning turn
-	scope      confirmedScope
-	forcePlan  bool // an open PR entered this run without planning documents
+	a                App
+	ctx, final       context.Context
+	log              io.Writer
+	rec              *task.Record
+	findings         *task.Review // the latest review's findings, for the next fix turn
+	feedback         []PRComment  // the comments the next stepAnswer answers
+	criterionRepairs int
+	rounds           int       // how many times this run has answered comments
+	plan             issuePlan // the plan on the issue, read before a planning turn
+	scope            confirmedScope
+	forcePlan        bool // an open PR entered this run without planning documents
 	// selfPassed is set when this run's self-review just passed the change, so the
 	// competing review of the same change follows without a second conflict check.
 	selfPassed bool
@@ -406,7 +407,7 @@ func (r *taskRun) implement() (step, error) {
 	}
 	rec, err := a.finishTurn(r.ctx, r.final, r.rec.Key, during, res, func(cur *task.Record) {
 		applyTurnResult(cur, res, a.Now())
-		if res.err == nil && finishesChange(res.turn.Outcome.Status) {
+		if res.err == nil && res.criterionGap == "" && finishesChange(res.turn.Outcome.Status) {
 			cur.Delegation.PlanImplementationPending = false
 			if r.findings != nil && stage == task.Implementing {
 				head, _ := cur.CurrentChange()
@@ -447,6 +448,10 @@ func (r *taskRun) implement() (step, error) {
 		return stepDone, err
 	}
 	r.rec = rec
+	if res.criterionGap != "" {
+		return r.repairCriteria(stepImplement, res.criterionGap)
+	}
+	r.criterionRepairs = 0
 	if res.err == nil && res.turn.Outcome.Status == agent.PlanRevision {
 		r.findings = nil
 		return stepImplement, nil
@@ -1389,6 +1394,17 @@ func applyTurnResult(rec *task.Record, res turnResult, now time.Time) {
 	d.ScreenshotsRequested = o.ScreenshotsRequested
 	d.CheckpointNext = ""
 	rec.Validation = o.Validation
+	if res.criterionReport != nil {
+		rec.CriterionReport = res.criterionReport
+	}
+	if res.criterionGap != "" {
+		rec.LastOutcome.Summary = "Acceptance criterion evidence needs correction: " + res.criterionGap
+		if action := d.Action; action != nil {
+			retry := *action
+			retry.Started = false
+			d.Action = &retry
+		}
+	}
 }
 
 // Cancelled is the outcome status of a run stopped by a cancel or a signal.

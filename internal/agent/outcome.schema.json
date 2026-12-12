@@ -11,6 +11,7 @@
     "questions",
     "documents",
     "preparedPlan",
+    "criterionEvidence",
     "prTitle",
     "prBody",
     "screenshotsRequested",
@@ -153,6 +154,27 @@
           },
           "impactIfWrong": {
             "type": "string"
+          }
+        }
+      }
+    },
+    "criterionEvidence": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["revision", "results"],
+      "properties": {
+        "revision": {"type": "string"},
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "passed", "evidence"],
+            "properties": {
+              "id": {"type": "string"},
+              "passed": {"type": "boolean"},
+              "evidence": {"type": "string"}
+            }
           }
         }
       }

@@ -31,6 +31,9 @@ func (r *taskRun) openPR() (step, error) {
 		if next != stepOpenPR {
 			return next, nil
 		}
+		if gap := r.rec.CriterionGap(r.rec.Delegation.LocalHead); gap != "" {
+			return r.repairCriteria(stepImplement, gap)
+		}
 	}
 	if f := r.rec.FullResult; f.BaselineFor(r.rec.Delegation.LocalHead) && f.Baseline.Approved {
 		base, err := a.baselineBase(r.ctx, r.rec)

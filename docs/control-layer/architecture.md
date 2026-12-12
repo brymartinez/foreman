@@ -56,7 +56,7 @@ Dashboard triage or saved plan
 
 Runner
   ├─ prepare and save ordered steps and verifiable criteria from confirmed triage
-  ├─ implement the plan, run relevant checks, and commit locally
+  ├─ implement the plan, run relevant checks, and record evidence for each criterion
   ├─ review the pinned candidate in a fresh read-only session
   │    P0–P2 with rounds available → correct, then review
   │    P0–P2 at the limit → NEEDS_DECISION → extend one round or write handoff
@@ -709,7 +709,13 @@ the same commit. The commit message records why it changed.
   accepts and saves the ordered steps and verifiable criteria, assigning each
   criterion a stable ID. A retry reuses saved triage and the pending planner
   action. Earlier confirmed plans remain valid. The implementer receives the
-  accepted plan. If the plan needs a material
+  accepted plan. Foreman records each reported criterion result and its evidence
+  with the plan digest and verified candidate SHA. Every criterion must pass
+  with evidence on that candidate before review or publication. Missing or
+  failed evidence goes back to implementation without a decision prompt. After
+  two unsuccessful correction turns, the run fails with the evidence gap saved.
+  A restart can continue with the same plan, work, and action. The existing
+  repository check policy applies to these turns. If the plan needs a material
   change, the implementer returns `blocked` with a question for the maintainer.
   An approved answer supersedes any conflicting acceptance criterion.
 - **Merge lessons sit outside the agent workflow.** Refresh records lessons

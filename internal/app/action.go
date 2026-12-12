@@ -88,6 +88,7 @@ func (a App) callRole(ctx context.Context, rec *task.Record, adapter AgentAdapte
 	role := action.Role()
 	session := *rec.Delegation.RoleSession(role)
 	if role == task.ImplementerRole && action.Kind != task.PublishAction {
+		in.Prompt = criterionPrompt(rec, in.Prompt)
 		switch {
 		case !rec.Delegation.FullSuiteGate:
 			in.Prompt += agent.ChangedTestsMessage

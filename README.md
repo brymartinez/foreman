@@ -283,6 +283,9 @@ confirmed triage decisions before delegation.
    the ordered steps and assigns an ID to each criterion with a way to verify it.
    The implementer follows that plan, runs the relevant repository checks,
    and commits locally. It adds tests where existing coverage misses the change.
+   Before review, Foreman needs a passing result and evidence for each criterion
+   at that commit. It sends missing or failed results back to the implementer.
+   The implementer can still pause for a product decision or a hard blocker.
    If a required check fails, the implementer compares it with the unchanged base.
    A reproduced baseline failure is disclosed in the PR. A new failure or an
    inconclusive comparison prevents publication.

@@ -38,11 +38,11 @@ use the issue brief as its agreed scope.
 Foreman checks the validation that the implementer reports. It needs to
 check that the report covers every criterion in the plan.
 
-- [ ] Send the accepted plan to the implementer. Record the result and
+- [x] Send the accepted plan to the implementer. Record the result and
   evidence for each criterion against the candidate commit. Send missing
   or failed criteria back for correction. Keep explicit pauses for product
   decisions and hard blockers.
-- [ ] Check that a passing test report with a missing criterion stays in
+- [x] Check that a passing test report with a missing criterion stays in
   implementation. Check that complete evidence advances the candidate and
   that evidence from an older candidate cannot clear a changed criterion.
 

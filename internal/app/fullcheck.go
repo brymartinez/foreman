@@ -345,6 +345,10 @@ func (r *taskRun) validateCandidate() (step, error) {
 	res := a.runTurn(r.ctx, r.rec, turnRequest{finalCheck: &check}, a.verifiedPR(r.log), r.log)
 	rec, err := a.finishTurn(r.ctx, r.final, r.rec.Key, "validating the candidate", res, func(cur *task.Record) {
 		applyTurnResult(cur, res, a.Now())
+		if res.criterionGap != "" {
+			cur.Delegation.Action = &task.Action{Kind: task.ImplementAction, Head: res.localHead}
+			return
+		}
 		if res.err != nil || res.turn.Outcome.Status != agent.ReviewReady {
 			return
 		}
@@ -361,6 +365,10 @@ func (r *taskRun) validateCandidate() (step, error) {
 		return stepDone, err
 	}
 	r.rec = rec
+	if res.criterionGap != "" {
+		return r.repairCriteria(stepImplement, res.criterionGap)
+	}
+	r.criterionRepairs = 0
 	switch rec.State {
 	case task.OpeningPR:
 		return stepOpenPR, nil

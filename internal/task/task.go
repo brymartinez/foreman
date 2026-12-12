@@ -723,7 +723,8 @@ type Record struct {
 	Validation []Check
 	// FullResult is the latest full-suite report Foreman verified. Handoff needs one
 	// that covers the change it hands off.
-	FullResult *FullResult
+	CriterionReport *CriterionReport
+	FullResult      *FullResult
 	// Reviews are the review rounds, oldest first.
 	Reviews       []Review
 	ConfirmedPlan *ConfirmedPlan

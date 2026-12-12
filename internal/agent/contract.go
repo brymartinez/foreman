@@ -38,18 +38,19 @@ type Check = task.Check
 // Outcome is how every implementation turn ends. For pr_opened, PRNumber may be 0
 // when the agent could not report it; foreman then looks the PR up by branch.
 type Outcome struct {
-	BlockerEvidence  []task.BlockerEvidence
-	ConfirmedPlan    *task.ConfirmedPlan
-	PreparedPlan     *task.PreparedPlan
-	Repository       string
-	ReviewAssessment *task.ReviewAssessment
-	Status           Status
-	Summary          string
-	NextObjective    string
-	PRNumber         int
-	PRURL            string
-	Validation       []Check
-	Questions        []task.Question
+	BlockerEvidence   []task.BlockerEvidence
+	ConfirmedPlan     *task.ConfirmedPlan
+	PreparedPlan      *task.PreparedPlan
+	CriterionEvidence *task.CandidateEvidence
+	Repository        string
+	ReviewAssessment  *task.ReviewAssessment
+	Status            Status
+	Summary           string
+	NextObjective     string
+	PRNumber          int
+	PRURL             string
+	Validation        []Check
+	Questions         []task.Question
 	// Documents are the planning documents a planned turn wrote, by task.PlanDocs.
 	Documents map[task.PlanDoc]string
 	// PRTitle and PRBody are the pull request a review_ready turn proposes.
@@ -95,23 +96,24 @@ type wireDocuments struct {
 }
 
 type wireOutcome struct {
-	BlockerEvidence      []task.BlockerEvidence `json:"blockerEvidence"`
-	ConfirmedPlan        *task.ConfirmedPlan    `json:"confirmedPlan"`
-	PreparedPlan         *task.PreparedPlan     `json:"preparedPlan"`
-	Repository           string                 `json:"repository"`
-	ReviewAssessment     *task.ReviewAssessment `json:"reviewAssessment"`
-	Status               Status                 `json:"status"`
-	Summary              string                 `json:"summary"`
-	NextObjective        *string                `json:"nextObjective"`
-	PRNumber             *int                   `json:"prNumber"`
-	PRURL                *string                `json:"prUrl"`
-	Validation           []Check                `json:"validation"`
-	Questions            []task.Question        `json:"questions"`
-	Documents            *wireDocuments         `json:"documents"`
-	PRTitle              *string                `json:"prTitle"`
-	PRBody               *string                `json:"prBody"`
-	ScreenshotsRequested *bool                  `json:"screenshotsRequested"`
-	FullSuite            *wireFullSuite         `json:"fullSuite"`
+	BlockerEvidence      []task.BlockerEvidence  `json:"blockerEvidence"`
+	ConfirmedPlan        *task.ConfirmedPlan     `json:"confirmedPlan"`
+	PreparedPlan         *task.PreparedPlan      `json:"preparedPlan"`
+	CriterionEvidence    *task.CandidateEvidence `json:"criterionEvidence"`
+	Repository           string                  `json:"repository"`
+	ReviewAssessment     *task.ReviewAssessment  `json:"reviewAssessment"`
+	Status               Status                  `json:"status"`
+	Summary              string                  `json:"summary"`
+	NextObjective        *string                 `json:"nextObjective"`
+	PRNumber             *int                    `json:"prNumber"`
+	PRURL                *string                 `json:"prUrl"`
+	Validation           []Check                 `json:"validation"`
+	Questions            []task.Question         `json:"questions"`
+	Documents            *wireDocuments          `json:"documents"`
+	PRTitle              *string                 `json:"prTitle"`
+	PRBody               *string                 `json:"prBody"`
+	ScreenshotsRequested *bool                   `json:"screenshotsRequested"`
+	FullSuite            *wireFullSuite          `json:"fullSuite"`
 }
 
 type wireFullSuite struct {
@@ -160,7 +162,10 @@ func ParseOutcome(raw []byte) (Outcome, error) {
 	if w.PreparedPlan != nil && w.Status != Planned {
 		return Outcome{}, errors.New("preparedPlan requires planned")
 	}
-	out := Outcome{BlockerEvidence: w.BlockerEvidence, Status: w.Status, Summary: w.Summary, ReviewAssessment: w.ReviewAssessment}
+	if w.CriterionEvidence != nil && w.Status != ReviewReady {
+		return Outcome{}, errors.New("criterionEvidence requires review_ready")
+	}
+	out := Outcome{CriterionEvidence: w.CriterionEvidence, BlockerEvidence: w.BlockerEvidence, Status: w.Status, Summary: w.Summary, ReviewAssessment: w.ReviewAssessment}
 	var err error
 	switch w.Status {
 	case ConfirmedPlan:

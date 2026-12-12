@@ -52,7 +52,13 @@ func (p PreparedPlan) Brief() string {
 	for i, step := range p.Steps {
 		fmt.Fprintf(&text, "%d. %s\n", i+1, step)
 	}
-	text.WriteString("\n## Acceptance criteria\n\n")
+	text.WriteString("\n" + p.CriteriaText())
+	return text.String()
+}
+
+func (p PreparedPlan) CriteriaText() string {
+	var text strings.Builder
+	text.WriteString("## Acceptance criteria\n\n")
 	for _, c := range p.Criteria {
 		fmt.Fprintf(&text, "- %s: %s\n  Verify: %s\n", c.ID, c.Requirement, c.Verification)
 	}
