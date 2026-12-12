@@ -40,6 +40,7 @@ type Check = task.Check
 type Outcome struct {
 	BlockerEvidence  []task.BlockerEvidence
 	ConfirmedPlan    *task.ConfirmedPlan
+	PreparedPlan     *task.PreparedPlan
 	Repository       string
 	ReviewAssessment *task.ReviewAssessment
 	Status           Status
@@ -96,6 +97,7 @@ type wireDocuments struct {
 type wireOutcome struct {
 	BlockerEvidence      []task.BlockerEvidence `json:"blockerEvidence"`
 	ConfirmedPlan        *task.ConfirmedPlan    `json:"confirmedPlan"`
+	PreparedPlan         *task.PreparedPlan     `json:"preparedPlan"`
 	Repository           string                 `json:"repository"`
 	ReviewAssessment     *task.ReviewAssessment `json:"reviewAssessment"`
 	Status               Status                 `json:"status"`
@@ -155,6 +157,9 @@ func ParseOutcome(raw []byte) (Outcome, error) {
 	if len(w.BlockerEvidence) > 0 && w.Status != ReviewReady {
 		return Outcome{}, errors.New("blockerEvidence requires review_ready")
 	}
+	if w.PreparedPlan != nil && w.Status != Planned {
+		return Outcome{}, errors.New("preparedPlan requires planned")
+	}
 	out := Outcome{BlockerEvidence: w.BlockerEvidence, Status: w.Status, Summary: w.Summary, ReviewAssessment: w.ReviewAssessment}
 	var err error
 	switch w.Status {
@@ -167,6 +172,16 @@ func ParseOutcome(raw []byte) (Outcome, error) {
 		}
 		out.ConfirmedPlan, out.Repository = w.ConfirmedPlan, w.Repository
 	case Planned:
+		if w.PreparedPlan != nil {
+			if w.Documents != nil {
+				return Outcome{}, errors.New("planned outcome has both preparedPlan and documents")
+			}
+			out.PreparedPlan, err = w.PreparedPlan.Checked()
+			if err != nil {
+				return Outcome{}, err
+			}
+			break
+		}
 		if w.Documents == nil {
 			return Outcome{}, errors.New("planned outcome has no documents")
 		}

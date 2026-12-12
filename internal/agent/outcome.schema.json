@@ -10,6 +10,7 @@
     "validation",
     "questions",
     "documents",
+    "preparedPlan",
     "prTitle",
     "prBody",
     "screenshotsRequested",
@@ -152,6 +153,26 @@
           },
           "impactIfWrong": {
             "type": "string"
+          }
+        }
+      }
+    },
+    "preparedPlan": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["steps", "criteria"],
+      "properties": {
+        "steps": {"type": "array", "items": {"type": "string"}},
+        "criteria": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["requirement", "verification"],
+            "properties": {
+              "requirement": {"type": "string"},
+              "verification": {"type": "string"}
+            }
           }
         }
       }

@@ -375,6 +375,9 @@ func (r *taskRun) implement() (step, error) {
 			r.findings = latest
 		}
 	}
+	if plan := r.rec.ConfirmedPlan; plan != nil && plan.NeedsPlanning() {
+		return r.prepareConfirmedPlan(plan)
+	}
 	if r.planNeeded() {
 		if err := r.enter(task.Planning); err != nil {
 			return stepDone, err
@@ -724,8 +727,8 @@ func (a App) reviewRounds() int {
 // needsPlan is true until every planning document is on the issue. A task that
 // already has a PR is handled by taskRun.forcePlan at the start of its next run.
 func (a App) needsPlan(rec *task.Record) bool {
-	if rec.ConfirmedPlan != nil {
-		return false
+	if plan := rec.ConfirmedPlan; plan != nil {
+		return plan.NeedsPlanning()
 	}
 	if d := rec.Delegation; d.LocalDocuments {
 		return !rec.PlanPosted() || d.PlanDigest == "" || d.PlanScopeDigest != d.ScopeDigest

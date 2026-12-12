@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/brymartinez/foreman/internal/agent"
 	"github.com/brymartinez/foreman/internal/db"
 	"github.com/brymartinez/foreman/internal/store"
 	"github.com/brymartinez/foreman/internal/task"
@@ -33,11 +34,17 @@ func TestIssueForPlanningIncludesEarlierGitHubDecisions(t *testing.T) {
 	}
 }
 
-func TestConfirmationSavesIssueBriefAndStartsOnceWithoutPlanner(t *testing.T) {
+func TestConfirmationSavesIssueBriefAndStartsSeparatePlannerOnce(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture()
 	f.app.MaxReviewRounds = 3
 	f.app.Models = legacyModelPolicy(task.Claude, nil)
+	database, err := db.Open(filepath.Join(t.TempDir(), "foreman.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	f.app.Store = store.SQLite{DB: database}
 	key := task.Key{Repo: "testorg/example", Number: 825}
 	fingerprint := task.DescriptionFingerprint(f.gh.issue.Body)
 	const branch = "fix/825-custom-retry-branch"
@@ -48,7 +55,7 @@ func TestConfirmationSavesIssueBriefAndStartsOnceWithoutPlanner(t *testing.T) {
 		Decisions:  "Leave 4xx alone.",
 	}
 	want := plan
-	want.Fingerprint, want.BranchName = fingerprint, branch
+	want.Fingerprint, want.BranchName, want.SeparatePlanning = fingerprint, branch, true
 	f.runners.onSpawn = func() {
 		saved, err := f.app.Store.Get(ctx, key)
 		if err != nil || saved == nil || saved.ConfirmedPlan == nil || *saved.ConfirmedPlan != want {
@@ -59,7 +66,7 @@ func TestConfirmationSavesIssueBriefAndStartsOnceWithoutPlanner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.State != task.Implementing || rec.ConfirmedPlan == nil || rec.Delegation.Planner.Agent != "" {
+	if rec.State != task.Planning || rec.ConfirmedPlan == nil || rec.Delegation.Planner.Agent != task.Claude {
 		t.Fatalf("confirmation started the wrong stage: %+v", rec)
 	}
 	if rec.Delegation.Branch != branch {
@@ -71,15 +78,20 @@ func TestConfirmationSavesIssueBriefAndStartsOnceWithoutPlanner(t *testing.T) {
 	if len(f.runners.spawned) != 1 {
 		t.Fatalf("runners launched = %d, want 1", len(f.runners.spawned))
 	}
-	f.claude.turn = reviewReadyTurn("implementation", "Closes #825")
-	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+	f.claude.turns = []agent.Turn{preparedPlanTurn(), reviewReadyTurn("implementation", "Closes #825")}
+	if err := f.app.RunTask(ctx, key, 4242, f.runners.tokens[0], io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.claude.prompts) == 0 || !strings.Contains(f.claude.prompts[0], plan.Text) || strings.Contains(f.claude.prompts[0], "## Plan first") {
-		t.Fatalf("first turn did not use the confirmed plan: %v", f.claude.prompts)
+	if len(f.claude.stages) < 2 || f.claude.stages[0] != task.StagePlan || f.claude.stages[1] != task.StageImplement {
+		t.Fatalf("turn stages = %v", f.claude.stages)
 	}
-	if strings.Contains(f.claude.prompts[0], plan.IssueBrief) {
-		t.Fatal("the implementation prompt included the issue brief")
+	if !strings.Contains(f.claude.prompts[0], plan.IssueBrief) || !strings.Contains(f.claude.prompts[1], "AC-1") ||
+		!strings.Contains(f.claude.prompts[1], "go test -run TestRetry") || strings.Contains(f.claude.prompts[1], plan.IssueBrief) {
+		t.Fatalf("wrong plan or implementation prompt: %v", f.claude.prompts)
+	}
+	saved, err := f.app.Store.Get(ctx, key)
+	if err != nil || saved.ConfirmedPlan.Prepared == nil || saved.ConfirmedPlan.Prepared.Criteria[0].ID != "AC-1" {
+		t.Fatalf("prepared plan was not persisted: %+v, %v", saved, err)
 	}
 }
 
@@ -161,5 +173,51 @@ func TestStartRetriesWithBranchSavedDuringTriage(t *testing.T) {
 	}
 	if rec.Delegation.Branch != branch {
 		t.Fatalf("retry started on %q, want %q", rec.Delegation.Branch, branch)
+	}
+}
+
+func preparedPlanTurn() agent.Turn {
+	return agent.Turn{
+		Session: task.Session{Agent: task.Claude, ID: "planner-session"},
+		Outcome: agent.Outcome{
+			Status: agent.Planned, Summary: "Plan prepared",
+			PreparedPlan: &task.PreparedPlan{
+				Steps:    []string{"Change the retry client and test 4xx and 5xx."},
+				Criteria: []task.Criterion{{Requirement: "Retry only 5xx.", Verification: "go test -run TestRetry"}},
+			},
+		},
+	}
+}
+
+func TestPlannerRetryUsesSavedTriageAndSession(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	f.app.Models = legacyModelPolicy(task.Claude, nil)
+	key := task.Key{Repo: "testorg/example", Number: 825}
+	plan := task.ConfirmedPlan{IssueBrief: "Only retry server errors.", Text: "Change retry logic.", Acceptance: "Retry only 5xx."}
+	if _, err := f.app.ConfirmPlan(ctx, key, task.DescriptionFingerprint(f.gh.issue.Body), plan, ""); err != nil {
+		t.Fatal(err)
+	}
+	bad := preparedPlanTurn()
+	bad.Outcome.PreparedPlan.Criteria[0].Verification = ""
+	f.claude.turns = []agent.Turn{bad}
+	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.store.recs[key]
+	if rec.State != task.Failed || rec.ConfirmedPlan.Prepared != nil || rec.Delegation.Implementer.ID != "" {
+		t.Fatalf("invalid plan advanced the task: %+v", rec)
+	}
+	started, err := f.app.Start(ctx, StartRequest{Key: key, Repo: key.Repo, Issue: key.Number})
+	if err != nil || started.State != task.Planning {
+		t.Fatalf("planner retry did not start: %+v, %v", started, err)
+	}
+	f.claude.turns = []agent.Turn{preparedPlanTurn(), reviewReadyTurn("implementation", "Closes #825")}
+	if err := f.app.RunTask(ctx, key, 4242, f.runners.tokens[len(f.runners.tokens)-1], io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.claude.resumed) != 1 || !strings.HasPrefix(f.claude.resumed[0], "planner-session: ") ||
+		!strings.Contains(f.claude.resumed[0], plan.IssueBrief) || f.store.recs[key].ConfirmedPlan.Prepared == nil {
+		t.Fatalf("retry lost the confirmed triage or planner session: %v", f.claude.prompts)
 	}
 }

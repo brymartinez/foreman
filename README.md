@@ -4,7 +4,7 @@ A local CLI that hands GitHub issues, and local issues saved in Foreman, to Clau
 PR back to you once it is ready for your review.
 
 ```
-Select issue → confirm triage plan → implement locally → review
+Select issue → confirm triage → prepare plan → implement locally → review
                                               ↑             │
                                               └── fix P0–P2 ┘
                                              no blockers → open PR
@@ -279,7 +279,9 @@ confirmed triage decisions before delegation.
      `fix/local-l-0000002a-fix-cache`.
 2. It launches a detached runner that logs to `~/.local/share/foreman/logs/`. The
    runner keeps going after you quit the dashboard.
-3. The implementer follows the confirmed plan, runs the relevant repository checks,
+3. A separate planner reads the confirmed brief and the repository. Foreman saves
+   the ordered steps and assigns an ID to each criterion with a way to verify it.
+   The implementer follows that plan, runs the relevant repository checks,
    and commits locally. It adds tests where existing coverage misses the change.
    If a required check fails, the implementer compares it with the unchanged base.
    A reproduced baseline failure is disclosed in the PR. A new failure or an
@@ -312,12 +314,12 @@ The agent reads the issue and any existing GitHub triage decisions and correctio
 on a GitHub issue labeled `triaged`. It asks about open decisions that affect
 the work. It shows an issue brief with the problem, agreed scope, constraints,
 and decisions, plus a short implementation plan with acceptance criteria.
-Confirm the brief and plan together to save them and start the implementation
-runner. Exit the session to return to the dashboard. Use `s` on the task to see
+Confirm the brief and outline together to save them and start the planner.
+The runner starts implementation once Foreman accepts the prepared plan. Exit the session to return to the dashboard. Use `s` on the task to see
 the saved plan and its brief, when present.
 
 A changed issue description before implementation requires a new confirmation.
-Saved plans from earlier versions can still start without a brief.
+Saved plans from earlier versions can still start as approved.
 A legacy triage label or decisions-only record does not count as a plan.
 
 ## Agent instructions

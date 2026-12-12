@@ -781,18 +781,27 @@ func (d PlanDoc) Title() string {
 	return string(d)
 }
 
-// ConfirmedPlan is the single local artifact approved during interactive triage.
+// ConfirmedPlan stores the approved scope and the plan prepared for it.
 type ConfirmedPlan struct {
-	Fingerprint string `yaml:"description_fingerprint" json:"-"`
-	BranchName  string `yaml:"branch_name,omitempty" json:"-"`
-	IssueBrief  string `yaml:"issue_brief,omitempty" json:"issueBrief"`
-	Text        string `yaml:"text" json:"plan"`
-	Acceptance  string `yaml:"acceptance" json:"acceptance"`
-	Decisions   string `yaml:"decisions,omitempty" json:"decisions"`
-	Stale       bool   `yaml:"stale,omitempty" json:"-"`
+	Fingerprint      string        `yaml:"description_fingerprint" json:"-"`
+	BranchName       string        `yaml:"branch_name,omitempty" json:"-"`
+	IssueBrief       string        `yaml:"issue_brief,omitempty" json:"issueBrief"`
+	Text             string        `yaml:"text" json:"plan"`
+	Acceptance       string        `yaml:"acceptance" json:"acceptance"`
+	Decisions        string        `yaml:"decisions,omitempty" json:"decisions"`
+	Stale            bool          `yaml:"stale,omitempty" json:"-"`
+	SeparatePlanning bool          `yaml:"separate_planning,omitempty" json:"-"`
+	Prepared         *PreparedPlan `yaml:"prepared,omitempty" json:"-"`
 }
 
 func (p ConfirmedPlan) Brief() string {
+	if p.Prepared != nil {
+		return p.Prepared.Brief()
+	}
+	return p.Outline()
+}
+
+func (p ConfirmedPlan) Outline() string {
 	return "## Implementation plan\n\n" + p.Text + "\n\n## Acceptance criteria\n\n" + p.Acceptance
 }
 
@@ -823,7 +832,7 @@ type LocalPlan struct {
 // PlanPosted reports whether every planning document is saved.
 func (r *Record) PlanPosted() bool {
 	if r.ConfirmedPlan != nil {
-		return !r.ConfirmedPlan.Stale
+		return !r.ConfirmedPlan.Stale && !r.ConfirmedPlan.NeedsPlanning()
 	}
 	if d := r.Delegation; d != nil && d.LocalDocuments {
 		if d.LocalPlan == nil {

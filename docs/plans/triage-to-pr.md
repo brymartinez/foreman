@@ -10,14 +10,14 @@ Today the dashboard interview saves decisions alongside the plan. The
 implementer receives the plan and acceptance criteria. Add a complete issue
 brief that a later planner can read without the interview transcript.
 
-- [ ] Ask the triage agent to restate the problem, agreed scope, constraints,
+- [x] Ask the triage agent to restate the problem, agreed scope, constraints,
   and decisions, including any decision that replaces an earlier requirement.
   Show the brief and plan together for the existing confirmation.
-- [ ] Store the brief with the confirmed plan and its issue fingerprint.
+- [x] Store the brief with the confirmed plan and its issue fingerprint.
   Keep the existing decisions field for the interview record. Read older
   plans that have no brief. Update the triage prompt, outcome contract,
   task persistence, and architecture docs as needed.
-- [ ] Check that confirmation saves the brief and starts the current
+- [x] Check that confirmation saves the brief and starts the current
   implementation flow once. Check that the brief survives a reload and
   that older saved plans still load and run.
 
@@ -26,10 +26,10 @@ brief that a later planner can read without the interview transcript.
 The triage agent currently writes the plan. Give planning its own turn and
 use the issue brief as its agreed scope.
 
-- [ ] Save triage before planning. Start a planning agent with the confirmed
+- [x] Save triage before planning. Start a planning agent with the confirmed
   brief and repository context. Save its ordered implementation steps and
   acceptance criteria. Give each criterion an ID and a way to verify it.
-- [ ] Check that retries reuse saved triage and that implementation starts
+- [x] Check that retries reuse saved triage and that implementation starts
   only once a current plan and its criteria have been accepted. Keep the
   existing confirmation before implementation starts.
 

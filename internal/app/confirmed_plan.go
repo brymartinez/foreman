@@ -47,6 +47,8 @@ func (a App) ConfirmPlan(ctx context.Context, key task.Key, fingerprint string, 
 	}
 	plan.Fingerprint = fingerprint
 	plan.BranchName = branch
+	plan.SeparatePlanning = strings.TrimSpace(plan.IssueBrief) != ""
+	plan.Prepared = nil
 	var retry bool
 	rec, err := a.update(ctx, key, func(cur *task.Record) (*task.Record, error) {
 		if cur == nil {
@@ -57,6 +59,8 @@ func (a App) ConfirmPlan(ctx context.Context, key task.Key, fingerprint string, 
 				return nil, ErrDelegated
 			}
 			retry = true
+			cur.Delegation.Action = nil
+			cur.Delegation.Planner.ID = ""
 		}
 		cur.Kind, cur.Title, cur.URL, cur.Identifier = task.Issue, issue.Title, issue.URL, issue.Identifier
 		cur.ConfirmedPlan = &plan
@@ -88,5 +92,5 @@ func (a App) expireConfirmedPlan(ctx context.Context, key task.Key, fingerprint 
 
 func firstConfirmedTurn(rec *task.Record) bool {
 	d := rec.Delegation
-	return d.Action == nil && d.Implementer.ID == "" && d.CheckpointNext == "" && d.LocalHead == "" && len(rec.Reviews) == 0
+	return (d.Action == nil || d.Action.Kind == task.PlanAction) && d.Implementer.ID == "" && d.CheckpointNext == "" && d.LocalHead == "" && len(rec.Reviews) == 0
 }

@@ -492,3 +492,19 @@ func TestReviewReadyAllowsOnlyReportedBaselineFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestParsePreparedPlan(t *testing.T) {
+	out, err := ParseOutcome([]byte(`{"status":"planned","summary":"ready","preparedPlan":{
+		"steps":["Update retry handling","Add coverage"],
+		"criteria":[{"requirement":"Retry 5xx","verification":"Run TestRetry"}]
+	}}`))
+	if err != nil || out.PreparedPlan == nil || out.PreparedPlan.Criteria[0].ID != "AC-1" {
+		t.Fatalf("prepared plan = %+v, %v", out, err)
+	}
+	_, err = ParseOutcome([]byte(`{"status":"planned","summary":"ready","preparedPlan":{
+		"steps":["Update retry handling"],"criteria":[{"requirement":"Retry 5xx"}]
+	}}`))
+	if err == nil {
+		t.Fatal("accepted a criterion without a verification method")
+	}
+}

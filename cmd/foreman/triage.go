@@ -65,7 +65,7 @@ func triageSession(cfg config.Config, a app.App, active *atomic.Bool) func(conte
 	}
 }
 
-// runTriage starts implementation as soon as the agent writes the confirmation.
+// runTriage starts the task as soon as the agent writes the confirmation.
 // The terminal stays with the interactive agent until that session exits.
 func runTriage(cmd *exec.Cmd, confirm func() (bool, error)) error {
 	if err := cmd.Start(); err != nil {
@@ -128,12 +128,12 @@ State which earlier requirements or decisions the agreed decisions replace.
 Write the brief so a planner can use it without the issue text or interview transcript.
 
 Show the brief together with one short implementation plan with ordered steps and acceptance criteria.
-Ask the maintainer to confirm the brief and plan together. Explain that confirmation starts implementation.
+Ask the maintainer to confirm the brief and plan together. Explain that confirmation starts a separate planning turn before implementation.
 Only after explicit confirmation, write a JSON object with "status": "confirmed_plan", "summary": "Confirmed",
 and a "confirmedPlan" object with string fields "issueBrief", "plan", "acceptance", and "decisions".
 Save the confirmed brief in "issueBrief" and keep the existing decisions and interview answers in "decisions".
 Write to a temporary file next to %q and atomically rename it to that path when complete.
-Foreman then starts implementation. Tell the maintainer they can exit the session to see the task in the dashboard.
+Foreman then starts the planner. Tell the maintainer they can exit the session to see the task in the dashboard.
 Keep tracker comments, labels, and repository files untouched.
 
 Selected issue: %s

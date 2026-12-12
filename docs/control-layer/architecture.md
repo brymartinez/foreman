@@ -43,8 +43,8 @@ cannot share a `#0` log. Repository and PR operations always use `GitHubClient`.
 ## Execution model
 
 Triage is interactive. The maintainer selects an issue and confirms the issue
-brief and implementation plan together. The runner's implementer and review
-turns are headless.
+brief and implementation outline together. The runner's planning, implementation,
+and review turns are headless.
 
 ```
 Dashboard triage or saved plan
@@ -55,6 +55,7 @@ Dashboard triage or saved plan
   └─ spawn the detached runner
 
 Runner
+  ├─ prepare and save ordered steps and verifiable criteria from confirmed triage
   ├─ implement the plan, run relevant checks, and commit locally
   ├─ review the pinned candidate in a fresh read-only session
   │    P0–P2 with rounds available → correct, then review
@@ -696,16 +697,19 @@ the same commit. The commit message records why it changed.
   implementation follow-ups resume the active session when present. A missing
   or uncertain session pauses the role with progress preserved. Other provider
   errors stop the turn.
-- **The triage agent writes the plan.** It interviews the maintainer about the
+- **The triage agent confirms scope before the planner writes the plan.** It interviews the maintainer about the
   selected issue and uses existing triage decision and correction comments on
   GitHub issues labeled `triaged`. It shows the maintainer an issue brief with
   the problem, agreed scope, constraints, and decisions, including decisions
   that replace earlier requirements. Foreman requires a brief in new dashboard
-  confirmations. It saves the brief, plan, acceptance criteria, interview
-  decisions, and chosen branch in the local task record. The issue description
-  fingerprint guards the first turn. Saved plans without a brief remain valid.
-  Foreman uses the existing launch claim to start once confirmation is saved.
-  The implementer receives the confirmed plan. If the plan needs a material
+  confirmations. It saves the brief, outline, acceptance criteria, interview
+  decisions, and chosen branch in the local task record. The existing launch
+  claim starts a separate planner with this scope and the repository worktree.
+  The issue fingerprint guards planning and the start of implementation. Foreman
+  accepts and saves the ordered steps and verifiable criteria, assigning each
+  criterion a stable ID. A retry reuses saved triage and the pending planner
+  action. Earlier confirmed plans remain valid. The implementer receives the
+  accepted plan. If the plan needs a material
   change, the implementer returns `blocked` with a question for the maintainer.
   An approved answer supersedes any conflicting acceptance criterion.
 - **Merge lessons sit outside the agent workflow.** Refresh records lessons
@@ -836,7 +840,7 @@ the same commit. The commit message records why it changed.
   needs the developer.
 - **Every new run requires a confirmed plan.** The selected issue supplies its
   source-qualified key and description. Triage confirmation saves one local
-  plan and launches the task. Auto mode still operates on the same inbox and
+  outline and launches the task. Auto mode still operates on the same inbox and
   consumes ready plans through the same issue reservation. The inbox shows a GitHub
   issue labeled `triaged` as awaiting a plan until it has a current confirmation.
   A decisions-only record still needs a plan before start.
@@ -915,7 +919,7 @@ the same commit. The commit message records why it changed.
 - **Manual branch proposals use a focused prompt.** The model keeps the complete
   rationale, uncertainty, scroll position, and rune-index branch cursor separately.
   New tasks started through triage use the same prompt before the interview.
-  Confirming the plan starts implementation on the selected branch.
+  Confirming triage starts planning on the selected branch.
   The frame wraps the rationale across the available columns and shows its line range
   above a fixed branch field and action hint. Up/Down and PageUp/PageDown scroll the
   rationale. Left/Right, Home/End, Backspace/Delete, and typed runes edit the name at
