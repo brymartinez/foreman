@@ -85,7 +85,7 @@ func (a App) runTurn(ctx context.Context, rec *task.Record, req turnRequest, che
 	}
 	turn, err := a.implement(ctx, rec, req, log)
 	turn, err = a.repairFailedCheckpoint(ctx, rec, req, turn, err, log)
-	if err != nil && !recoverReviewValidation(rec, req, err) {
+	if err := recoverReviewValidation(rec, req, err); err != nil {
 		return turnResult{turn: turn, err: err}
 	}
 	if rec.ConfirmedPlan != nil && (turn.Outcome.Status == agent.PlanRevision || turn.Outcome.Status == agent.Planned || turn.Outcome.Status == agent.ConfirmedPlan) {
@@ -217,7 +217,7 @@ func (a App) checkUnpublished(ctx context.Context, rec *task.Record, head string
 	if pr != nil {
 		return fmt.Errorf("the implementer opened PR #%d before a clean review; review_before_pr keeps the change local until then", pr.Key.Number)
 	}
-	if rec.ConfirmedPlan != nil && d.Publication != nil {
+	if rec.ConfirmedPlan != nil {
 		_, err := a.publicationBranch(ctx, rec, head)
 		return err
 	}
@@ -328,7 +328,7 @@ func (a App) requireFullCheck(ctx context.Context, rec *task.Record, req turnReq
 	if next.Session.ID != "" {
 		turn.Session = next.Session
 	}
-	if err != nil && !recoverReviewValidation(rec, req, err) {
+	if err := recoverReviewValidation(rec, req, err); err != nil {
 		return turnResult{turn: turn, err: err}
 	}
 	turn.Outcome = next.Outcome

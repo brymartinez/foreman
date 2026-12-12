@@ -706,10 +706,12 @@ the same commit. The commit message records why it changed.
   claim starts a separate planner with this scope and the repository worktree.
   The issue fingerprint guards planning and the start of implementation. Foreman
   accepts ordered steps and gives each criterion a stable ID. The planner must
-  map each line of confirmed acceptance criteria to a criterion with its
-  original text and a verification method. Foreman rejects missing or altered
-  requirements. A
-  retry reuses saved triage and the pending planner action. Every planning turn
+  map each distinct line of confirmed acceptance criteria to a criterion with
+  its original text and a verification method. Identical lines share a
+  requirement. Source IDs keep their original line positions, and Foreman
+  still accepts a valid mapping to any of the identical lines. Foreman rejects
+  missing or altered requirements. A retry reuses saved triage and the pending
+  planner action. Every planning turn
   includes approved scope answers in order, even after session replacement.
   Older plans that went straight to implementation retain their confirmed scope.
   An unpublished prepared plan without requirement mappings returns to planning
@@ -719,7 +721,8 @@ the same commit. The commit message records why it changed.
   with the plan digest and verified candidate SHA. Every criterion must pass
   with evidence on that candidate before review or publication. Missing or
   failed evidence or reported validation goes back to implementation without a
-  decision prompt. Foreman saves the gap and failed commands. The commands must
+  decision prompt. Foreman saves the gap and failed commands. A usage write
+  failure stops the run before another agent call. The commands must
   pass on the returned candidate or qualify under the existing baseline policy.
   The runner continues while the candidate changes, more criteria pass, or
   fewer checks remain unresolved. Two consecutive reports without progress
@@ -837,7 +840,12 @@ the same commit. The commit message records why it changed.
   If PR creation stops after the push, a corrected candidate may extend the
   recorded remote commit. Foreman rejects other remote heads and only makes
   fast-forward updates from the verified remote head. A branch lookup avoids
-  opening a duplicate PR.
+  opening a duplicate PR. Before replacing an unmapped plan, Foreman can adopt
+  an existing PR with a saved publish action or intent and matching approval,
+  validation, title, description, branch, head, and base. A task with an
+  unmapped plan must replan and pass the current checks before opening a PR.
+  If an earlier retry lost the publish action and no intent remains, Foreman
+  stops on an existing remote branch and reports its head.
 - **Conflicts are checked before review.** Foreman uses `git merge-tree` and
   lets the implementer resolve a conflicting base. A review starts once the
   candidate can merge. A merge turn does not spend a review.

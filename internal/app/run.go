@@ -276,18 +276,25 @@ func (r *taskRun) loop(next step) error {
 // prior plan and code reviews. A missing or unreadable scope stops the run.
 func (r *taskRun) scopeBoundary(next step) (step, bool, error) {
 	if plan := r.rec.ConfirmedPlan; plan != nil {
-		if plan.Prepared != nil && plan.NeedsPlanning() && r.rec.Delegation.BeforePR() {
-			rec, err := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
-				cur.ConfirmedPlan.Prepared = nil
-				cur.CriterionReport = nil
-				d := cur.Delegation
-				d.Action = nil
-				d.Planner.ID, d.Implementer.ID = "", ""
-				d.PlanDigest, d.PlanScopeDigest = "", ""
-				cur.State = task.Planning
-			}))
-			r.rec = rec
-			return stepImplement, false, err
+		if plan.NeedsPlanning() && r.rec.Delegation.BeforePR() {
+			if plan.Prepared != nil || len(r.rec.Reviews) != 0 || r.rec.Delegation.Publication != nil {
+				if stopped, err := r.recoverUnmappedPublication(); stopped || err != nil {
+					return stepDone, true, err
+				}
+			}
+			if plan.Prepared != nil || next != stepImplement {
+				rec, err := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+					cur.ConfirmedPlan.Prepared = nil
+					cur.CriterionReport = nil
+					d := cur.Delegation
+					d.Action = nil
+					d.Planner.ID, d.Implementer.ID = "", ""
+					d.PlanDigest, d.PlanScopeDigest = "", ""
+					cur.State = task.Planning
+				}))
+				r.rec = rec
+				return stepImplement, false, err
+			}
 		}
 		if next != stepImplement || !firstConfirmedTurn(r.rec) {
 			return next, false, nil

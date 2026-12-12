@@ -14,10 +14,29 @@ const maxCriterionRepairs = 2
 
 // A parser rejection stays a failure except on an implementation path with a
 // prepared plan, where the runner can verify and save it for correction.
-func recoverReviewValidation(rec *task.Record, req turnRequest, err error) bool {
-	var failed *agent.ReviewValidationError
-	return req.openBodyFile == "" && rec.Delegation.BeforePR() &&
-		rec.ConfirmedPlan != nil && rec.ConfirmedPlan.Prepared != nil && errors.As(err, &failed)
+func recoverReviewValidation(rec *task.Record, req turnRequest, err error) error {
+	if err == nil || req.openBodyFile != "" || !rec.Delegation.BeforePR() ||
+		rec.ConfirmedPlan == nil || rec.ConfirmedPlan.Prepared == nil {
+		return err
+	}
+	return withoutReviewValidation(err)
+}
+
+func withoutReviewValidation(err error) error {
+	switch err := err.(type) {
+	case *agent.ReviewValidationError:
+		return nil
+	case interface{ Unwrap() []error }:
+		var remaining []error
+		for _, cause := range err.Unwrap() {
+			if cause = withoutReviewValidation(cause); cause != nil {
+				remaining = append(remaining, cause)
+			}
+		}
+		return errors.Join(remaining...)
+	default:
+		return err
+	}
 }
 
 func checkCriterionEvidence(rec *task.Record, res turnResult) turnResult {

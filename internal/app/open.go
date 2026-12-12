@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -137,6 +138,81 @@ func (r *taskRun) openPR() (step, error) {
 	return stepDone, err
 }
 
+// recoverUnmappedPublication can adopt an already open PR before replanning.
+// Only a saved publish action or intent establishes ownership of a remote revision.
+func (r *taskRun) recoverUnmappedPublication() (bool, error) {
+	a, d := r.a, r.rec.Delegation
+	block := func(reason task.FailureReason, err error) (bool, error) {
+		rec, saveErr := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+			failTask(cur, reason, err.Error(), a.Now())
+		}))
+		r.rec = rec
+		return true, saveErr
+	}
+	pr, err := a.GitHub.OpenPullRequestForBranch(r.ctx, r.rec.Repo, d.Branch)
+	if err != nil {
+		return block(task.FailurePRLookup, fmt.Errorf("look up an open PR for %s: %w", d.Branch, err))
+	}
+	intent := d.Publication
+	if pr == nil {
+		var head string
+		if intent != nil {
+			head, err = a.Worktrees.Head(r.ctx, d.Worktree)
+			if err != nil {
+				return block(task.FailurePRVerification, fmt.Errorf("read local head for %s: %w", d.Branch, err))
+			}
+		}
+		if _, err := a.publicationBranch(r.ctx, r.rec, head); err != nil {
+			return block(task.FailurePRVerification, err)
+		}
+		return false, nil
+	}
+	if intent == nil {
+		return block(task.FailurePRVerification, fmt.Errorf("PR #%d has branch %s at %s, but this task has no saved publish action or intent for it", pr.Key.Number, d.Branch, pr.HeadSHA))
+	}
+
+	// Recreate the plan digest the older runner reviewed. Keep this copy local
+	// to adoption so an unmapped plan cannot authorize a new publish attempt.
+	plan := *r.rec.ConfirmedPlan
+	if plan.Prepared == nil || slices.ContainsFunc(plan.Prepared.Criteria, func(c task.Criterion) bool { return c.SourceID != "" }) {
+		return block(task.FailurePRVerification, fmt.Errorf("cannot adopt PR #%d without the original unmapped plan", pr.Key.Number))
+	}
+	plan.SeparatePlanning = false
+	checked := *r.rec
+	delegation := *d
+	checked.ConfirmedPlan, checked.Delegation = &plan, &delegation
+	delegation.PlanDigest = task.Digest(plan.Fingerprint + "\n" + plan.Prepared.Brief())
+	approval := checked.FinalApproval()
+	if d.ScopeDigest == "" || approval == nil || intent.Head != approval.Head ||
+		intent.BaseHead != approval.BaseHead || intent.BaseRef != approval.BaseRef {
+		return block(task.FailurePRVerification, fmt.Errorf("cannot adopt PR #%d without matching saved reviews and publish revisions", pr.Key.Number))
+	}
+	if gap := checked.CriterionGap(approval.Head); gap != "" {
+		return block(task.FailurePRVerification, fmt.Errorf("cannot adopt PR #%d: %s", pr.Key.Number, gap))
+	}
+	if checked.FinalCheckPending() || staleBaseline(&checked, approval.Head, approval.BaseHead) {
+		return block(task.FailurePRVerification, fmt.Errorf("cannot adopt PR #%d without validation for the approved commit and base", pr.Key.Number))
+	}
+	if _, _, err := a.reviewDescription(r.ctx, &checked); err != nil {
+		return block(task.FailurePRDescription, err)
+	}
+	pr, err = a.checkOpenedPR(r.ctx, &checked, agent.Outcome{PRNumber: pr.Key.Number})
+	if err != nil {
+		return block(task.FailurePRVerification, err)
+	}
+	if pr.Key.Repo != r.rec.Repo {
+		return block(task.FailurePRVerification, fmt.Errorf("PR #%d belongs to %s, expected %s", pr.Key.Number, pr.Key.Repo, r.rec.Repo))
+	}
+	rec, err := a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
+		cur.Delegation.PlanDigest = delegation.PlanDigest
+		cur.Delegation.PlanScopeDigest = delegation.ScopeDigest
+		adoptOpenedPR(cur, pr, a.Now())
+		cur.Delegation.Action = nil
+	}))
+	r.rec = rec
+	return true, err
+}
+
 func (r *taskRun) pushApprovedCandidate() error {
 	a, d := r.a, r.rec.Delegation
 	if err := a.checkAccount(r.ctx, r.rec); err != nil {
@@ -174,8 +250,10 @@ func (a App) publicationBranch(ctx context.Context, rec *task.Record, head strin
 		return "", fmt.Errorf("read remote head for %s: %w", d.Branch, err)
 	}
 	intent := d.Publication
-	if (intent == nil && remote != "") ||
-		(intent != nil && remote != intent.Head && remote != intent.PreviousHead) {
+	if intent == nil && remote != "" {
+		return "", fmt.Errorf("remote branch %s is at %s, but this task has no saved publish action or intent for it", d.Branch, remote)
+	}
+	if intent != nil && remote != intent.Head && remote != intent.PreviousHead {
 		return "", fmt.Errorf("unexpected remote branch %s at %q; keep the change local until a clean review", d.Branch, remote)
 	}
 	if remote != "" && remote != head {

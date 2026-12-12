@@ -301,3 +301,95 @@ func TestInterruptedPublishRejectsAnUnrelatedRemoteWrite(t *testing.T) {
 		t.Fatalf("publication did not reject an unrelated remote write: %+v", rec)
 	}
 }
+
+func TestUnmappedPlanRecoversInterruptedPublication(t *testing.T) {
+	for _, name := range []string{"adopt", "wrong base", "moved base", "wrong head", "missing evidence", "no PR", "unrelated remote", "rewritten local branch", "lost action", "lost plan and action", "lost plan with saved intent", "saved intent after action replacement"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newFixture()
+			key := startPreparedTask(t, &f)
+			f.wt.head = "commit1"
+			f.wt.checkpointHeads = []string{"commit1"}
+			f.claude.turns = []agent.Turn{preparedPlanTurn(), readyWithCriteria("commit1", passedCriterion("AC-1", "TestRetry passed")), {}}
+			f.claude.turnErrs = []error{nil, nil, errors.New("publication interrupted")}
+			if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			rec := f.store.recs[key]
+			d := rec.Delegation
+			// Restore the on-disk shape used before source mappings or durable push intent.
+			rec.ConfirmedPlan.Prepared.Criteria[0].SourceID = ""
+			d.PlanDigest = task.Digest(rec.ConfirmedPlan.Fingerprint + "\n" + rec.ConfirmedPlan.Prepared.Brief())
+			for i := range rec.Reviews {
+				rec.Reviews[i].Plan = d.PlanDigest
+			}
+			rec.CriterionReport.Plan = d.PlanDigest
+			if name != "saved intent after action replacement" && name != "lost plan with saved intent" {
+				d.Publication = nil
+			}
+			f.wt.pushedHead = ""
+			pr := fixturePR()
+			pr.HeadSHA, pr.Title, pr.Body = "commit1", proposedTitle, proposedBody
+			switch name {
+			case "wrong base":
+				pr.BaseRefName = "elsewhere"
+			case "moved base":
+				f.wt.remoteHeads["main"] = "new-base"
+			case "wrong head":
+				pr.HeadSHA = "different-commit"
+			case "missing evidence":
+				rec.CriterionReport = nil
+			case "unrelated remote":
+				f.wt.remoteHeads[d.Branch] = "unrelated-commit"
+			case "rewritten local branch":
+				f.wt.head = "unrelated-local"
+			case "lost action", "lost plan and action", "lost plan with saved intent", "saved intent after action replacement":
+				d.Action = &task.Action{Kind: task.AdversarialAction, Head: "commit1"}
+			}
+			if name == "lost plan and action" || name == "lost plan with saved intent" {
+				rec.ConfirmedPlan.Prepared = nil
+			}
+			switch name {
+			case "adopt", "wrong base", "moved base", "wrong head", "missing evidence", "saved intent after action replacement":
+				f.gh.prs[pr.Key.Number] = pr
+			case "no PR", "lost plan with saved intent":
+				f.claude.turns = []agent.Turn{preparedPlanTurn(), {Outcome: agent.Outcome{Status: agent.FailedRun, Summary: "stop after replanning"}}}
+			}
+			if _, err := f.app.Start(ctx, StartRequest{Key: key, Repo: key.Repo}); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.run(ctx, key, 5242, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			rec = f.store.recs[key]
+			if f.wt.pushedHead != "" || openTurns(f) != 1 || len(f.codex.reviewed) != 2 {
+				t.Fatal("legacy recovery pushed, started PR creation, or started a review")
+			}
+			switch name {
+			case "adopt", "saved intent after action replacement":
+				if rec.State != task.WaitingForCI || rec.Delegation.PR != pr.Key.Number ||
+					rec.LatestFinal().PR != pr.Key.Number || !reviewCovers(rec, "commit1") || len(f.claude.steps) != 3 {
+					t.Fatalf("retry failed to adopt the matching PR: %v, %v", rec.State, rec.LastOutcome)
+				}
+			case "no PR", "lost plan with saved intent":
+				if rec.Delegation.PR != 0 || rec.Delegation.Publication == nil ||
+					rec.ConfirmedPlan.NeedsPlanning() || len(f.claude.steps) != 5 || f.claude.steps[3] != agent.StepPlan {
+					t.Fatalf("retry failed to replan safely: %v, %v, %v", rec.State, rec.LastOutcome, f.claude.steps)
+				}
+			default:
+				if rec.State != task.Failed || rec.Delegation.PR != 0 || len(f.claude.steps) != 3 {
+					t.Fatalf("retry did not stop at the blocker: %v, %v, %v", rec.State, rec.LastOutcome, f.claude.steps)
+				}
+				want := map[string]string{
+					"wrong base": "targets elsewhere", "moved base": "approved base moved",
+					"wrong head": "its head is ", "missing evidence": "no criterion evidence",
+					"unrelated remote": "unrelated-commit", "rewritten local branch": "must extend the previously published commit",
+					"lost action": "no saved publish action or intent", "lost plan and action": "no saved publish action or intent",
+				}
+				if !strings.Contains(rec.LastOutcome.Summary, want[name]) {
+					t.Fatalf("retry did not explain the blocker: %v", rec.LastOutcome)
+				}
+			}
+		})
+	}
+}

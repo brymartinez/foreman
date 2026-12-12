@@ -298,3 +298,22 @@ func TestOldPreparedPlanReplansBeforePendingReview(t *testing.T) {
 		t.Fatalf("replan lost existing work or let an old plan reach review: %+v", rec)
 	}
 }
+
+func TestPreparedPlanAcceptsRepeatedConfirmedRequirementText(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	key := startPreparedTask(t, &f)
+	f.store.recs[key].ConfirmedPlan.Acceptance += "\n Retry only 5xx. \nKeep the current retry limit."
+	plan := preparedPlanTurn()
+	plan.Outcome.PreparedPlan.Criteria = append(plan.Outcome.PreparedPlan.Criteria,
+		task.Criterion{SourceID: "R3", Requirement: "Keep the current retry limit.", Verification: "Run TestRetryLimit."})
+	f.claude.turns = []agent.Turn{plan, {Outcome: agent.Outcome{Status: agent.FailedRun, Summary: "stop after planning"}}}
+	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.store.recs[key]
+	if rec.ConfirmedPlan.NeedsPlanning() || len(f.claude.steps) != 2 || f.claude.steps[1] != agent.StepImplement ||
+		strings.Count(f.claude.prompts[0], ": Retry only 5xx.") != 1 {
+		t.Fatalf("repeated requirement prevented implementation: %v, %v", f.claude.steps, rec.LastOutcome)
+	}
+}

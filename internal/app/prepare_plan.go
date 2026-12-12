@@ -28,7 +28,7 @@ Read the repository and its instructions. Do not edit files, commit, push, or op
 Use the confirmed issue brief as the agreed scope and the outline as context. Keep all agreed requirements.
 If a material scope decision is needed, return blocked with a question. If a hard blocker prevents planning, explain it.
 Return planned with preparedPlan.steps in implementation order and preparedPlan.criteria.
-For every confirmed requirement below, return exactly one criterion with its sourceId and verbatim requirement text.
+For every distinct confirmed requirement listed below, return exactly one criterion with its sourceId and verbatim requirement text.
 Give each criterion a concrete verification method within the repository's validation policy.
 If a later approved answer supersedes a requirement, keep its ID and original text and verify the updated behavior from the answer.
 Use an empty sourceId for an extra criterion.

@@ -329,7 +329,10 @@ saved plan and its brief, when present.
 
 A changed issue description before implementation requires a new confirmation.
 Saved triage stays valid. An unpublished prepared plan without requirement
-mappings returns to planning with its worktree intact.
+mappings returns to planning with its worktree intact. If the previous run
+already opened a PR, Foreman adopts it when it can verify the saved approval
+and the PR. A retry stops if the remote branch already exists and Foreman has
+no saved record of the publish attempt.
 A legacy triage label or decisions-only record does not count as a plan.
 
 ## Agent instructions

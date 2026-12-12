@@ -204,3 +204,26 @@ func TestCriterionRecoverySavesStalledCountAcrossRestart(t *testing.T) {
 		t.Fatalf("retry lost the stalled count or advanced: %+v", rec)
 	}
 }
+
+func TestCriterionValidationStopsWhenUsageWriteFails(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	key := startPreparedTask(t, &f)
+	f.wt.head = "commit1"
+	f.wt.checkpointHeads = []string{"commit1"}
+	failed := readyWithCriteria("commit1")
+	failed.Outcome.Validation = []task.Check{{Command: "go test -run TestRetry"}}
+	f.claude.turns = []agent.Turn{preparedPlanTurn(), failed, readyWithCriteria("commit1")}
+	f.claude.turnErrs = []error{nil, &agent.ReviewValidationError{Failed: []string{"go test -run TestRetry"}}}
+	f.store.failUpdate = func(next *task.Record) bool {
+		return len(next.Calls) == 2 && len(f.store.recs[key].Calls) == 1
+	}
+	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.store.recs[key]
+	if rec.State != task.Failed || !strings.Contains(rec.LastOutcome.Summary, "task file write failed") ||
+		len(f.claude.steps) != 2 || len(f.codex.reviewed) != 0 {
+		t.Fatalf("the run continued after the usage write failed: %v, %v, %d agent turns", rec.State, rec.LastOutcome, len(f.claude.steps))
+	}
+}

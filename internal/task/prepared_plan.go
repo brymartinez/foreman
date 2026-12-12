@@ -33,13 +33,17 @@ func (p ConfirmedPlan) requirements() []string {
 
 func (p ConfirmedPlan) RequirementsText() string {
 	var text strings.Builder
+	seen := make(map[string]bool)
 	for i, requirement := range p.requirements() {
-		fmt.Fprintf(&text, "- R%d: %s\n", i+1, requirement)
+		if !seen[requirement] {
+			fmt.Fprintf(&text, "- R%d: %s\n", i+1, requirement)
+			seen[requirement] = true
+		}
 	}
 	return text.String()
 }
 
-// CheckCoverage requires a direct, verbatim criterion for each approved requirement.
+// CheckCoverage requires a verbatim mapping for each distinct approved requirement.
 func (p ConfirmedPlan) CheckCoverage(prepared *PreparedPlan) error {
 	requirements := p.requirements()
 	required := make(map[string]string, len(requirements))
@@ -47,6 +51,7 @@ func (p ConfirmedPlan) CheckCoverage(prepared *PreparedPlan) error {
 		required[fmt.Sprintf("R%d", i+1)] = requirement
 	}
 	seen := make(map[string]bool)
+	covered := make(map[string]bool)
 	for _, criterion := range prepared.Criteria {
 		if criterion.SourceID == "" {
 			continue
@@ -59,11 +64,11 @@ func (p ConfirmedPlan) CheckCoverage(prepared *PreparedPlan) error {
 			return fmt.Errorf("criterion %s must quote confirmed requirement %s verbatim", criterion.ID, criterion.SourceID)
 		}
 		seen[criterion.SourceID] = true
+		covered[requirement] = true
 	}
-	for i := range requirements {
-		id := fmt.Sprintf("R%d", i+1)
-		if !seen[id] {
-			return fmt.Errorf("the prepared plan omits confirmed requirement %s: %s", id, required[id])
+	for i, requirement := range requirements {
+		if !covered[requirement] {
+			return fmt.Errorf("the prepared plan omits confirmed requirement R%d: %s", i+1, requirement)
 		}
 	}
 	return nil
@@ -81,15 +86,23 @@ func (p *PreparedPlan) Checked() (*PreparedPlan, error) {
 			return nil, fmt.Errorf("implementation step %d is empty", i+1)
 		}
 	}
-	seen := map[string]bool{}
+	seen := make(map[string]string)
+	sources := make(map[string]bool)
 	for i, criterion := range p.Criteria {
 		criterion.ID = fmt.Sprintf("AC-%d", i+1)
 		criterion.Requirement = strings.TrimSpace(criterion.Requirement)
 		criterion.Verification = strings.TrimSpace(criterion.Verification)
-		if criterion.Requirement == "" || criterion.Verification == "" || seen[criterion.Requirement] {
+		if prior, exists := seen[criterion.Requirement]; criterion.Requirement == "" || criterion.Verification == "" ||
+			(exists && (prior == "" || criterion.SourceID == "")) {
 			return nil, fmt.Errorf("criterion %s needs a distinct requirement and a way to verify it", criterion.ID)
 		}
-		seen[criterion.Requirement] = true
+		if id := criterion.SourceID; id != "" {
+			if sources[id] {
+				return nil, fmt.Errorf("criterion %s repeats source ID %q", criterion.ID, id)
+			}
+			sources[id] = true
+		}
+		seen[criterion.Requirement] = criterion.SourceID
 		out.Criteria[i] = criterion
 	}
 	return out, nil
