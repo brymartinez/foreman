@@ -85,7 +85,7 @@ func (a App) runTurn(ctx context.Context, rec *task.Record, req turnRequest, che
 	}
 	turn, err := a.implement(ctx, rec, req, log)
 	turn, err = a.repairFailedCheckpoint(ctx, rec, req, turn, err, log)
-	if err != nil {
+	if err != nil && !recoverReviewValidation(rec, req, err) {
 		return turnResult{turn: turn, err: err}
 	}
 	if rec.ConfirmedPlan != nil && (turn.Outcome.Status == agent.PlanRevision || turn.Outcome.Status == agent.Planned || turn.Outcome.Status == agent.ConfirmedPlan) {
@@ -102,12 +102,22 @@ func (a App) runTurn(ctx context.Context, rec *task.Record, req turnRequest, che
 		fmt.Fprintf(log, "foreman: verified implementation checkpoint %s\n", short(head))
 		return turnResult{turn: turn, checkpointHead: head}
 	}
-	res := a.requireFullCheck(ctx, rec, req, a.checkChange(ctx, rec, req, turn, check, log), check, log)
+	res := a.checkChange(ctx, rec, req, turn, check, log)
+	if turn.Outcome.FullSuite == nil || turn.Outcome.FullSuite.Status != agent.FullSuiteBaselineFailure {
+		if checked := checkCriterionEvidence(rec, res); checked.criterionGap != "" {
+			return checked
+		}
+	}
+	res = a.requireFullCheck(ctx, rec, req, res, check, log)
 	if res.repairBaseline {
 		res = a.repairBaselineReport(ctx, rec, req, res, check, log)
 		if res.err == nil && d.FullSuiteGate && needsFullResult(rec, req) && res.fullCheckGap() != "" {
 			res.err = fmt.Errorf("baseline report for %s has no full-suite check", short(res.head()))
 		}
+	}
+	res = checkCriterionEvidence(rec, res)
+	if res.criterionGap != "" {
+		return res
 	}
 	if res.err == nil {
 		res.err = validateReviewAssessment(rec, res)
@@ -129,7 +139,7 @@ func (a App) runTurn(ctx context.Context, rec *task.Record, req turnRequest, che
 			res.err = errors.New("self-review fix limit reached: ask the developer before another correction")
 		}
 	}
-	return checkCriterionEvidence(rec, checkBlockerEvidence(rec, req.findings, res))
+	return checkBlockerEvidence(rec, req.findings, res)
 }
 
 // checkChange verifies the change a review_ready or pr_opened turn reports.
@@ -314,7 +324,7 @@ func (a App) requireFullCheck(ctx context.Context, rec *task.Record, req turnReq
 	if next.Session.ID != "" {
 		turn.Session = next.Session
 	}
-	if err != nil {
+	if err != nil && !recoverReviewValidation(rec, req, err) {
 		return turnResult{turn: turn, err: err}
 	}
 	turn.Outcome = next.Outcome
@@ -327,6 +337,11 @@ func (a App) requireFullCheck(ctx context.Context, rec *task.Record, req turnReq
 	res = a.checkChange(ctx, rec, req, turn, check, log)
 	if res.err != nil {
 		return res
+	}
+	if turn.Outcome.FullSuite == nil || turn.Outcome.FullSuite.Status != agent.FullSuiteBaselineFailure {
+		if checked := checkCriterionEvidence(rec, res); checked.criterionGap != "" {
+			return checked
+		}
 	}
 	res = a.checkFullReport(ctx, rec, req, res)
 	if res.err != nil {
@@ -504,6 +519,7 @@ func (a App) finishTurn(ctx, final context.Context, key task.Key, during string,
 
 func turnFailureReason(err error) task.FailureReason {
 	var validation *agent.CheckpointValidationError
+	var reviewValidation *agent.ReviewValidationError
 	switch {
 	case errors.Is(err, agent.ErrUnavailable):
 		return task.FailureProviderSetup
@@ -515,7 +531,7 @@ func turnFailureReason(err error) task.FailureReason {
 		return task.FailureNoValidation
 	case errors.Is(err, errPlanChangeNeedsDecision):
 		return task.FailurePlanChange
-	case errors.As(err, &validation):
+	case errors.As(err, &validation), errors.As(err, &reviewValidation):
 		return task.FailureValidation
 	default:
 		return task.FailureAgentTurn

@@ -119,3 +119,88 @@ func TestCriterionEvidenceResumesAfterAProductDecision(t *testing.T) {
 		t.Fatalf("run did not recover after the answer: %+v", rec)
 	}
 }
+
+func TestStructuredCriterionValidationFailureRepairsAcrossRestart(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	key := startPreparedTask(t, &f)
+	out, validationErr := agent.ParseOutcome([]byte(`{
+		"status":"review_ready","summary":"retry test failed","prTitle":"feat: add retries","prBody":"Closes #825",
+		"validation":[{"command":"go test -run TestRetry","passed":false}],
+		"criterionEvidence":{"revision":"commit1","results":[{"id":"AC-1","passed":false,"evidence":"503 was not retried"}]}
+	}`))
+	var failed *agent.ReviewValidationError
+	if !errors.As(validationErr, &failed) {
+		t.Fatalf("structured validation failure = %v", validationErr)
+	}
+	session := task.Session{Agent: task.Claude, ID: "implementer-session"}
+	// Reporting the criterion as passed while dropping the failed command cannot clear the gate.
+	skippedCheck := readyWithCriteria("commit1", passedCriterion("AC-1", "Inspected the retry path"))
+	nextCandidate := readyWithCriteria("commit2", passedCriterion("AC-1", "Inspected the changed retry path"))
+	complete := readyWithCriteria("commit3", passedCriterion("AC-1", "TestRetry passed"))
+	complete.Outcome.Validation = []task.Check{{Command: "go test -run TestRetry", Passed: true}}
+	f.wt.checkpointHeads = []string{"commit1", "commit1", "commit2", "commit3"}
+	f.wt.head = "commit1"
+	f.claude.turns = []agent.Turn{preparedPlanTurn(), {Session: session, Outcome: out}, skippedCheck, {}}
+	f.claude.turnErrs = []error{nil, validationErr, nil, errors.New("interrupted during criterion repair")}
+	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.store.recs[key]
+	if rec.State != task.Failed || !strings.Contains(rec.CriterionGap("commit1"), "go test -run TestRetry") ||
+		len(f.codex.reviewed) != 0 || openTurns(f) != 0 {
+		t.Fatalf("failed validation was lost or advanced: %+v", rec)
+	}
+	if _, err := f.app.Start(ctx, StartRequest{Key: key, Repo: key.Repo}); err != nil {
+		t.Fatal(err)
+	}
+	f.wt.head = "commit3"
+	f.claude.turns = []agent.Turn{nextCandidate, complete}
+	f.claude.onResume = func() {
+		if len(f.codex.reviewed) != 0 {
+			t.Fatal("review ran before required validation passed")
+		}
+	}
+	f.codex.reviewErr = errors.New("stop at review")
+	if err := f.run(ctx, key, 5242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec = f.store.recs[key]
+	if len(f.claude.resumed) != 4 || len(f.codex.reviewed) != 1 || rec.CriterionGap("commit3") != "" || len(rec.Decisions) != 0 {
+		t.Fatalf("progressing recovery did not reach review: %+v", rec)
+	}
+	for _, prompt := range f.claude.resumed {
+		if !strings.Contains(prompt, "required validation must pass: go test -run TestRetry") {
+			t.Fatalf("repair lost the failed command: %s", prompt)
+		}
+	}
+}
+
+func TestCriterionRecoverySavesStalledCountAcrossRestart(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture()
+	key := startPreparedTask(t, &f)
+	f.wt.head = "commit1"
+	f.wt.checkpointHeads = []string{"commit1", "commit1", "commit1"}
+	missing := readyWithCriteria("commit1")
+	f.claude.turns = []agent.Turn{preparedPlanTurn(), missing, missing, {}}
+	f.claude.turnErrs = []error{nil, nil, nil, errors.New("interrupted after one stalled report")}
+	if err := f.run(ctx, key, 4242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if report := f.store.recs[key].CriterionReport; report == nil || report.Stalled != 1 {
+		t.Fatalf("stalled count before retry = %+v", report)
+	}
+	if _, err := f.app.Start(ctx, StartRequest{Key: key, Repo: key.Repo}); err != nil {
+		t.Fatal(err)
+	}
+	f.claude.turns = []agent.Turn{missing}
+	if err := f.run(ctx, key, 5242, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.store.recs[key]
+	if rec.State != task.Failed || rec.CriterionReport.Stalled != 2 || !strings.Contains(rec.LastOutcome.Summary, "stopped improving") ||
+		len(f.codex.reviewed) != 0 || openTurns(f) != 0 {
+		t.Fatalf("retry lost the stalled count or advanced: %+v", rec)
+	}
+}

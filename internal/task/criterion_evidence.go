@@ -17,8 +17,12 @@ type CandidateEvidence struct {
 }
 
 type CriterionReport struct {
-	Plan     string            `yaml:"plan"`
-	Evidence CandidateEvidence `yaml:"evidence"`
+	Plan         string            `yaml:"plan"`
+	Evidence     CandidateEvidence `yaml:"evidence"`
+	Candidate    string            `yaml:"candidate,omitempty"`
+	Decisions    string            `yaml:"decisions,omitempty"`
+	FailedChecks []string          `yaml:"failed_checks,omitempty"`
+	Stalled      int               `yaml:"stalled,omitempty"`
 }
 
 func (r *Record) CriterionGap(head string) string {
@@ -26,7 +30,16 @@ func (r *Record) CriterionGap(head string) string {
 	if p == nil || p.Prepared == nil {
 		return ""
 	}
-	return r.CriterionReport.Gap(p.Prepared, r.Delegation.PlanDigest, head)
+	report := r.CriterionReport
+	gap := report.Gap(p.Prepared, r.Delegation.PlanDigest, head)
+	if report != nil && report.Plan == r.Delegation.PlanDigest && len(report.FailedChecks) != 0 {
+		failed := "required validation must pass: " + strings.Join(report.FailedChecks, ", ")
+		if gap != "" {
+			return failed + "; " + gap
+		}
+		return failed
+	}
+	return gap
 }
 
 func (r *CriterionReport) Gap(p *PreparedPlan, plan, head string) string {

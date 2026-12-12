@@ -716,10 +716,13 @@ the same commit. The commit message records why it changed.
   original scope. Foreman records each reported criterion result and its evidence
   with the plan digest and verified candidate SHA. Every criterion must pass
   with evidence on that candidate before review or publication. Missing or
-  failed evidence goes back to implementation without a decision prompt. After
-  two unsuccessful correction turns, the run fails with the evidence gap saved.
-  A restart can continue with the same plan, work, and action. The existing
-  repository check policy applies to these turns. If the plan needs a material
+  failed evidence or reported validation goes back to implementation without a
+  decision prompt. Foreman saves the gap and failed commands. The commands must
+  pass on the returned candidate or qualify under the existing baseline policy.
+  The runner continues while the candidate changes, more criteria pass, or
+  fewer checks remain unresolved. Two consecutive reports without progress
+  stop the run. A restart keeps the report and work. Repository check policy
+  and run resource limits apply to these turns. If the plan needs a material
   change, the implementer returns `blocked` with a question for the maintainer.
   An approved answer supersedes any conflicting acceptance criterion.
 - **Merge lessons sit outside the agent workflow.** Refresh records lessons

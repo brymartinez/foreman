@@ -90,6 +90,15 @@ func (e *CheckpointValidationError) Error() string {
 	return "checkpoint validation must pass: " + strings.Join(e.Failed, ", ")
 }
 
+// ReviewValidationError preserves a rejected outcome for runner-side repair.
+type ReviewValidationError struct {
+	Failed []string
+}
+
+func (e *ReviewValidationError) Error() string {
+	return "review_ready validation must pass: " + strings.Join(e.Failed, ", ")
+}
+
 type wireDocuments struct {
 	PRD  string `json:"prd"`
 	Plan string `json:"plan"`
@@ -226,9 +235,15 @@ func ParseOutcome(raw []byte) (Outcome, error) {
 		if out.FullSuite, err = parseFullSuite(w.FullSuite); err != nil {
 			return Outcome{}, err
 		}
-		for _, check := range w.Validation {
-			if !check.Passed && (out.FullSuite == nil || out.FullSuite.Status != FullSuiteBaselineFailure) {
-				return Outcome{}, fmt.Errorf("review_ready validation must pass: %s failed", check.Command)
+		if out.FullSuite == nil || out.FullSuite.Status != FullSuiteBaselineFailure {
+			var failed []string
+			for _, check := range w.Validation {
+				if !check.Passed {
+					failed = append(failed, check.Command)
+				}
+			}
+			if len(failed) != 0 {
+				return out, &ReviewValidationError{Failed: failed}
 			}
 		}
 	case Checkpoint:

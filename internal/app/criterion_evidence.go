@@ -1,7 +1,9 @@
 package app
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/brymartinez/foreman/internal/agent"
@@ -10,18 +12,81 @@ import (
 
 const maxCriterionRepairs = 2
 
+// A parser rejection stays a failure except on an implementation path with a
+// prepared plan, where the runner can verify and save it for correction.
+func recoverReviewValidation(rec *task.Record, req turnRequest, err error) bool {
+	var failed *agent.ReviewValidationError
+	return req.openBodyFile == "" && rec.Delegation.BeforePR() &&
+		rec.ConfirmedPlan != nil && rec.ConfirmedPlan.Prepared != nil && errors.As(err, &failed)
+}
+
 func checkCriterionEvidence(rec *task.Record, res turnResult) turnResult {
 	plan := rec.ConfirmedPlan
 	if plan == nil || plan.Prepared == nil || res.err != nil || res.turn.Outcome.Status != agent.ReviewReady {
 		return res
 	}
-	report := &task.CriterionReport{Plan: rec.Delegation.PlanDigest}
+	report := &task.CriterionReport{Plan: rec.Delegation.PlanDigest, Candidate: res.localHead, Decisions: task.DecisionsDigest(rec.Decisions)}
 	if evidence := res.turn.Outcome.CriterionEvidence; evidence != nil {
 		report.Evidence = *evidence
 	}
+	prev := rec.CriterionReport
+	report.FailedChecks = pendingValidation(prev, report.Plan, res.turn.Outcome.Validation, res.full.BaselineFor(res.localHead))
+	withReport := *rec
+	withReport.CriterionReport = report
 	res.criterionReport = report
-	res.criterionGap = report.Gap(plan.Prepared, report.Plan, res.localHead)
+	res.criterionGap = withReport.CriterionGap(res.localHead)
+	if res.criterionGap != "" && prev != nil && prev.Plan == report.Plan &&
+		prev.Candidate == report.Candidate && prev.Decisions == report.Decisions &&
+		len(report.FailedChecks) >= len(prev.FailedChecks) &&
+		passedCriteria(plan.Prepared, report) <= passedCriteria(plan.Prepared, prev) {
+		report.Stalled = prev.Stalled + 1
+	}
 	return res
+}
+
+func pendingValidation(previous *task.CriterionReport, plan string, checks []task.Check, baselineVerified bool) []string {
+	pending := make(map[string]bool)
+	if previous != nil && previous.Plan == plan {
+		for _, command := range previous.FailedChecks {
+			pending[command] = true
+		}
+	}
+	for _, check := range checks {
+		if check.Passed || baselineVerified {
+			delete(pending, check.Command)
+		}
+	}
+	for _, check := range checks {
+		if !check.Passed && !baselineVerified {
+			pending[check.Command] = true
+		}
+	}
+	var commands []string
+	for command := range pending {
+		commands = append(commands, command)
+	}
+	slices.Sort(commands)
+	return commands
+}
+
+func passedCriteria(plan *task.PreparedPlan, report *task.CriterionReport) int {
+	if report.Evidence.Revision != report.Candidate {
+		return 0
+	}
+	count := 0
+	for _, criterion := range plan.Criteria {
+		matches, passed := 0, false
+		for _, result := range report.Evidence.Results {
+			if result.ID == criterion.ID {
+				matches++
+				passed = result.Passed && strings.TrimSpace(result.Evidence) != ""
+			}
+		}
+		if matches == 1 && passed {
+			count++
+		}
+	}
+	return count
 }
 
 func criterionPrompt(rec *task.Record, prompt string) string {
@@ -50,17 +115,10 @@ func criterionPrompt(rec *task.Record, prompt string) string {
 	return prompt
 }
 
-// repairCriteria uses the runner's existing implementer actions. The saved
-// report and action let a restart pick up where it left off.
 func (r *taskRun) repairCriteria(next step, gap string) (step, error) {
-	if r.criterionRepairs < maxCriterionRepairs {
-		r.criterionRepairs++
-		fmt.Fprintf(r.log, "foreman: acceptance criterion evidence needs correction: %s\n", gap)
-		return next, nil
+	if r.rec.State == task.Failed {
+		return stepDone, nil
 	}
-	rec, err := r.a.update(r.final, r.rec.Key, existing(func(cur *task.Record) {
-		failTask(cur, task.FailureValidation, "acceptance criterion evidence still incomplete: "+gap, r.a.Now())
-	}))
-	r.rec = rec
-	return stepDone, err
+	fmt.Fprintf(r.log, "foreman: acceptance criterion evidence needs correction: %s\n", gap)
+	return next, nil
 }
